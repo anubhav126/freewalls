@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Free Walls — Original Wallpapers, Free Forever</title>
+    <meta
+      name="description"
+      content="Free Walls is a free-forever community gallery for full-quality landscape and portrait wallpapers with automatic EXIF camera and phone metadata, tag search, and favorites."
+    />
+    <meta property="og:title" content="Free Walls — Original Wallpapers, Free Forever" />
+    <meta
+      property="og:description"
+      content="Full-quality landscape and portrait wallpapers shared by photographers — free forever, with zero paywalls or watermarks."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,400&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('freewalls-theme');
+          var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (saved === 'dark' || (!saved && prefersDark)) {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[#FAFAFA] text-[#111113] dark:bg-[#09090B] dark:text-[#F4F4F5] antialiased selection:bg-[#18181B] selection:text-white dark:selection:bg-[#F4F4F5] dark:selection:text-[#09090B]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

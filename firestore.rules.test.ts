@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
+const blueprintPath = path.resolve(process.cwd(), 'firebase-blueprint.json');
+const rules = fs.readFileSync(rulesPath, 'utf8');
+const blueprint = JSON.parse(fs.readFileSync(blueprintPath, 'utf8'));
+
+test('firestore.rules uses rules_version 2 and default-deny safety net', () => {
+  assert.match(rules, /rules_version\s*=\s*'2';/);
+  assert.match(rules, /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;/);
+});
+
+test('every collection in firebase-blueprint.json has an explicit match block in firestore.rules', () => {
+  const paths = Object.keys(blueprint.firestore);
+  assert.ok(paths.includes('/wallpapers/{wallpaperId}'));
+  assert.ok(paths.includes('/users/{userId}'));
+  assert.ok(paths.includes('/users/{userId}/favorites/{wallpaperId}'));
+
+  assert.match(rules, /match \/wallpapers\/\{wallpaperId\}/);
+  assert.match(rules, /match \/users\/\{userId\}/);
+  assert.match(rules, /match \/favorites\/\{wallpaperId\}/);
+});
+
+test('Dirty Dozen protections are enforced in rules source', () => {
+  // 1 & 2: Verified email & owner UID binding
+  assert.match(rules, /request\.auth\.token\.email_verified == true/);
+  assert.match(rules, /incoming\(\)\.uploaderUid == request\.auth\.uid/);
+  // 3: Strict keys allowlist preventing ghost/shadow fields
+  assert.match(rules, /data\.keys\(\)\.hasAll\(/);
+  assert.match(rules, /data\.keys\(\)\.hasOnly\(/);
+  // 4: ID poisoning guard
+  assert.match(rules, /function isValidId\(id\)/);
+  assert.match(rules, /id\.matches\('\^\[a-zA-Z0-9_\\\\-\]\+\$'\)/);
+  // 5 & 6: Bounded tags array with element type check
+  assert.match(rules, /data\.tags is list && data\.tags\.size\(\) >= 1 && data\.tags\.size\(\) <= 8/);
+  assert.match(rules, /data\.tags\[0\] is string/);
+  // 7: Strict imageUrl path allowlist blocking javascript: and untrusted hosts
+  assert.match(rules, /data\.imageUrl\.matches\('\^\(\/api\/uploads\/\|\/src\/assets\/images\/\)\[a-zA-Z0-9\._\\\\-\/\]\+\$'\)/);
+  // 8: Server timestamp enforcement
+  assert.match(rules, /incoming\(\)\.createdAt == request\.time/);
+  assert.match(rules, /incoming\(\)\.updatedAt == request\.time/);
+  // 9 & 10: Action-based update with affectedKeys + atomic exists/existsAfter favorite sync
+  assert.match(rules, /incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(/);
+  assert.match(rules, /!exists\(\/databases\/\$\(database\)\/documents\/users\/\$\(request\.auth\.uid\)\/favorites\/\$\(wallpaperId\)\)/);
+  assert.match(rules, /existsAfter\(\/databases\/\$\(database\)\/documents\/users\/\$\(request\.auth\.uid\)\/favorites\/\$\(wallpaperId\)\)/);
+  // 11: Immutability of uploaderUid, imageUrl, createdAt
+  assert.match(rules, /incoming\(\)\.uploaderUid == existing\(\)\.uploaderUid/);
+  assert.match(rules, /incoming\(\)\.imageUrl == existing\(\)\.imageUrl/);
+  assert.match(rules, /incoming\(\)\.createdAt == existing\(\)\.createdAt/);
+  // 12: PII & owner-only isolation on users & favorites
+  assert.match(rules, /allow get: if isValidId\(userId\) && isOwner\(userId\);/);
+  assert.match(rules, /allow list: if false;/);
+});

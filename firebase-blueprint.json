@@ -1,0 +1,221 @@
+{
+  "entities": {
+    "Wallpaper": {
+      "title": "Wallpaper",
+      "description": "A user-uploaded full-resolution wallpaper with photographer attribution, EXIF camera/phone metadata, resolution metadata, and tags.",
+      "type": "object",
+      "properties": {
+        "uploaderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the photographer who uploaded the wallpaper."
+        },
+        "uploaderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of the person who uploaded the wallpaper."
+        },
+        "uploaderPhotoUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional avatar URL of the uploader."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Title of the photograph/wallpaper."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional brief story or location note for the wallpaper."
+        },
+        "deviceType": {
+          "type": "string",
+          "enum": ["camera", "phone"],
+          "description": "Whether the wallpaper was captured on a dedicated camera or a phone."
+        },
+        "deviceModel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Name of the camera or phone model used to shoot the photo."
+        },
+        "shutterSpeed": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "EXIF exposure / shutter speed (e.g. 1/250s)."
+        },
+        "iso": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "EXIF ISO sensitivity (e.g. ISO 100)."
+        },
+        "aperture": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "EXIF aperture f-stop (e.g. f/2.8)."
+        },
+        "focalLength": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "EXIF focal length (e.g. 35mm)."
+        },
+        "captureSettings": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Formatted EXIF summary line."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 8 lowercase metadata tags for search and filtering."
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 500,
+          "pattern": "^(/api/uploads/|/src/assets/images/)[a-zA-Z0-9._\\-/]+$",
+          "description": "Path to the full-resolution wallpaper image served by the application."
+        },
+        "width": {
+          "type": "number",
+          "description": "Original pixel width of the wallpaper."
+        },
+        "height": {
+          "type": "number",
+          "description": "Original pixel height of the wallpaper."
+        },
+        "fileSizeBytes": {
+          "type": "number",
+          "description": "Original file size in bytes."
+        },
+        "orientation": {
+          "type": "string",
+          "enum": ["landscape", "portrait", "square"],
+          "description": "Derived orientation of the wallpaper."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"],
+          "description": "Gallery visibility marker enforced by Firestore list rules."
+        },
+        "favoritesCount": {
+          "type": "number",
+          "description": "Total number of user favorites on this wallpaper."
+        },
+        "downloadsCount": {
+          "type": "number",
+          "description": "Total number of full-quality downloads on this wallpaper."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the wallpaper was uploaded."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the wallpaper record was last updated."
+        }
+      },
+      "required": [
+        "uploaderUid",
+        "uploaderName",
+        "uploaderPhotoUrl",
+        "title",
+        "description",
+        "deviceType",
+        "deviceModel",
+        "shutterSpeed",
+        "iso",
+        "aperture",
+        "focalLength",
+        "captureSettings",
+        "tags",
+        "imageUrl",
+        "width",
+        "height",
+        "fileSizeBytes",
+        "orientation",
+        "visibility",
+        "favoritesCount",
+        "downloadsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private owner-only user profile document storing non-PII display preferences and serving as parent for favorites.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "photoUrl", "createdAt", "updatedAt"]
+    },
+    "Favorite": {
+      "title": "Favorite",
+      "description": "A user's favorited wallpaper reference stored in their private favorites subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "wallpaperId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "wallpaperId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/wallpapers/{wallpaperId}": {
+      "schema": { "$ref": "#/entities/Wallpaper" },
+      "description": "Publicly browsable community wallpapers with strict owner and action-based update rules."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile document serving as the parent gate for user favorites."
+    },
+    "/users/{userId}/favorites/{wallpaperId}": {
+      "schema": { "$ref": "#/entities/Favorite" },
+      "description": "Owner-only subcollection tracking which wallpapers a user has favorited."
+    }
+  }
+}

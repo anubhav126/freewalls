@@ -1,0 +1,86 @@
+export type DeviceType = 'camera' | 'phone';
+
+export type Orientation = 'landscape' | 'portrait' | 'square';
+
+export type GalleryTab = 'explore' | 'favorites' | 'uploads';
+
+export type SortOption = 'newest' | 'popular' | 'downloads';
+
+export interface ParsedExifMetadata {
+  make: string | null;
+  model: string | null;
+  deviceModel: string | null;
+  deviceType: DeviceType | null;
+  shutterSpeed: string | null;
+  iso: string | null;
+  aperture: string | null;
+  focalLength: string | null;
+  lensModel: string | null;
+  foundAny: boolean;
+}
+
+export interface WallpaperItem {
+  id: string;
+  uploaderUid: string;
+  uploaderName: string;
+  uploaderPhotoUrl: string;
+  title: string;
+  description: string;
+  deviceType: DeviceType;
+  deviceModel: string;
+  shutterSpeed: string;
+  iso: string;
+  aperture: string;
+  focalLength: string;
+  captureSettings: string;
+  tags: string[];
+  imageUrl: string;
+  width: number;
+  height: number;
+  fileSizeBytes: number;
+  orientation: Orientation;
+  visibility: 'public';
+  favoritesCount: number;
+  downloadsCount: number;
+  createdAtMs: number;
+  source: 'firestore' | 'curated';
+}
+
+export interface WallpaperFilterState {
+  searchQuery: string;
+  deviceType: 'all' | DeviceType;
+  orientation: 'all' | 'landscape' | 'portrait';
+  selectedTag: string | null;
+  tab: GalleryTab;
+  sortBy: SortOption;
+}
+
+export interface UploadFormValues {
+  title: string;
+  description: string;
+  deviceType: DeviceType;
+  deviceModel: string;
+  shutterSpeed: string;
+  iso: string;
+  aperture: string;
+  focalLength: string;
+  captureSettings: string;
+  tags: string[];
+  hasFile: boolean;
+  fileSizeBytes: number;
+  width: number;
+  height: number;
+}
+
+export interface UploadValidationErrors {
+  file?: string;
+  title?: string;
+  description?: string;
+  deviceModel?: string;
+  shutterSpeed?: string;
+  iso?: string;
+  aperture?: string;
+  focalLength?: string;
+  captureSettings?: string;
+  tags?: string;
+}
