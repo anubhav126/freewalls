@@ -69,7 +69,15 @@ export function buildDownloadFilename(title: string, deviceModel: string, imageU
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '');
 
-  const extMatch = imageUrl.match(/\.([a-zA-Z0-9]+)(?:\?.*)?$/);
+  const withoutQuery = imageUrl.split('?')[0];
+  let decodedPath = withoutQuery;
+  try {
+    decodedPath = decodeURIComponent(withoutQuery);
+  } catch {
+    decodedPath = withoutQuery;
+  }
+
+  const extMatch = decodedPath.match(/\.([a-zA-Z0-9]+)$/);
   const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
   const titlePart = slugify(title).slice(0, 40) || 'wallpaper';
   const devicePart = slugify(deviceModel).slice(0, 24);
@@ -87,11 +95,6 @@ export function buildDownloadUrl(wallpaper: WallpaperItem): string {
 
   if (wallpaper.imageUrl.startsWith('/api/uploads/')) {
     return `${wallpaper.imageUrl}?download=1&name=${encodedName}`;
-  }
-
-  if (wallpaper.imageUrl.startsWith('/src/assets/images/')) {
-    const assetName = wallpaper.imageUrl.replace('/src/assets/images/', '');
-    return `/api/download-curated/${encodeURIComponent(assetName)}?name=${encodedName}`;
   }
 
   return wallpaper.imageUrl;

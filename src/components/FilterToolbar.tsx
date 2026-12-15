@@ -181,44 +181,48 @@ export function FilterToolbar({
 
       {/* Interactive Tag Filter Bar + Result Summary */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-0.5">
-        <div
-          role="group"
-          aria-label="Filter by tag"
-          className="flex items-center gap-1.5 overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 pb-1 max-w-full"
-        >
-          <button
-            type="button"
-            onClick={() => onChangeFilters({ selectedTag: null })}
-            aria-pressed={filters.selectedTag === null}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
-              filters.selectedTag === null
-                ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-100'
-            }`}
+        {popularTags.length > 0 ? (
+          <div
+            role="group"
+            aria-label="Filter by tag"
+            className="flex items-center gap-1.5 overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 pb-1 max-w-full"
           >
-            All tags
-          </button>
-          {popularTags.map(({ tag }) => {
-            const active = filters.selectedTag === tag;
-            return (
-              <button
-                key={tag}
-                type="button"
-                onClick={() =>
-                  onChangeFilters({ selectedTag: active ? null : tag })
-                }
-                aria-pressed={active}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
-                  active
-                    ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-100'
-                }`}
-              >
-                {tag}
-              </button>
-            );
-          })}
-        </div>
+            <button
+              type="button"
+              onClick={() => onChangeFilters({ selectedTag: null })}
+              aria-pressed={filters.selectedTag === null}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
+                filters.selectedTag === null
+                  ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-100'
+              }`}
+            >
+              All tags
+            </button>
+            {popularTags.map(({ tag }) => {
+              const active = filters.selectedTag === tag;
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() =>
+                    onChangeFilters({ selectedTag: active ? null : tag })
+                  }
+                  aria-pressed={active}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
+                    active
+                      ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {tag}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div />
+        )}
 
         <div className="flex items-center justify-between sm:justify-end gap-3 text-xs text-zinc-500 dark:text-zinc-400 shrink-0">
           <span className="font-mono tabular-nums" data-testid="results-count">

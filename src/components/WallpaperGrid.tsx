@@ -4,6 +4,7 @@ import { WallpaperCard } from './WallpaperCard';
 
 interface WallpaperGridProps {
   wallpapers: WallpaperItem[];
+  totalCount: number;
   loading: boolean;
   activeTab: GalleryTab;
   favoriteIds: ReadonlySet<string>;
@@ -18,6 +19,7 @@ interface WallpaperGridProps {
 
 export function WallpaperGrid({
   wallpapers,
+  totalCount,
   loading,
   activeTab,
   favoriteIds,
@@ -52,13 +54,15 @@ export function WallpaperGrid({
   }
 
   if (wallpapers.length === 0) {
+    const isEmptyCatalog = activeTab === 'explore' && totalCount === 0;
+
     return (
       <section className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-20">
         <div className="py-20 px-6 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-center max-w-xl mx-auto space-y-4">
           <div className="w-11 h-11 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 flex items-center justify-center mx-auto">
             {activeTab === 'favorites' ? (
               <Heart className="w-5 h-5" aria-hidden="true" />
-            ) : activeTab === 'uploads' ? (
+            ) : activeTab === 'uploads' || isEmptyCatalog ? (
               <Upload className="w-5 h-5" aria-hidden="true" />
             ) : (
               <Search className="w-5 h-5" aria-hidden="true" />
@@ -97,6 +101,24 @@ export function WallpaperGrid({
                 className="px-4 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors"
               >
                 Upload Your First Photo
+              </button>
+            </>
+          ) : isEmptyCatalog ? (
+            <>
+              <h2 className="font-display text-xl font-semibold text-zinc-950 dark:text-zinc-50">
+                No wallpapers uploaded yet
+              </h2>
+              <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                Sign in with Google and upload the first full-resolution landscape or portrait photo
+                to kick off the Free Walls archive. Camera, phone, shutter speed, and ISO are read
+                automatically.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenUpload}
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors"
+              >
+                Upload First Photo
               </button>
             </>
           ) : (

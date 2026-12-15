@@ -6,6 +6,7 @@ import {
   buildDownloadUrl,
   formatResolution,
 } from '../utils/wallpaperFilters';
+import { downloadWallpaperFile } from '../utils/wallpaperDownload';
 
 interface WallpaperCardProps {
   wallpaper: WallpaperItem;
@@ -103,7 +104,13 @@ export function WallpaperCard({
           <a
             href={downloadUrl}
             download={downloadFilename}
-            onClick={() => onTrackDownload(wallpaper)}
+            onClick={(e) => {
+              onTrackDownload(wallpaper);
+              if (!wallpaper.imageUrl.startsWith('/api/uploads/')) {
+                e.preventDefault();
+                void downloadWallpaperFile(wallpaper);
+              }
+            }}
             aria-label={`Download ${wallpaper.title} in full quality`}
             className="w-10 h-10 rounded-lg flex items-center justify-center bg-black/55 text-white hover:bg-black/75 backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >

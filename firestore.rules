@@ -35,6 +35,13 @@ service cloud.firestore {
       return url is string && url.size() <= 500 && (url == '' || url.matches('^https://.+'));
     }
 
+    function isValidWallpaperImageUrl(url) {
+      return url is string
+        && url.size() >= 5
+        && url.size() <= 500
+        && url.matches('^(/api/uploads/[a-zA-Z0-9._\\-/]+|https://[a-zA-Z0-9-]+\\.public\\.blob\\.vercel-storage\\.com/wallpapers/[a-zA-Z0-9._\\-/]+|https://firebasestorage\\.googleapis\\.com/v0/b/gen-lang-client-0290408139\\.(firebasestorage\\.app|appspot\\.com)/o/wallpapers%2F[a-zA-Z0-9._%\\-]+(\\?[a-zA-Z0-9._=&%\\-]+)?)$');
+    }
+
     // --- Validation Blueprints (Anti-Update-Gap) ---
     function isValidWallpaper(data) {
       return data.keys().hasAll([
@@ -101,8 +108,7 @@ service cloud.firestore {
       && data.captureSettings is string && data.captureSettings.size() <= 100
       && data.tags is list && data.tags.size() >= 1 && data.tags.size() <= 8
       && data.tags[0] is string && data.tags[0].size() >= 1 && data.tags[0].size() <= 32
-      && data.imageUrl is string && data.imageUrl.size() >= 5 && data.imageUrl.size() <= 500
-      && data.imageUrl.matches('^(/api/uploads/|/src/assets/images/)[a-zA-Z0-9._\\-/]+$')
+      && isValidWallpaperImageUrl(data.imageUrl)
       && data.width is number && data.width >= 100 && data.width <= 20000
       && data.height is number && data.height >= 100 && data.height <= 20000
       && data.fileSizeBytes is number && data.fileSizeBytes >= 1 && data.fileSizeBytes <= 30000000

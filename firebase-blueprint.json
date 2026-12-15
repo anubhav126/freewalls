@@ -78,8 +78,8 @@
           "type": "string",
           "minLength": 5,
           "maxLength": 500,
-          "pattern": "^(/api/uploads/|/src/assets/images/)[a-zA-Z0-9._\\-/]+$",
-          "description": "Path to the full-resolution wallpaper image served by the application."
+          "pattern": "^(/api/uploads/[a-zA-Z0-9._\\-/]+|https://[a-zA-Z0-9-]+\\.public\\.blob\\.vercel-storage\\.com/wallpapers/[a-zA-Z0-9._\\-/]+|https://firebasestorage\\.googleapis\\.com/v0/b/gen-lang-client-0290408139\\.(firebasestorage\\.app|appspot\\.com)/o/wallpapers%2F[a-zA-Z0-9._%\\-]+(\\?[a-zA-Z0-9._=&%\\-]+)?)$",
+          "description": "Full-resolution wallpaper image URL stored in Vercel Blob (or local /api/uploads path)."
         },
         "width": {
           "type": "number",

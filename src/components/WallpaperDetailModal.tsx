@@ -20,6 +20,7 @@ import {
   formatResolution,
   getResolutionTier,
 } from '../utils/wallpaperFilters';
+import { downloadWallpaperFile } from '../utils/wallpaperDownload';
 
 interface WallpaperDetailModalProps {
   wallpaper: WallpaperItem | null;
@@ -283,7 +284,13 @@ export function WallpaperDetailModal({
               <a
                 href={downloadUrl}
                 download={downloadFilename}
-                onClick={() => onTrackDownload(wallpaper)}
+                onClick={(e) => {
+                  onTrackDownload(wallpaper);
+                  if (!wallpaper.imageUrl.startsWith('/api/uploads/')) {
+                    e.preventDefault();
+                    void downloadWallpaperFile(wallpaper);
+                  }
+                }}
                 className="flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors whitespace-nowrap"
               >
                 <Download className="w-4 h-4" aria-hidden="true" />

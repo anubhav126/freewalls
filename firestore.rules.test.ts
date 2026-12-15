@@ -38,7 +38,38 @@ test('Dirty Dozen protections are enforced in rules source', () => {
   assert.match(rules, /data\.tags is list && data\.tags\.size\(\) >= 1 && data\.tags\.size\(\) <= 8/);
   assert.match(rules, /data\.tags\[0\] is string/);
   // 7: Strict imageUrl path allowlist blocking javascript: and untrusted hosts
-  assert.match(rules, /data\.imageUrl\.matches\('\^\(\/api\/uploads\/\|\/src\/assets\/images\/\)\[a-zA-Z0-9\._\\\\-\/\]\+\$'\)/);
+  assert.match(rules, /function isValidWallpaperImageUrl\(url\)/);
+  assert.match(rules, /isValidWallpaperImageUrl\(data\.imageUrl\)/);
+  assert.match(rules, /public\\\\\.blob\\\\\.vercel-storage\\\\\.com/);
+
+  const blueprintRegex = new RegExp(blueprint.entities.Wallpaper.properties.imageUrl.pattern);
+  assert.equal(
+    blueprintRegex.test(
+      'https://abc123def.public.blob.vercel-storage.com/wallpapers/user123/spiti-aBcD1234.jpg',
+    ),
+    true,
+  );
+  assert.equal(
+    blueprintRegex.test(
+      'https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0290408139.firebasestorage.app/o/wallpapers%2Fuser123%2Fabc-123.jpg?alt=media&token=999-aaa',
+    ),
+    true,
+  );
+  assert.equal(blueprintRegex.test('/api/uploads/7f0effd7-34b0-4290-ad4c-467a6b229171.jpg'), true);
+  assert.equal(blueprintRegex.test('javascript:alert(1)'), false);
+  assert.equal(blueprintRegex.test('https://evil.example.com/photo.jpg'), false);
+  assert.equal(
+    blueprintRegex.test(
+      'https://abc123def.public.blob.vercel-storage.com/other-folder/photo.jpg',
+    ),
+    false,
+  );
+  assert.equal(
+    blueprintRegex.test(
+      'https://firebasestorage.googleapis.com/v0/b/other-project.firebasestorage.app/o/wallpapers%2Fu%2Fa.jpg',
+    ),
+    false,
+  );
   // 8: Server timestamp enforcement
   assert.match(rules, /incoming\(\)\.createdAt == request\.time/);
   assert.match(rules, /incoming\(\)\.updatedAt == request\.time/);

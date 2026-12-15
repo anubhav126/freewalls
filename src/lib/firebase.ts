@@ -30,6 +30,7 @@ import type { DeviceType, Orientation, WallpaperItem } from '../types/wallpaper'
 import { WALLPAPER_CONSTRAINTS } from '../utils/wallpaperValidation';
 import { normalizeTag } from '../utils/wallpaperFilters';
 import { buildCaptureSettingsSummary } from '../utils/exifParser';
+import { deleteVercelBlobImage } from './blobUpload';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -472,11 +473,16 @@ export async function incrementWallpaperDownloadsInFirestore(wallpaperId: string
   }
 }
 
-export async function deleteWallpaperInFirestore(wallpaperId: string): Promise<void> {
+export async function deleteWallpaperInFirestore(
+  wallpaperId: string,
+  imageUrl?: string,
+): Promise<void> {
   const path = `wallpapers/${wallpaperId}`;
   try {
     await deleteDoc(doc(db, 'wallpapers', wallpaperId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+
+  await deleteVercelBlobImage(auth.currentUser, imageUrl);
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CURATED_WALLPAPERS } from '../data/curatedWallpapers';
+import type { WallpaperItem } from '../types/wallpaper';
 import {
   buildDownloadFilename,
   buildDownloadUrl,
@@ -11,6 +11,7 @@ import {
   normalizeTag,
   parseTagInput,
 } from './wallpaperFilters';
+
 import { hasValidationErrors, validateUploadForm } from './wallpaperValidation';
 import {
   buildCaptureSettingsSummary,
@@ -22,6 +23,87 @@ import {
   inferDeviceTypeFromExif,
   parseExifFromBuffer,
 } from './exifParser';
+
+const TEST_WALLPAPERS: WallpaperItem[] = [
+  {
+    id: 'w-alpine',
+    uploaderUid: 'u1',
+    uploaderName: 'Elena Rossi',
+    uploaderPhotoUrl: '',
+    title: 'Dolomites Above the Mist',
+    description: 'Dawn light over the Dolomites.',
+    deviceType: 'camera',
+    deviceModel: 'Sony A7R V',
+    shutterSpeed: '1/250s',
+    iso: 'ISO 100',
+    aperture: 'f/5.6',
+    focalLength: '35mm',
+    captureSettings: '35mm · f/5.6 · 1/250s · ISO 100',
+    tags: ['mountains', 'nature', 'minimal'],
+    imageUrl: '/api/uploads/11111111-1111-1111-1111-111111111111.jpg',
+    width: 3840,
+    height: 2160,
+    fileSizeBytes: 3200000,
+    orientation: 'landscape',
+    visibility: 'public',
+    favoritesCount: 14,
+    downloadsCount: 89,
+    createdAtMs: 3000,
+    source: 'firestore',
+  },
+  {
+    id: 'w-kyoto',
+    uploaderUid: 'u2',
+    uploaderName: 'Kenji Takahashi',
+    uploaderPhotoUrl: '',
+    title: 'Rain Over Pontocho Alley',
+    description: 'Evening rain in Kyoto.',
+    deviceType: 'phone',
+    deviceModel: 'iPhone 16 Pro',
+    shutterSpeed: '1/60s',
+    iso: 'ISO 640',
+    aperture: 'f/1.8',
+    focalLength: '24mm',
+    captureSettings: '24mm · f/1.8 · 1/60s · ISO 640',
+    tags: ['street', 'night', 'rain'],
+    imageUrl: '/api/uploads/22222222-2222-2222-2222-222222222222.jpg',
+    width: 1290,
+    height: 2796,
+    fileSizeBytes: 2400000,
+    orientation: 'portrait',
+    visibility: 'public',
+    favoritesCount: 28,
+    downloadsCount: 140,
+    createdAtMs: 2000,
+    source: 'firestore',
+  },
+  {
+    id: 'w-leica',
+    uploaderUid: 'u3',
+    uploaderName: 'Claire Moreau',
+    uploaderPhotoUrl: '',
+    title: 'Travertine Shadows, 4 PM',
+    description: 'Architectural sunlight.',
+    deviceType: 'camera',
+    deviceModel: 'Leica Q3',
+    shutterSpeed: '1/500s',
+    iso: 'ISO 100',
+    aperture: 'f/8',
+    focalLength: '28mm',
+    captureSettings: '28mm · f/8 · 1/500s · ISO 100',
+    tags: ['architecture', 'minimal'],
+    imageUrl: '/api/uploads/33333333-3333-3333-3333-333333333333.jpg',
+    width: 2400,
+    height: 1800,
+    fileSizeBytes: 2900000,
+    orientation: 'landscape',
+    visibility: 'public',
+    favoritesCount: 17,
+    downloadsCount: 96,
+    createdAtMs: 1000,
+    source: 'firestore',
+  },
+];
 
 /**
  * Helper to build a real binary JPEG with an APP1 Exif\0\0 TIFF IFD0 + ExifSubIFD
@@ -230,11 +312,11 @@ test('tag normalization and parsing enforce bounds and deduplication', () => {
 });
 
 test('wallpaper filtering supports search, camera/phone, landscape/portrait, tags, and favorites', () => {
-  const favs = new Set<string>(['curated-tokyo-rain']);
+  const favs = new Set<string>(['w-kyoto']);
 
   // Landscape vs Portrait support
   const landscapes = filterWallpapers(
-    CURATED_WALLPAPERS,
+    TEST_WALLPAPERS,
     {
       searchQuery: '',
       deviceType: 'all',
@@ -246,11 +328,11 @@ test('wallpaper filtering supports search, camera/phone, landscape/portrait, tag
     favs,
     null,
   );
-  assert.equal(landscapes.length, 3);
+  assert.equal(landscapes.length, 2);
   assert.ok(landscapes.every((w) => w.orientation === 'landscape'));
 
   const portraits = filterWallpapers(
-    CURATED_WALLPAPERS,
+    TEST_WALLPAPERS,
     {
       searchQuery: '',
       deviceType: 'all',
@@ -262,12 +344,12 @@ test('wallpaper filtering supports search, camera/phone, landscape/portrait, tag
     favs,
     null,
   );
-  assert.equal(portraits.length, 3);
+  assert.equal(portraits.length, 1);
   assert.ok(portraits.every((w) => w.orientation === 'portrait'));
 
   // Phone filter
   const phones = filterWallpapers(
-    CURATED_WALLPAPERS,
+    TEST_WALLPAPERS,
     {
       searchQuery: '',
       deviceType: 'phone',
@@ -279,12 +361,12 @@ test('wallpaper filtering supports search, camera/phone, landscape/portrait, tag
     favs,
     null,
   );
-  assert.equal(phones.length, 2);
+  assert.equal(phones.length, 1);
   assert.ok(phones.every((w) => w.deviceType === 'phone'));
 
   // Search by photographer or camera
   const leicaSearch = filterWallpapers(
-    CURATED_WALLPAPERS,
+    TEST_WALLPAPERS,
     {
       searchQuery: 'Leica',
       deviceType: 'all',
@@ -297,11 +379,11 @@ test('wallpaper filtering supports search, camera/phone, landscape/portrait, tag
     null,
   );
   assert.equal(leicaSearch.length, 1);
-  assert.equal(leicaSearch[0].id, 'curated-brutalist-light');
+  assert.equal(leicaSearch[0].id, 'w-leica');
 
   // Favorites tab
   const onlyFavs = filterWallpapers(
-    CURATED_WALLPAPERS,
+    TEST_WALLPAPERS,
     {
       searchQuery: '',
       deviceType: 'all',
@@ -314,7 +396,7 @@ test('wallpaper filtering supports search, camera/phone, landscape/portrait, tag
     null,
   );
   assert.equal(onlyFavs.length, 1);
-  assert.equal(onlyFavs[0].id, 'curated-tokyo-rain');
+  assert.equal(onlyFavs[0].id, 'w-kyoto');
 });
 
 test('orientation, file size, popular tags, and download URLs compute accurately', () => {
@@ -324,18 +406,36 @@ test('orientation, file size, popular tags, and download URLs compute accurately
   assert.equal(formatFileSize(512 * 1024), '512 KB');
   assert.equal(formatFileSize(4.5 * 1024 * 1024), '4.5 MB');
 
-  const tags = extractPopularTags(CURATED_WALLPAPERS, 5);
+  const tags = extractPopularTags(TEST_WALLPAPERS, 5);
   assert.equal(tags[0].tag, 'minimal');
-  assert.equal(tags[0].count, 4);
-  assert.equal(tags[1].tag, 'nature');
-  assert.equal(tags[1].count, 4);
+  assert.equal(tags[0].count, 2);
 
-  const sample = CURATED_WALLPAPERS[0];
+  const sample = TEST_WALLPAPERS[0];
   assert.equal(
     buildDownloadFilename(sample.title, sample.deviceModel, sample.imageUrl),
     'dolomites-above-the-mist-sony-a7r-v.jpg',
   );
-  assert.ok(buildDownloadUrl(sample).startsWith('/api/download-curated/wallpaper_alpine_mist_'));
+  assert.ok(
+    buildDownloadUrl(sample).startsWith(
+      '/api/uploads/11111111-1111-1111-1111-111111111111.jpg?download=1&name=',
+    ),
+  );
+
+  const vercelBlobUrl =
+    'https://abc123def.public.blob.vercel-storage.com/wallpapers/user123/spiti-aBcD1234.webp';
+  assert.equal(
+    buildDownloadFilename('Spiti Valley Dawn', 'iPhone 13 Pro', vercelBlobUrl),
+    'spiti-valley-dawn-iphone-13-pro.webp',
+  );
+  assert.equal(buildDownloadUrl({ ...sample, imageUrl: vercelBlobUrl }), vercelBlobUrl);
+
+  const cloudUrl =
+    'https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0290408139.firebasestorage.app/o/wallpapers%2Fuser123%2Fphoto-id.png?alt=media&token=abc-123';
+  assert.equal(
+    buildDownloadFilename('Spiti Valley Dawn', 'iPhone 13 Pro', cloudUrl),
+    'spiti-valley-dawn-iphone-13-pro.png',
+  );
+  assert.equal(buildDownloadUrl({ ...sample, imageUrl: cloudUrl }), cloudUrl);
 });
 
 test('upload form validation rejects missing required fields and accepts valid submissions', () => {

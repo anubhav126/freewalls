@@ -19,7 +19,7 @@ import {
   SUGGESTED_CAMERA_MODELS,
   SUGGESTED_PHONE_MODELS,
   SUGGESTED_TAGS,
-} from '../data/curatedWallpapers';
+} from '../data/suggestions';
 import {
   buildCaptureSettingsSummary,
   parseExifFromFile,
@@ -36,6 +36,7 @@ import {
   validateUploadForm,
 } from '../utils/wallpaperValidation';
 import { createWallpaperRecord } from '../lib/firebase';
+import { uploadWallpaperImage } from '../lib/blobUpload';
 
 interface UploadModalProps {
   open: boolean;
@@ -84,6 +85,7 @@ export function UploadModal({
   const [errors, setErrors] = useState<UploadValidationErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -118,6 +120,7 @@ export function UploadModal({
     setExifStatus({ state: 'idle' });
     setErrors({});
     setSubmitError(null);
+    setUploadProgress(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -240,28 +243,11 @@ export function UploadModal({
     if (!selectedFile) return;
 
     setSubmitting(true);
+    setUploadProgress(0);
     try {
-      const idToken = await user.getIdToken();
-      const formData = new FormData();
-      formData.append('file', selectedFile);
-
-      const uploadRes = await fetch('/api/uploads', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: formData,
+      const uploaded = await uploadWallpaperImage(user, selectedFile, (percent) => {
+        setUploadProgress(percent);
       });
-
-      const uploadBody = (await uploadRes.json()) as {
-        imageUrl?: string;
-        fileSizeBytes?: number;
-        error?: string;
-      };
-
-      if (!uploadRes.ok || !uploadBody.imageUrl) {
-        throw new Error(uploadBody.error || 'Failed to upload original image.');
-      }
 
       const orientation = deriveOrientation(dimensions.width, dimensions.height);
       const created = await createWallpaperRecord(user, {
@@ -275,10 +261,10 @@ export function UploadModal({
         focalLength,
         captureSettings,
         tags: finalTags,
-        imageUrl: uploadBody.imageUrl,
+        imageUrl: uploaded.imageUrl,
         width: dimensions.width || 1920,
         height: dimensions.height || 1080,
-        fileSizeBytes: uploadBody.fileSizeBytes ?? selectedFile.size,
+        fileSizeBytes: uploaded.fileSizeBytes,
         orientation,
       });
 
@@ -290,6 +276,7 @@ export function UploadModal({
       setSubmitError(msg);
     } finally {
       setSubmitting(false);
+      setUploadProgress(null);
     }
   };
 
@@ -755,7 +742,11 @@ export function UploadModal({
               disabled={submitting}
               className="px-5 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 disabled:opacity-60 transition-colors"
             >
-              {submitting ? 'Publishing...' : 'Publish Free Wallpaper'}
+              {submitting
+                ? uploadProgress !== null && uploadProgress < 100
+                  ? `Uploading ${uploadProgress}%...`
+                  : 'Publishing...'
+                : 'Publish Free Wallpaper'}
             </button>
           </div>
         </form>

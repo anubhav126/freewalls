@@ -158,6 +158,13 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
+  app.get('/api/blob-upload', (_req: Request, res: Response) => {
+    res.json({
+      storage: 'local',
+      configured: true,
+    });
+  });
+
   // Upload full-quality original wallpaper image (authenticated)
   app.post(
     '/api/uploads',
@@ -238,43 +245,6 @@ async function startServer(): Promise<void> {
       res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
     }
 
-    res.sendFile(resolvedPath);
-  });
-
-  // Full-quality download endpoint for bundled curated wallpapers
-  app.get('/api/download-curated/:filename', (req: Request, res: Response) => {
-    const filename = String(req.params.filename || '');
-    if (!/^[a-z0-9_-]+\.(jpg|jpeg|png|webp)$/i.test(filename)) {
-      res.status(400).json({ error: 'Invalid wallpaper filename.' });
-      return;
-    }
-
-    const candidateDirs = [
-      path.resolve(ROOT_DIR, 'src', 'assets', 'images'),
-      path.resolve(ROOT_DIR, 'dist', 'src', 'assets', 'images'),
-    ];
-
-    let resolvedPath: string | null = null;
-    for (const dir of candidateDirs) {
-      const candidate = path.resolve(dir, filename);
-      if (candidate.startsWith(dir + path.sep) && fs.existsSync(candidate)) {
-        resolvedPath = candidate;
-        break;
-      }
-    }
-
-    if (!resolvedPath) {
-      res.status(404).json({ error: 'Wallpaper file not found.' });
-      return;
-    }
-
-    const ext = path.extname(filename).slice(1).toLowerCase();
-    const mime = MIME_BY_EXT[ext] || 'image/jpeg';
-    const downloadName = sanitizeDownloadFilename(req.query.name, ext);
-
-    res.setHeader('Content-Type', mime);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
     res.sendFile(resolvedPath);
   });
 
