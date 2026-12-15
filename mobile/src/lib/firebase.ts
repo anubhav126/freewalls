@@ -1,0 +1,399 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { initializeApp, getApps } from 'firebase/app';
+import {
+  GoogleAuthProvider,
+  initializeAuth,
+  getAuth,
+  signInWithCredential,
+  signOut,
+  type Auth,
+  type User,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  getFirestore,
+  increment,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+  type DocumentData,
+} from 'firebase/firestore';
+import type { DeviceType, Orientation, WallpaperItem } from '../types/wallpaper';
+import { WALLPAPER_CONSTRAINTS } from '../types/wallpaper';
+import { buildCaptureSettingsSummary } from '../utils/iosExif';
+import { normalizeTag } from '../utils/wallpaperFilters';
+import { deleteVercelBlobImage } from './blobUpload';
+
+// Shares the exact same Firebase project and Firestore database as the Free Walls web app
+export const FIREBASE_CONFIG = {
+  projectId: 'gen-lang-client-0290408139',
+  appId: '1:22767603645:web:a779198e949397354f4cd4',
+  apiKey: 'AIzaSyD7csxORwVDZTgG5uP-awxYSknxXch6Hrc',
+  authDomain: 'gen-lang-client-0290408139.firebaseapp.com',
+  firestoreDatabaseId: 'ai-studio-f3941efd-d52a-40fd-8176-31f02959906f',
+  storageBucket: 'gen-lang-client-0290408139.firebasestorage.app',
+  messagingSenderId: '22767603645',
+  webClientId: '22767603645-sr64lagk462d8bu2uq908oqf6h88fnt9.apps.googleusercontent.com',
+} as const;
+
+const app = getApps().length > 0 ? getApps()[0] : initializeApp(FIREBASE_CONFIG);
+export const db = getFirestore(app, FIREBASE_CONFIG.firestoreDatabaseId);
+
+function createMobileAuth(): Auth {
+  try {
+    // Dynamically read React Native persistence helper exported by firebase/auth
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const authModule = require('firebase/auth') as {
+      getReactNativePersistence?: (storage: typeof AsyncStorage) => unknown;
+    };
+    if (typeof authModule.getReactNativePersistence === 'function') {
+      return initializeAuth(app, {
+        persistence: authModule.getReactNativePersistence(AsyncStorage) as never,
+      });
+    }
+    return getAuth(app);
+  } catch {
+    return getAuth(app);
+  }
+}
+
+export const auth = createMobileAuth();
+
+const syncedProfileUids = new Set<string>();
+const pendingProfileSync = new Map<string, Promise<void>>();
+
+export async function ensureUserProfile(user: User): Promise<void> {
+  if (syncedProfileUids.has(user.uid)) return;
+  const inflight = pendingProfileSync.get(user.uid);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    const userRef = doc(db, 'users', user.uid);
+    const safeDisplayName =
+      (user.displayName || 'Photographer')
+        .trim()
+        .slice(0, WALLPAPER_CONSTRAINTS.uploaderNameMax) || 'Photographer';
+    const safePhotoUrl =
+      user.photoURL && user.photoURL.startsWith('https://')
+        ? user.photoURL.slice(0, 500)
+        : '';
+
+    try {
+      const existing = await getDoc(userRef);
+      if (!existing.exists()) {
+        try {
+          await setDoc(userRef, {
+            uid: user.uid,
+            displayName: safeDisplayName,
+            photoUrl: safePhotoUrl,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (createErr) {
+          const recheck = await getDoc(userRef);
+          if (!recheck.exists()) throw createErr;
+          const recheckData = recheck.data();
+          if (
+            recheckData.displayName !== safeDisplayName ||
+            recheckData.photoUrl !== safePhotoUrl
+          ) {
+            await updateDoc(userRef, {
+              displayName: safeDisplayName,
+              photoUrl: safePhotoUrl,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      } else {
+        const data = existing.data();
+        if (data.displayName !== safeDisplayName || data.photoUrl !== safePhotoUrl) {
+          await updateDoc(userRef, {
+            displayName: safeDisplayName,
+            photoUrl: safePhotoUrl,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      syncedProfileUids.add(user.uid);
+    } finally {
+      pendingProfileSync.delete(user.uid);
+    }
+  })();
+
+  pendingProfileSync.set(user.uid, task);
+  return task;
+}
+
+export async function signInWithGoogleIdToken(idToken: string): Promise<User> {
+  const credential = GoogleAuthProvider.credential(idToken);
+  const result = await signInWithCredential(auth, credential);
+  await ensureUserProfile(result.user);
+  return result.user;
+}
+
+export async function signOutUser(): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (uid) syncedProfileUids.delete(uid);
+  await signOut(auth);
+}
+
+const API_BASE_URL = (
+  process.env.EXPO_PUBLIC_API_BASE_URL || 'https://freewalls.vercel.app'
+).replace(/\/+$/, '');
+
+function resolveImageUrl(rawUrl: string): string {
+  if (rawUrl.startsWith('https://') || rawUrl.startsWith('http://')) {
+    return rawUrl;
+  }
+  if (rawUrl.startsWith('/')) {
+    return `${API_BASE_URL}${rawUrl}`;
+  }
+  return rawUrl;
+}
+
+function docToWallpaper(id: string, data: DocumentData): WallpaperItem | null {
+  if (
+    typeof data.title !== 'string' ||
+    typeof data.imageUrl !== 'string' ||
+    typeof data.uploaderName !== 'string' ||
+    typeof data.deviceModel !== 'string'
+  ) {
+    return null;
+  }
+
+  const createdAtMs =
+    data.createdAt instanceof Timestamp
+      ? data.createdAt.toMillis()
+      : typeof data.createdAt === 'number'
+        ? data.createdAt
+        : Date.now();
+
+  const shutterSpeed = typeof data.shutterSpeed === 'string' ? data.shutterSpeed : '';
+  const iso = typeof data.iso === 'string' ? data.iso : '';
+  const aperture = typeof data.aperture === 'string' ? data.aperture : '';
+  const focalLength = typeof data.focalLength === 'string' ? data.focalLength : '';
+  const captureSettings =
+    typeof data.captureSettings === 'string' && data.captureSettings
+      ? data.captureSettings
+      : buildCaptureSettingsSummary({ focalLength, aperture, shutterSpeed, iso });
+
+  return {
+    id,
+    uploaderUid: String(data.uploaderUid || ''),
+    uploaderName: data.uploaderName,
+    uploaderPhotoUrl: typeof data.uploaderPhotoUrl === 'string' ? data.uploaderPhotoUrl : '',
+    title: data.title,
+    description: typeof data.description === 'string' ? data.description : '',
+    deviceType: data.deviceType === 'phone' ? 'phone' : 'camera',
+    deviceModel: data.deviceModel,
+    shutterSpeed,
+    iso,
+    aperture,
+    focalLength,
+    captureSettings,
+    tags: Array.isArray(data.tags)
+      ? data.tags.filter((t): t is string => typeof t === 'string')
+      : [],
+    imageUrl: resolveImageUrl(data.imageUrl),
+    width: typeof data.width === 'number' ? data.width : 1920,
+    height: typeof data.height === 'number' ? data.height : 1080,
+    fileSizeBytes: typeof data.fileSizeBytes === 'number' ? data.fileSizeBytes : 0,
+    orientation:
+      data.orientation === 'portrait' || data.orientation === 'square'
+        ? data.orientation
+        : 'landscape',
+    visibility: 'public',
+    favoritesCount: typeof data.favoritesCount === 'number' ? data.favoritesCount : 0,
+    downloadsCount: typeof data.downloadsCount === 'number' ? data.downloadsCount : 0,
+    createdAtMs,
+  };
+}
+
+export async function fetchPublicWallpapers(): Promise<WallpaperItem[]> {
+  const q = query(collection(db, 'wallpapers'), where('visibility', '==', 'public'), limit(80));
+  const snapshot = await getDocs(q);
+  const items: WallpaperItem[] = [];
+  snapshot.forEach((docSnap) => {
+    const parsed = docToWallpaper(docSnap.id, docSnap.data());
+    if (parsed) items.push(parsed);
+  });
+  items.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  return items;
+}
+
+export async function fetchUserFavoriteIds(uid: string): Promise<string[]> {
+  const q = query(
+    collection(db, 'users', uid, 'favorites'),
+    where('userId', '==', uid),
+    limit(200),
+  );
+  const snapshot = await getDocs(q);
+  return snapshot.docs.map((d) => d.id);
+}
+
+export interface CreateWallpaperPayload {
+  title: string;
+  description: string;
+  deviceType: DeviceType;
+  deviceModel: string;
+  shutterSpeed: string;
+  iso: string;
+  aperture: string;
+  focalLength: string;
+  captureSettings: string;
+  tags: string[];
+  imageUrl: string;
+  width: number;
+  height: number;
+  fileSizeBytes: number;
+  orientation: Orientation;
+}
+
+export async function createWallpaperRecord(
+  user: User,
+  payload: CreateWallpaperPayload,
+): Promise<WallpaperItem> {
+  const wallpaperRef = doc(collection(db, 'wallpapers'));
+  const cleanTags = payload.tags
+    .map(normalizeTag)
+    .filter(Boolean)
+    .slice(0, WALLPAPER_CONSTRAINTS.tagsMax);
+
+  const safeUploaderName =
+    (user.displayName || 'Photographer')
+      .trim()
+      .slice(0, WALLPAPER_CONSTRAINTS.uploaderNameMax) || 'Photographer';
+  const safePhotoUrl =
+    user.photoURL && user.photoURL.startsWith('https://')
+      ? user.photoURL.slice(0, 500)
+      : '';
+
+  const shutterSpeed = payload.shutterSpeed.trim().slice(0, WALLPAPER_CONSTRAINTS.shutterSpeedMax);
+  const iso = payload.iso.trim().slice(0, WALLPAPER_CONSTRAINTS.isoMax);
+  const aperture = payload.aperture.trim().slice(0, WALLPAPER_CONSTRAINTS.apertureMax);
+  const focalLength = payload.focalLength.trim().slice(0, WALLPAPER_CONSTRAINTS.focalLengthMax);
+  const captureSettings = (
+    payload.captureSettings.trim() ||
+    buildCaptureSettingsSummary({ focalLength, aperture, shutterSpeed, iso })
+  ).slice(0, WALLPAPER_CONSTRAINTS.captureSettingsMax);
+
+  const docData = {
+    uploaderUid: user.uid,
+    uploaderName: safeUploaderName,
+    uploaderPhotoUrl: safePhotoUrl,
+    title: payload.title.trim().slice(0, WALLPAPER_CONSTRAINTS.titleMax),
+    description: payload.description.trim().slice(0, WALLPAPER_CONSTRAINTS.descriptionMax),
+    deviceType: payload.deviceType,
+    deviceModel: payload.deviceModel.trim().slice(0, WALLPAPER_CONSTRAINTS.deviceModelMax),
+    shutterSpeed,
+    iso,
+    aperture,
+    focalLength,
+    captureSettings,
+    tags: cleanTags,
+    imageUrl: payload.imageUrl.slice(0, 500),
+    width: Math.max(
+      WALLPAPER_CONSTRAINTS.minDimension,
+      Math.min(WALLPAPER_CONSTRAINTS.maxDimension, Math.round(payload.width)),
+    ),
+    height: Math.max(
+      WALLPAPER_CONSTRAINTS.minDimension,
+      Math.min(WALLPAPER_CONSTRAINTS.maxDimension, Math.round(payload.height)),
+    ),
+    fileSizeBytes: Math.max(
+      1,
+      Math.min(WALLPAPER_CONSTRAINTS.maxFileSizeBytes, Math.round(payload.fileSizeBytes)),
+    ),
+    orientation: payload.orientation,
+    visibility: 'public' as const,
+    favoritesCount: 0,
+    downloadsCount: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  await setDoc(wallpaperRef, docData);
+
+  return {
+    id: wallpaperRef.id,
+    uploaderUid: docData.uploaderUid,
+    uploaderName: docData.uploaderName,
+    uploaderPhotoUrl: docData.uploaderPhotoUrl,
+    title: docData.title,
+    description: docData.description,
+    deviceType: docData.deviceType,
+    deviceModel: docData.deviceModel,
+    shutterSpeed: docData.shutterSpeed,
+    iso: docData.iso,
+    aperture: docData.aperture,
+    focalLength: docData.focalLength,
+    captureSettings: docData.captureSettings,
+    tags: docData.tags,
+    imageUrl: docData.imageUrl,
+    width: docData.width,
+    height: docData.height,
+    fileSizeBytes: docData.fileSizeBytes,
+    orientation: docData.orientation,
+    visibility: 'public',
+    favoritesCount: 0,
+    downloadsCount: 0,
+    createdAtMs: Date.now(),
+  };
+}
+
+export async function toggleFavoriteInFirestore(
+  user: User,
+  wallpaperId: string,
+  currentlyFavorited: boolean,
+): Promise<void> {
+  await ensureUserProfile(user);
+
+  const favRef = doc(db, 'users', user.uid, 'favorites', wallpaperId);
+  const wallRef = doc(db, 'wallpapers', wallpaperId);
+  const batch = writeBatch(db);
+
+  if (currentlyFavorited) {
+    batch.delete(favRef);
+    batch.update(wallRef, {
+      favoritesCount: increment(-1),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(favRef, {
+      userId: user.uid,
+      wallpaperId,
+      createdAt: serverTimestamp(),
+    });
+    batch.update(wallRef, {
+      favoritesCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  await batch.commit();
+}
+
+export async function incrementWallpaperDownloadsInFirestore(wallpaperId: string): Promise<void> {
+  if (!auth.currentUser) return;
+  await updateDoc(doc(db, 'wallpapers', wallpaperId), {
+    downloadsCount: increment(1),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteWallpaperInFirestore(
+  wallpaperId: string,
+  imageUrl?: string,
+): Promise<void> {
+  await deleteDoc(doc(db, 'wallpapers', wallpaperId));
+  await deleteVercelBlobImage(auth.currentUser, imageUrl);
+}

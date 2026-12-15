@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "Free Walls",
+    "slug": "free-walls",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "freewalls",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "splash": {
+      "backgroundColor": "#09090B"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.freewalls.app",
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "Free Walls needs access to your photo library so you can upload full-resolution wallpapers and read EXIF camera details.",
+        "NSPhotoLibraryAddUsageDescription": "Free Walls needs permission to save full-resolution wallpapers directly to your Photos library."
+      }
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Free Walls uses your Photos library to upload full-resolution wallpapers and extract camera EXIF details."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Free Walls saves downloaded wallpapers to your Photos library.",
+          "savePhotosPermission": "Free Walls saves full-resolution wallpapers to your Photos library.",
+          "isAccessMediaLocationEnabled": true
+        }
+      ]
+    ],
+    "extra": {
+      "apiBaseUrl": "https://freewalls.vercel.app"
+    }
+  }
+}
