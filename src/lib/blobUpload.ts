@@ -20,12 +20,27 @@ function generateUploadFilename(ext: string): string {
 interface UploadCapabilityResponse {
   storage?: 'vercel-blob' | 'local';
   configured?: boolean;
+  error?: string;
 }
 
 async function detectUploadBackend(): Promise<UploadCapabilityResponse> {
   try {
     const res = await fetch('/api/blob-upload', { method: 'GET' });
-    if (!res.ok) return { storage: 'vercel-blob', configured: true };
+    if (!res.ok) {
+      return {
+        storage: 'vercel-blob',
+        configured: false,
+        error: `Upload API returned HTTP ${res.status}. Redeploy after connecting Vercel Blob in Storage.`,
+      };
+    }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        storage: 'vercel-blob',
+        configured: false,
+        error: 'Upload API route was not found on this deployment. Please push the latest /api files and redeploy.',
+      };
+    }
     return (await res.json()) as UploadCapabilityResponse;
   } catch {
     return { storage: 'vercel-blob', configured: true };
@@ -81,7 +96,8 @@ export async function uploadWallpaperImage(
 
   if (capability.configured === false) {
     throw new Error(
-      'Vercel Blob is not connected yet. In your Vercel project, go to Storage → Create Database → Blob, then redeploy.',
+      capability.error ||
+        'Vercel Blob is not connected yet. In your Vercel project, go to Storage → Create Database → Blob, then redeploy.',
     );
   }
 

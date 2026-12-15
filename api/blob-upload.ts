@@ -1,8 +1,7 @@
 import { handleUpload, type HandleUploadBody } from '@vercel/blob/client';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import firebaseConfig from '../firebase-applet-config.json';
 
-const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0290408139';
 const FIREBASE_JWKS = createRemoteJWKSet(
   new URL(
     'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com',
