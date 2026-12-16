@@ -16,6 +16,8 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import type { User } from 'firebase/auth';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { Ionicons } from '@expo/vector-icons';
 import type { AppTheme } from '../theme';
 import type { ThemePreference, WallpaperItem } from '../types/wallpaper';
@@ -31,16 +33,17 @@ import { BrandLogo } from './BrandLogo';
 interface ProfileViewProps {
   user: User | null;
   authLoading: boolean;
-  wallpapers: WallpaperItem[];
+  appleAvailable: boolean;
+  myUploads: WallpaperItem[];
   favoriteIds: ReadonlySet<string>;
   pullRefreshing: boolean;
-  manualRefreshing: boolean;
+  headerOffset: number;
   theme: AppTheme;
   themePreference: ThemePreference;
   hapticsEnabled: boolean;
   onPullRefresh: () => void;
-  onManualRefresh: () => void;
   onSignIn: () => void;
+  onSignInApple: () => void;
   onSignOut: () => void;
   onOpenUpload: () => void;
   onSelectWallpaper: (wallpaper: WallpaperItem) => void;
@@ -71,16 +74,17 @@ function truncateUid(uid: string): string {
 export function ProfileView({
   user,
   authLoading,
-  wallpapers,
+  appleAvailable,
+  myUploads,
   favoriteIds,
   pullRefreshing,
-  manualRefreshing,
+  headerOffset,
   theme,
   themePreference,
   hapticsEnabled,
   onPullRefresh,
-  onManualRefresh,
   onSignIn,
+  onSignInApple,
   onSignOut,
   onOpenUpload,
   onSelectWallpaper,
@@ -91,18 +95,19 @@ export function ProfileView({
   onShowToast,
   onScroll,
 }: ProfileViewProps) {
-  const myUploads = useMemo(() => {
-    if (!user) return [];
-    return wallpapers.filter((w) => w.uploaderUid === user.uid);
-  }, [wallpapers, user]);
+  const insets = useSafeAreaInsets();
 
   const stats = useMemo(() => {
+    let publishedCount = 0;
     let totalLikes = 0;
     let totalDownloads = 0;
     let totalBytes = 0;
     const gearCounts = new Map<string, number>();
 
     for (const item of myUploads) {
+      if (item.status !== 'processing' && item.status !== 'failed') {
+        publishedCount += 1;
+      }
       totalLikes += item.favoritesCount;
       totalDownloads += item.downloadsCount;
       totalBytes += item.fileSizeBytes;
@@ -121,7 +126,7 @@ export function ProfileView({
     }
 
     return {
-      uploadsCount: myUploads.length,
+      uploadsCount: publishedCount,
       totalLikes,
       totalDownloads,
       totalBytes,
@@ -134,7 +139,7 @@ export function ProfileView({
 
   const handleConfirmSignOut = () => {
     hapticWarning();
-    Alert.alert('Sign Out', 'Sign out of your Free Walls Google account?', [
+    Alert.alert('Sign Out', 'Sign out of your Free Walls account?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Sign Out',
@@ -191,14 +196,25 @@ export function ProfileView({
 
   return (
     <ScrollView
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={[
+        styles.scrollContent,
+        {
+          paddingTop: 16 + headerOffset,
+          paddingBottom: 96 + Math.max(insets.bottom, 12),
+        },
+      ]}
       showsVerticalScrollIndicator={false}
       contentInsetAdjustmentBehavior="never"
       automaticallyAdjustContentInsets={false}
       onScroll={onScroll}
       scrollEventThrottle={16}
       refreshControl={
-        <RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} tintColor={theme.text} />
+        <RefreshControl
+          refreshing={pullRefreshing}
+          onRefresh={onPullRefresh}
+          progressViewOffset={headerOffset}
+          tintColor={theme.text}
+        />
       }
     >
       {/* Account Hero Card */}
@@ -231,7 +247,7 @@ export function ProfileView({
                 </View>
 
                 <Text numberOfLines={1} style={[styles.heroEmail, { color: theme.textMuted }]}>
-                  {user.email || 'Google Account'}
+                  {user.email || 'Connected Account'}
                 </Text>
                 <Text style={[styles.heroSub, { color: theme.textSubtle }]}>
                   Member since {formatDateLabel(user.metadata?.creationTime)}
@@ -258,143 +274,145 @@ export function ProfileView({
               <View style={styles.heroIdentity}>
                 <Text style={[styles.heroName, { color: theme.text }]}>Guest Photographer</Text>
                 <Text style={[styles.heroEmail, { color: theme.textMuted }]}>
-                  Sign in with Google to sync favorites across iPhone & web and publish full-resolution wallpapers.
+                  Sign in to sync favorites across iPhone &amp; web and publish full-resolution wallpapers.
                 </Text>
               </View>
             </View>
 
-            <Pressable
-              onPress={() => {
-                hapticLight();
-                onSignIn();
-              }}
-              disabled={authLoading}
-              accessibilityRole="button"
-              accessibilityLabel="Continue with Google"
-              style={[styles.googleBtn, { backgroundColor: theme.accentBg }]}
-            >
-              {authLoading ? (
-                <ActivityIndicator size="small" color={theme.accentText} />
-              ) : (
-                <Ionicons name="logo-google" size={16} color={theme.accentText} />
+            <View style={styles.authButtonsStack}>
+              {appleAvailable && (
+                <AppleAuthentication.AppleAuthenticationButton
+                  buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+                  buttonStyle={
+                    theme.isDark
+                      ? AppleAuthentication.AppleAuthenticationButtonStyle.WHITE
+                      : AppleAuthentication.AppleAuthenticationButtonStyle.BLACK
+                  }
+                  cornerRadius={12}
+                  style={styles.appleBtn}
+                  onPress={onSignInApple}
+                />
               )}
-              <Text style={[styles.googleBtnText, { color: theme.accentText }]}>
-                {authLoading ? 'Signing in...' : 'Continue with Google'}
-              </Text>
-            </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  hapticLight();
+                  onSignIn();
+                }}
+                disabled={authLoading}
+                accessibilityRole="button"
+                accessibilityLabel="Continue with Google"
+                style={[styles.googleBtn, { backgroundColor: theme.accentBg }]}
+              >
+                {authLoading ? (
+                  <ActivityIndicator size="small" color={theme.accentText} />
+                ) : (
+                  <Ionicons name="logo-google" size={16} color={theme.accentText} />
+                )}
+                <Text style={[styles.googleBtnText, { color: theme.accentText }]}>
+                  {authLoading ? 'Signing in...' : 'Continue with Google'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
         )}
       </View>
 
-      {/* Stats Bento Grid */}
-      <View style={styles.statsGrid}>
-        <StatTile
-          icon="images-outline"
-          label="Published"
-          value={String(stats.uploadsCount)}
-          theme={theme}
-        />
-        <StatTile
-          icon="heart-outline"
-          label="Likes"
-          value={String(stats.totalLikes)}
-          theme={theme}
-        />
-        <StatTile
-          icon="download-outline"
-          label="Downloads"
-          value={String(stats.totalDownloads)}
-          theme={theme}
-        />
-        <StatTile
-          icon="bookmark-outline"
-          label="Saved"
-          value={String(favoriteIds.size)}
-          theme={theme}
-        />
-      </View>
+      {/* Stats & My Uploads (hidden for guests) */}
+      {user && (
+        <>
+          <View style={styles.statsGrid}>
+            <StatTile
+              icon="images-outline"
+              label="Published"
+              value={String(stats.uploadsCount)}
+              theme={theme}
+            />
+            <StatTile
+              icon="heart-outline"
+              label="Favorites"
+              value={String(stats.totalLikes)}
+              theme={theme}
+            />
+            <StatTile
+              icon="arrow-down-outline"
+              label="Downloads"
+              value={String(stats.totalDownloads)}
+              theme={theme}
+            />
+            <StatTile
+              icon="heart"
+              label="My Favorites"
+              value={String(favoriteIds.size)}
+              theme={theme}
+            />
+          </View>
 
-      {/* My Uploads Showcase */}
-      <View style={styles.section}>
-        <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: theme.text }]}>
-            My Uploads {user ? `(${myUploads.length})` : ''}
-          </Text>
-          <Pressable
-            onPress={() => {
-              hapticLight();
-              onOpenUpload();
-            }}
-            style={[styles.sectionActionBtn, { backgroundColor: theme.surfaceElevated }]}
-          >
-            <Ionicons name="add" size={14} color={theme.text} />
-            <Text style={[styles.sectionActionText, { color: theme.text }]}>Upload</Text>
-          </Pressable>
-        </View>
-
-        {user ? (
-          myUploads.length > 0 ? (
-            <View style={styles.uploadsGrid}>
-              {uploadRows.map((row) => (
-                <View key={row.map((r) => r.id).join('-')} style={styles.uploadsRow}>
-                  {row.map((item) => (
-                    <WallpaperCard
-                      key={item.id}
-                      wallpaper={item}
-                      isFavorited={favoriteIds.has(item.id)}
-                      theme={theme}
-                      onPress={() => onSelectWallpaper(item)}
-                      onToggleFavorite={() => onToggleFavorite(item)}
-                    />
-                  ))}
-                  {row.length === 1 && <View style={{ flex: 1 }} />}
-                </View>
-              ))}
-            </View>
-          ) : (
-            <View
-              style={[
-                styles.emptyUploadsCard,
-                { backgroundColor: theme.surface, borderColor: theme.border },
-              ]}
-            >
-              <Ionicons name="camera-outline" size={26} color={theme.textSubtle} />
-              <Text style={[styles.emptyUploadsTitle, { color: theme.text }]}>
-                No wallpapers published yet
-              </Text>
-              <Text style={[styles.emptyUploadsSub, { color: theme.textSubtle }]}>
-                Share a full-resolution shot from your iPhone or camera with automatic EXIF metadata.
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                My Uploads ({myUploads.length})
               </Text>
               <Pressable
                 onPress={() => {
                   hapticLight();
                   onOpenUpload();
                 }}
-                style={[styles.emptyUploadCta, { backgroundColor: theme.accentBg }]}
+                style={[styles.sectionActionBtn, { backgroundColor: theme.surfaceElevated }]}
               >
-                <Text style={[styles.emptyUploadCtaText, { color: theme.accentText }]}>
-                  Upload First Shot
-                </Text>
+                <Ionicons name="add" size={14} color={theme.text} />
+                <Text style={[styles.sectionActionText, { color: theme.text }]}>Upload</Text>
               </Pressable>
             </View>
-          )
-        ) : (
-          <View
-            style={[
-              styles.emptyUploadsCard,
-              { backgroundColor: theme.surface, borderColor: theme.border },
-            ]}
-          >
-            <Ionicons name="cloud-upload-outline" size={24} color={theme.textSubtle} />
-            <Text style={[styles.emptyUploadsTitle, { color: theme.text }]}>
-              Your portfolio lives here
-            </Text>
-            <Text style={[styles.emptyUploadsSub, { color: theme.textSubtle }]}>
-              Sign in with Google to view, manage, and track downloads on your published wallpapers.
-            </Text>
+
+            {myUploads.length > 0 ? (
+              <View style={styles.uploadsGrid}>
+                {uploadRows.map((row) => (
+                  <View key={row.map((r) => r.id).join('-')} style={styles.uploadsRow}>
+                    {row.map((item) => (
+                      <WallpaperCard
+                        key={item.id}
+                        wallpaper={item}
+                        isFavorited={favoriteIds.has(item.id)}
+                        theme={theme}
+                        onPress={() => onSelectWallpaper(item)}
+                        onToggleFavorite={() => onToggleFavorite(item)}
+                      />
+                    ))}
+                    {row.length === 1 && <View style={{ flex: 1 }} />}
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.emptyUploadsCard,
+                  { backgroundColor: theme.surface, borderColor: theme.border },
+                ]}
+              >
+                <Ionicons name="camera-outline" size={26} color={theme.textSubtle} />
+                <Text style={[styles.emptyUploadsTitle, { color: theme.text }]}>
+                  No wallpapers published yet
+                </Text>
+                <Text style={[styles.emptyUploadsSub, { color: theme.textSubtle }]}>
+                  Share a full-resolution shot from your iPhone or camera with automatic EXIF metadata.
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    hapticLight();
+                    onOpenUpload();
+                  }}
+                  style={[styles.emptyUploadCta, { backgroundColor: theme.accentBg }]}
+                >
+                  <Text style={[styles.emptyUploadCtaText, { color: theme.accentText }]}>
+                    Upload First Shot
+                  </Text>
+                </Pressable>
+              </View>
+            )}
           </View>
-        )}
-      </View>
+        </>
+      )}
 
       {/* Account Details (when signed in) */}
       {user && (
@@ -407,7 +425,7 @@ export function ProfileView({
             ]}
           >
             <DetailRow label="Name" value={displayName} theme={theme} />
-            <DetailRow label="Email" value={user.email || 'Connected via Google'} theme={theme} />
+            <DetailRow label="Email" value={user.email || 'Connected Account'} theme={theme} />
             <DetailRow
               label="Account ID"
               value={truncateUid(user.uid)}
@@ -474,7 +492,15 @@ export function ProfileView({
             </View>
           </View>
 
-          <View style={[styles.prefRow, { borderBottomColor: theme.border }]}>
+          <View
+            style={[
+              styles.prefRow,
+              {
+                borderBottomColor: theme.border,
+                borderBottomWidth: !user && favoriteIds.size > 0 ? StyleSheet.hairlineWidth : 0,
+              },
+            ]}
+          >
             <View style={styles.prefLabelWrap}>
               <Ionicons name="pulse-outline" size={18} color={theme.textMuted} />
               <View>
@@ -491,39 +517,6 @@ export function ProfileView({
               thumbColor={theme.isDark && hapticsEnabled ? '#09090B' : '#FFFFFF'}
             />
           </View>
-
-          <Pressable
-            onPress={() => {
-              if (manualRefreshing) return;
-              hapticLight();
-              onManualRefresh();
-            }}
-            disabled={manualRefreshing}
-            style={[
-              styles.actionRow,
-              {
-                borderBottomColor: theme.border,
-                borderBottomWidth: !user && favoriteIds.size > 0 ? StyleSheet.hairlineWidth : 0,
-              },
-            ]}
-          >
-            <View style={styles.prefLabelWrap}>
-              <Ionicons name="sync-outline" size={18} color={theme.textMuted} />
-              <View>
-                <Text style={[styles.rowLabel, { color: theme.text }]}>Refresh Catalog</Text>
-                <Text style={[styles.rowSub, { color: theme.textSubtle }]}>
-                  {manualRefreshing
-                    ? 'Syncing latest wallpapers...'
-                    : `${wallpapers.length} public wallpapers loaded`}
-                </Text>
-              </View>
-            </View>
-            {manualRefreshing ? (
-              <ActivityIndicator size="small" color={theme.textMuted} />
-            ) : (
-              <Ionicons name="chevron-forward" size={16} color={theme.textSubtle} />
-            )}
-          </Pressable>
 
           {!user && favoriteIds.size > 0 && (
             <Pressable onPress={handleConfirmClearGuestFavs} style={styles.actionRow}>
@@ -544,49 +537,51 @@ export function ProfileView({
         </View>
       </View>
 
-      {/* Free Walls & App Info */}
-      <View style={styles.section}>
-        <View style={styles.brandSectionTitleRow}>
-          <BrandLogo size={24} theme={theme} />
-          <Text style={[styles.sectionTitle, { color: theme.text }]}>Free Walls</Text>
-        </View>
-        <View
-          style={[
-            styles.groupedCard,
-            { backgroundColor: theme.surface, borderColor: theme.border },
-          ]}
-        >
-          <Pressable
-            onPress={() => void handleOpenWeb()}
+      {/* Free Walls & App Info (signed in) */}
+      {user && (
+        <View style={styles.section}>
+          <View style={styles.brandSectionTitleRow}>
+            <BrandLogo size={24} theme={theme} />
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>Free Walls</Text>
+          </View>
+          <View
             style={[
-              styles.actionRow,
-              { borderBottomColor: theme.border, borderBottomWidth: StyleSheet.hairlineWidth },
+              styles.groupedCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
             ]}
           >
-            <View style={styles.prefLabelWrap}>
-              <Ionicons name="globe-outline" size={18} color={theme.textMuted} />
-              <Text style={[styles.rowLabel, { color: theme.text }]}>Visit freewalls.vercel.app</Text>
-            </View>
-            <Ionicons name="open-outline" size={16} color={theme.textSubtle} />
-          </Pressable>
+            <Pressable
+              onPress={() => void handleOpenWeb()}
+              style={[
+                styles.actionRow,
+                { borderBottomColor: theme.border, borderBottomWidth: StyleSheet.hairlineWidth },
+              ]}
+            >
+              <View style={styles.prefLabelWrap}>
+                <Ionicons name="globe-outline" size={18} color={theme.textMuted} />
+                <Text style={[styles.rowLabel, { color: theme.text }]}>Visit freewalls.vercel.app</Text>
+              </View>
+              <Ionicons name="open-outline" size={16} color={theme.textSubtle} />
+            </Pressable>
 
-          <Pressable
-            onPress={() => void handleShareApp()}
-            style={[
-              styles.actionRow,
-              { borderBottomColor: theme.border, borderBottomWidth: StyleSheet.hairlineWidth },
-            ]}
-          >
-            <View style={styles.prefLabelWrap}>
-              <Ionicons name="share-outline" size={18} color={theme.textMuted} />
-              <Text style={[styles.rowLabel, { color: theme.text }]}>Share Free Walls</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={theme.textSubtle} />
-          </Pressable>
+            <Pressable
+              onPress={() => void handleShareApp()}
+              style={[
+                styles.actionRow,
+                { borderBottomColor: theme.border, borderBottomWidth: StyleSheet.hairlineWidth },
+              ]}
+            >
+              <View style={styles.prefLabelWrap}>
+                <Ionicons name="share-outline" size={18} color={theme.textMuted} />
+                <Text style={[styles.rowLabel, { color: theme.text }]}>Share Free Walls</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={theme.textSubtle} />
+            </Pressable>
 
-          <DetailRow label="App Version" value="1.0.0 · Expo SDK 58" isLast theme={theme} />
+            <DetailRow label="App Version" value="1.0.0 · Expo SDK 58" isLast theme={theme} />
+          </View>
         </View>
-      </View>
+      )}
 
       {/* Sign Out CTA */}
       {user && (
@@ -771,6 +766,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
+  },
+  authButtonsStack: {
+    gap: 10,
+  },
+  appleBtn: {
+    width: '100%',
+    height: 46,
   },
   googleBtnText: {
     fontSize: 14,

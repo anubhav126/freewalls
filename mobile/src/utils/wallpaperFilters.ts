@@ -93,8 +93,15 @@ export function filterWallpapers(
       return false;
     }
 
-    if (state.orientation !== 'all' && item.orientation !== state.orientation) {
-      return false;
+    if (state.orientation !== 'all') {
+      const hasDims = item.width > 0 && item.height > 0;
+      if (state.orientation === 'portrait') {
+        const isPhoneAspect = hasDims ? item.height > item.width : item.orientation === 'portrait';
+        if (!isPhoneAspect) return false;
+      } else if (state.orientation === 'landscape') {
+        const isDesktopAspect = hasDims ? item.width > item.height : item.orientation === 'landscape';
+        if (!isDesktopAspect) return false;
+      }
     }
 
     if (state.selectedTag) {

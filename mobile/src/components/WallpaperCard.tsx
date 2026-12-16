@@ -1,9 +1,8 @@
-import React, { useRef } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { WallpaperItem } from '../types/wallpaper';
 import type { AppTheme } from '../theme';
-import { formatResolution } from '../utils/wallpaperFilters';
 import { hapticLight, hapticMedium } from '../utils/haptics';
 
 interface WallpaperCardProps {
@@ -24,10 +23,45 @@ export function WallpaperCard({
   const rawRatio =
     wallpaper.width > 0 && wallpaper.height > 0 ? wallpaper.width / wallpaper.height : 0.75;
   const clampedRatio = Math.max(0.62, Math.min(1.5, rawRatio));
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageError, setImageError] = useState(false);
   const imageOpacity = useRef(new Animated.Value(0)).current;
+  const skeletonPulse = useRef(new Animated.Value(0.45)).current;
   const cardScale = useRef(new Animated.Value(1)).current;
 
+  const isProcessing = wallpaper.status === 'processing';
+  const isFailed = wallpaper.status === 'failed';
+  const displayUri = wallpaper.thumbnailUrl || wallpaper.imageUrl;
+  const canRenderImage = Boolean(displayUri) && !isProcessing && !isFailed && !imageError;
+
+  useEffect(() => {
+    if (imageLoaded || !canRenderImage) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(skeletonPulse, {
+          toValue: 0.85,
+          duration: 750,
+          useNativeDriver: true,
+        }),
+        Animated.timing(skeletonPulse, {
+          toValue: 0.4,
+          duration: 750,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [canRenderImage, imageLoaded, skeletonPulse]);
+
+  useEffect(() => {
+    setImageLoaded(false);
+    setImageError(false);
+    imageOpacity.setValue(0);
+  }, [displayUri, imageOpacity]);
+
   const handleImageLoad = () => {
+    setImageLoaded(true);
     Animated.timing(imageOpacity, {
       toValue: 1,
       duration: 220,
@@ -73,59 +107,88 @@ export function WallpaperCard({
           },
         ]}
       >
-        <Animated.Image
-          source={{ uri: wallpaper.thumbnailUrl || wallpaper.imageUrl }}
-          style={[styles.image, { opacity: imageOpacity }]}
-          resizeMode="cover"
-          onLoad={handleImageLoad}
-        />
+        {canRenderImage ? (
+          <>
+            {!imageLoaded && (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.skeletonPlaceholder,
+                  { backgroundColor: theme.surfaceElevated, opacity: skeletonPulse },
+                ]}
+              />
+            )}
+            <Animated.Image
+              source={{ uri: displayUri }}
+              style={[styles.image, { opacity: imageOpacity }]}
+              resizeMode="cover"
+              onLoad={handleImageLoad}
+              onError={() => setImageError(true)}
+            />
+          </>
+        ) : (
+          <View style={styles.statusStage}>
+            {isProcessing ? (
+              <>
+                <ActivityIndicator size="small" color={theme.textMuted} />
+                <Text style={[styles.statusLabel, { color: theme.text }]}>Processing</Text>
+                <Text style={[styles.statusSub, { color: theme.textSubtle }]}>
+                  Cleaning metadata…
+                </Text>
+              </>
+            ) : isFailed ? (
+              <>
+                <Ionicons name="alert-circle-outline" size={24} color={theme.danger} />
+                <Text style={[styles.statusLabel, { color: theme.danger }]}>Upload failed</Text>
+                {wallpaper.processingError ? (
+                  <Text
+                    numberOfLines={2}
+                    style={[styles.statusSub, { color: theme.textSubtle }]}
+                  >
+                    {wallpaper.processingError}
+                  </Text>
+                ) : null}
+              </>
+            ) : (
+              <Ionicons name="image-outline" size={22} color={theme.textSubtle} />
+            )}
+          </View>
+        )}
 
-        <Pressable
-          onPress={(e) => {
-            e.stopPropagation();
-            hapticMedium();
-            onToggleFavorite();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={
-            isFavorited
-              ? `Remove ${wallpaper.title} from favorites`
-              : `Add ${wallpaper.title} to favorites`
-          }
-          hitSlop={8}
-          style={[
-            styles.favoriteButton,
-            { backgroundColor: isFavorited ? '#E11D48' : 'rgba(9, 9, 11, 0.58)' },
-          ]}
-        >
-          <Ionicons name={isFavorited ? 'heart' : 'heart-outline'} size={16} color="#FFFFFF" />
-        </Pressable>
+        {!isProcessing && !isFailed && (
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              hapticMedium();
+              onToggleFavorite();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={
+              isFavorited
+                ? `Remove ${wallpaper.title} from favorites`
+                : `Favorite ${wallpaper.title}`
+            }
+            style={styles.favoriteButton}
+          >
+            <View
+              style={[
+                styles.favoritePill,
+                { backgroundColor: isFavorited ? '#E11D48' : 'rgba(9, 9, 11, 0.62)' },
+              ]}
+            >
+              <Ionicons name={isFavorited ? 'heart' : 'heart-outline'} size={16} color="#FFFFFF" />
+            </View>
+          </Pressable>
+        )}
       </Pressable>
 
       <View style={styles.caption}>
-        <View style={styles.titleRow}>
-          <Text numberOfLines={1} style={[styles.title, { color: theme.text }]}>
-            {wallpaper.title}
-          </Text>
-          <Text style={[styles.resolution, { color: theme.textSubtle }]}>
-            {formatResolution(wallpaper.width, wallpaper.height)}
-          </Text>
-        </View>
-
-        <View style={styles.metaRow}>
-          <Text numberOfLines={1} style={[styles.author, { color: theme.textMuted }]}>
-            {wallpaper.uploaderName}
-          </Text>
-          <Text style={[styles.dot, { color: theme.textSubtle }]}>·</Text>
-          <Ionicons
-            name={wallpaper.deviceType === 'phone' ? 'phone-portrait-outline' : 'camera-outline'}
-            size={11}
-            color={theme.textSubtle}
-          />
-          <Text numberOfLines={1} style={[styles.device, { color: theme.textSubtle }]}>
-            {wallpaper.deviceModel}
-          </Text>
-        </View>
+        <Text numberOfLines={1} style={[styles.title, { color: theme.text }]}>
+          {wallpaper.title}
+        </Text>
+        <Text numberOfLines={1} style={[styles.author, { color: theme.textMuted }]}>
+          {wallpaper.uploaderName}
+        </Text>
       </View>
     </Animated.View>
   );
@@ -143,55 +206,61 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     position: 'relative',
   },
+  skeletonPlaceholder: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
   image: {
     width: '100%',
     height: '100%',
   },
+  statusStage: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    gap: 6,
+  },
+  statusLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  statusSub: {
+    fontSize: 10.5,
+    textAlign: 'center',
+    lineHeight: 14,
+  },
   favoriteButton: {
     position: 'absolute',
-    top: 8,
-    right: 8,
+    top: 3,
+    right: 3,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  favoritePill: {
     width: 34,
     height: 34,
-    borderRadius: 10,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
   },
   caption: {
     paddingTop: 8,
     paddingHorizontal: 2,
-    gap: 3,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: 6,
+    gap: 2,
   },
   title: {
     fontSize: 13,
     fontWeight: '600',
-    flex: 1,
-  },
-  resolution: {
-    fontSize: 10,
-    fontVariant: ['tabular-nums'],
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
   },
   author: {
     fontSize: 11,
     fontWeight: '500',
-    maxWidth: '46%',
-  },
-  dot: {
-    fontSize: 11,
-  },
-  device: {
-    fontSize: 11,
-    flex: 1,
   },
 });

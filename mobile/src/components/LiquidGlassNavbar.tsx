@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
-import { GlassContainer, GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { Ionicons } from '@expo/vector-icons';
 import type { AppTheme } from '../theme';
 import type { GalleryTab } from '../types/wallpaper';
@@ -20,7 +20,6 @@ import { hapticLight, hapticSelection } from '../utils/haptics';
 
 interface LiquidGlassNavbarProps {
   activeTab: GalleryTab;
-  favoritesCount: number;
   userPhotoUrl: string | null;
   isSignedIn: boolean;
   hidden: boolean;
@@ -29,25 +28,11 @@ interface LiquidGlassNavbarProps {
   onPressUpload: () => void;
 }
 
-const TABS: {
-  key: GalleryTab;
-  label: string;
-  icon: keyof typeof Ionicons.glyphMap;
-  activeIcon: keyof typeof Ionicons.glyphMap;
-}[] = [
-  { key: 'explore', label: 'Explore', icon: 'compass-outline', activeIcon: 'compass' },
-  { key: 'favorites', label: 'Favorites', icon: 'heart-outline', activeIcon: 'heart' },
-  { key: 'profile', label: 'Profile', icon: 'person-outline', activeIcon: 'person' },
-];
-
 const PILL_PADDING = 5;
-const PILL_HEIGHT = 60;
-const ORB_SIZE = 54;
-const STACK_GAP = 10;
+export const NAVBAR_HEIGHT = 64;
 
 export function LiquidGlassNavbar({
   activeTab,
-  favoritesCount,
   userPhotoUrl,
   isSignedIn,
   hidden,
@@ -57,14 +42,12 @@ export function LiquidGlassNavbar({
 }: LiquidGlassNavbarProps) {
   const insets = useSafeAreaInsets();
   const [reduceTransparency, setReduceTransparency] = useState(false);
-  const [pillWidth, setPillWidth] = useState(0);
-
-  const activeIndex = Math.max(
-    0,
-    TABS.findIndex((t) => t.key === activeTab),
-  );
+  const [tabLayouts, setTabLayouts] = useState<
+    Partial<Record<GalleryTab, { x: number; width: number }>>
+  >({});
 
   const indicatorX = useRef(new Animated.Value(0)).current;
+  const indicatorW = useRef(new Animated.Value(0)).current;
   const uploadScale = useRef(new Animated.Value(1)).current;
   const hideProgress = useRef(new Animated.Value(hidden ? 1 : 0)).current;
 
@@ -88,18 +71,24 @@ export function LiquidGlassNavbar({
     };
   }, []);
 
-  const segmentWidth =
-    pillWidth > PILL_PADDING * 2 ? (pillWidth - PILL_PADDING * 2) / TABS.length : 0;
-
   useEffect(() => {
-    if (segmentWidth <= 0) return;
-    Animated.spring(indicatorX, {
-      toValue: activeIndex * segmentWidth,
-      useNativeDriver: true,
-      tension: 170,
-      friction: 20,
-    }).start();
-  }, [activeIndex, indicatorX, segmentWidth]);
+    const target = tabLayouts[activeTab];
+    if (!target || target.width <= 0) return;
+    Animated.parallel([
+      Animated.spring(indicatorX, {
+        toValue: target.x,
+        useNativeDriver: false,
+        tension: 180,
+        friction: 22,
+      }),
+      Animated.spring(indicatorW, {
+        toValue: target.width,
+        useNativeDriver: false,
+        tension: 180,
+        friction: 22,
+      }),
+    ]).start();
+  }, [activeTab, indicatorW, indicatorX, tabLayouts]);
 
   useEffect(() => {
     Animated.spring(hideProgress, {
@@ -110,13 +99,19 @@ export function LiquidGlassNavbar({
     }).start();
   }, [hidden, hideProgress]);
 
-  const handlePillLayout = (e: LayoutChangeEvent) => {
-    const nextWidth = e.nativeEvent.layout.width;
-    if (Math.abs(nextWidth - pillWidth) > 1) {
-      setPillWidth(nextWidth);
-      const nextSegment = (nextWidth - PILL_PADDING * 2) / TABS.length;
-      indicatorX.setValue(activeIndex * nextSegment);
-    }
+  const handleTabLayout = (tab: GalleryTab) => (e: LayoutChangeEvent) => {
+    const { x, width } = e.nativeEvent.layout;
+    setTabLayouts((prev) => {
+      const curr = prev[tab];
+      if (curr && Math.abs(curr.x - x) < 1 && Math.abs(curr.width - width) < 1) {
+        return prev;
+      }
+      if (tab === activeTab && (!curr || curr.width === 0)) {
+        indicatorX.setValue(x);
+        indicatorW.setValue(width);
+      }
+      return { ...prev, [tab]: { x, width } };
+    });
   };
 
   const handleSelect = (tab: GalleryTab) => {
@@ -146,220 +141,175 @@ export function LiquidGlassNavbar({
     }).start();
   };
 
+  const inactiveColor = theme.isDark
+    ? 'rgba(244, 244, 245, 0.78)'
+    : 'rgba(9, 9, 11, 0.72)';
+
+  const renderTab = (
+    key: GalleryTab,
+    label: string,
+    icon: keyof typeof Ionicons.glyphMap,
+    activeIcon: keyof typeof Ionicons.glyphMap,
+    flexWeight: number,
+  ) => {
+    const active = activeTab === key;
+    const showAvatar = key === 'profile' && isSignedIn && Boolean(userPhotoUrl);
+
+    return (
+      <Pressable
+        key={key}
+        onLayout={handleTabLayout(key)}
+        onPress={() => handleSelect(key)}
+        accessibilityRole="tab"
+        accessibilityState={{ selected: active }}
+        accessibilityLabel={label}
+        style={[styles.tabButton, { flex: flexWeight }]}
+      >
+        <View style={styles.iconWrap}>
+          {showAvatar ? (
+            <Image
+              source={{ uri: userPhotoUrl! }}
+              style={[
+                styles.navAvatar,
+                {
+                  borderColor: active ? theme.text : theme.glassBorder,
+                  borderWidth: active ? 1.5 : 1,
+                },
+              ]}
+            />
+          ) : (
+            <Ionicons
+              name={active ? activeIcon : icon}
+              size={20}
+              color={active ? theme.text : inactiveColor}
+            />
+          )}
+        </View>
+
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.tabLabel,
+            {
+              color: active ? theme.text : inactiveColor,
+              fontWeight: active ? '700' : '600',
+            },
+          ]}
+        >
+          {label}
+        </Text>
+      </Pressable>
+    );
+  };
+
   const pillContent = (
-    <View style={styles.pillInner} onLayout={handlePillLayout}>
-      {segmentWidth > 0 && (
+    <View style={styles.pillInner}>
+      {Boolean(tabLayouts[activeTab]?.width) && (
         <Animated.View
           pointerEvents="none"
           style={[
             styles.activeIndicator,
             {
-              width: segmentWidth,
+              left: indicatorX,
+              width: indicatorW,
               backgroundColor: theme.glassActivePill,
               borderColor: theme.glassBorder,
-              transform: [{ translateX: indicatorX }],
             },
           ]}
         />
       )}
 
-      {TABS.map((tab) => {
-        const active = activeTab === tab.key;
-        const showAvatar = tab.key === 'profile' && isSignedIn && Boolean(userPhotoUrl);
+      {/* Left: Explore (flex: 2 balances Favorites + Profile flex: 1 + 1 on right) */}
+      {renderTab('explore', 'Explore', 'compass-outline', 'compass', 2)}
 
-        return (
-          <Pressable
-            key={tab.key}
-            onPress={() => handleSelect(tab.key)}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: active }}
-            accessibilityLabel={tab.label}
-            style={styles.tabButton}
-          >
-            <View style={styles.iconWrap}>
-              {showAvatar ? (
-                <Image
-                  source={{ uri: userPhotoUrl! }}
-                  style={[
-                    styles.navAvatar,
-                    {
-                      borderColor: active ? theme.text : theme.glassBorder,
-                      borderWidth: active ? 1.5 : 1,
-                    },
-                  ]}
-                />
-              ) : (
-                <Ionicons
-                  name={active ? tab.activeIcon : tab.icon}
-                  size={20}
-                  color={active ? theme.text : theme.textMuted}
-                />
-              )}
+      {/* Center Upload Action */}
+      <Animated.View style={[styles.centerUploadWrap, { transform: [{ scale: uploadScale }] }]}>
+        <Pressable
+          onPress={() => {
+            hapticLight();
+            onPressUpload();
+          }}
+          onPressIn={handleUploadPressIn}
+          onPressOut={handleUploadPressOut}
+          accessibilityRole="button"
+          accessibilityLabel="Upload wallpaper"
+          style={[styles.centerUploadBtn, { backgroundColor: theme.accentBg }]}
+        >
+          <Ionicons name="add" size={24} color={theme.accentText} />
+        </Pressable>
+      </Animated.View>
 
-              {tab.key === 'favorites' && favoritesCount > 0 && (
-                <View style={[styles.badge, { backgroundColor: theme.rose }]}>
-                  <Text style={styles.badgeText}>
-                    {favoritesCount > 99 ? '99+' : favoritesCount}
-                  </Text>
-                </View>
-              )}
-            </View>
-
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.tabLabel,
-                {
-                  color: active ? theme.text : theme.textMuted,
-                  fontWeight: active ? '700' : '500',
-                },
-              ]}
-            >
-              {tab.label}
-            </Text>
-          </Pressable>
-        );
-      })}
+      {/* Right: Favorites & Profile */}
+      {renderTab('favorites', 'Favorites', 'heart-outline', 'heart', 1)}
+      {renderTab('profile', 'Profile', 'person-outline', 'person', 1)}
     </View>
   );
 
-  const uploadContent = (
-    <Pressable
-      onPress={() => {
-        hapticLight();
-        onPressUpload();
-      }}
-      onPressIn={handleUploadPressIn}
-      onPressOut={handleUploadPressOut}
-      accessibilityRole="button"
-      accessibilityLabel="Upload wallpaper"
-      style={styles.uploadPressable}
-    >
-      <Ionicons
-        name="add"
-        size={26}
-        color={reduceTransparency && !useNativeGlass ? theme.accentText : theme.text}
-      />
-    </Pressable>
-  );
-
   const bottomOffset = Math.max(insets.bottom, 12);
-  // Slide navbar pill cleanly out below the bottom edge while the + orb tucks into the bottom-right corner
   const pillTranslateY = hideProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, PILL_HEIGHT + bottomOffset + 24],
+    outputRange: [0, NAVBAR_HEIGHT + bottomOffset + 24],
   });
   const pillScale = hideProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 0.94],
-  });
-  const orbTranslateY = hideProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, PILL_HEIGHT + STACK_GAP],
+    outputRange: [1, 0.95],
   });
 
   return (
-    <View pointerEvents="box-none" style={[styles.floatingDock, { bottom: bottomOffset }]}>
-      <GlassContainer spacing={STACK_GAP} style={styles.dockColumn}>
-        {/* Detached Liquid Glass + Upload Orb sitting on top of the navbar */}
-        <Animated.View
-          style={[
-            styles.orbRow,
-            {
-              transform: [{ translateY: orbTranslateY }, { scale: uploadScale }],
-            },
-          ]}
-        >
-          <View
+    <View
+      pointerEvents={hidden ? 'none' : 'box-none'}
+      style={[styles.floatingDock, { bottom: bottomOffset }]}
+    >
+      <Animated.View
+        style={[
+          styles.pillShadow,
+          {
+            shadowOpacity: theme.isDark ? 0.52 : 0.16,
+            transform: [{ translateY: pillTranslateY }, { scale: pillScale }],
+          },
+        ]}
+      >
+        {useNativeGlass ? (
+          <GlassView
+            glassEffectStyle="regular"
+            isInteractive
+            colorScheme={theme.isDark ? 'dark' : 'light'}
+            tintColor={theme.glassTint}
             style={[
-              styles.orbShadow,
-              { shadowOpacity: theme.isDark ? 0.5 : 0.18 },
+              styles.glassPill,
+              {
+                backgroundColor: theme.glassTint,
+                borderColor: theme.glassBorder,
+              },
             ]}
           >
-            {useNativeGlass ? (
-              <GlassView
-                glassEffectStyle="regular"
-                isInteractive
-                colorScheme={theme.isDark ? 'dark' : 'light'}
-                tintColor={theme.glassTint}
-                style={[styles.glassOrb, { borderColor: theme.glassBorder }]}
-              >
-                {uploadContent}
-              </GlassView>
-            ) : reduceTransparency ? (
-              <View
-                style={[
-                  styles.glassOrb,
-                  { backgroundColor: theme.accentBg, borderColor: theme.border },
-                ]}
-              >
-                {uploadContent}
-              </View>
-            ) : (
-              <BlurView
-                intensity={theme.isDark ? 70 : 85}
-                tint={theme.isDark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
-                style={[
-                  styles.glassOrb,
-                  {
-                    backgroundColor: theme.glassFallbackBg,
-                    borderColor: theme.glassBorder,
-                  },
-                ]}
-              >
-                {uploadContent}
-              </BlurView>
-            )}
+            {pillContent}
+          </GlassView>
+        ) : reduceTransparency ? (
+          <View
+            style={[
+              styles.glassPill,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            {pillContent}
           </View>
-        </Animated.View>
-
-        {/* Primary Liquid Glass Tab Pill */}
-        <Animated.View
-          pointerEvents={hidden ? 'none' : 'auto'}
-          style={[
-            styles.pillShadow,
-            {
-              shadowOpacity: theme.isDark ? 0.48 : 0.14,
-              transform: [{ translateY: pillTranslateY }, { scale: pillScale }],
-            },
-          ]}
-        >
-          {useNativeGlass ? (
-            <GlassView
-              glassEffectStyle="regular"
-              isInteractive
-              colorScheme={theme.isDark ? 'dark' : 'light'}
-              tintColor={theme.glassTint}
-              style={[styles.glassPill, { borderColor: theme.glassBorder }]}
-            >
-              {pillContent}
-            </GlassView>
-          ) : reduceTransparency ? (
-            <View
-              style={[
-                styles.glassPill,
-                { backgroundColor: theme.surface, borderColor: theme.border },
-              ]}
-            >
-              {pillContent}
-            </View>
-          ) : (
-            <BlurView
-              intensity={theme.isDark ? 65 : 80}
-              tint={theme.isDark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
-              style={[
-                styles.glassPill,
-                {
-                  backgroundColor: theme.glassFallbackBg,
-                  borderColor: theme.glassBorder,
-                },
-              ]}
-            >
-              {pillContent}
-            </BlurView>
-          )}
-        </Animated.View>
-      </GlassContainer>
+        ) : (
+          <BlurView
+            intensity={94}
+            tint={theme.isDark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
+            style={[
+              styles.glassPill,
+              {
+                backgroundColor: theme.glassFallbackBg,
+                borderColor: theme.glassBorder,
+              },
+            ]}
+          >
+            {pillContent}
+          </BlurView>
+        )}
+      </Animated.View>
     </View>
   );
 }
@@ -371,35 +321,6 @@ const styles = StyleSheet.create({
     right: 16,
     zIndex: 30,
   },
-  dockColumn: {
-    gap: STACK_GAP,
-  },
-  orbRow: {
-    alignSelf: 'center',
-    zIndex: 32,
-  },
-  orbShadow: {
-    borderRadius: ORB_SIZE / 2,
-    shadowColor: '#000',
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 12,
-  },
-  glassOrb: {
-    width: ORB_SIZE,
-    height: ORB_SIZE,
-    borderRadius: ORB_SIZE / 2,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  uploadPressable: {
-    width: '100%',
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   pillShadow: {
     width: '100%',
     borderRadius: 32,
@@ -407,10 +328,9 @@ const styles = StyleSheet.create({
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 8 },
     elevation: 10,
-    zIndex: 30,
   },
   glassPill: {
-    height: PILL_HEIGHT,
+    height: NAVBAR_HEIGHT,
     borderRadius: 32,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
@@ -426,17 +346,30 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: PILL_PADDING,
     bottom: PILL_PADDING,
-    left: PILL_PADDING,
-    borderRadius: 26,
+    borderRadius: 27,
     borderWidth: StyleSheet.hairlineWidth,
   },
   tabButton: {
-    flex: 1,
     height: '100%',
+    minWidth: 44,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
     zIndex: 1,
+  },
+  centerUploadWrap: {
+    marginHorizontal: 4,
+    zIndex: 2,
+  },
+  centerUploadBtn: {
+    width: 50,
+    height: 48,
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   iconWrap: {
     position: 'relative',
@@ -449,23 +382,6 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: 10,
-  },
-  badge: {
-    position: 'absolute',
-    top: -4,
-    right: -10,
-    minWidth: 16,
-    height: 15,
-    paddingHorizontal: 4,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  badgeText: {
-    color: '#FFFFFF',
-    fontSize: 9,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
   },
   tabLabel: {
     fontSize: 10.5,

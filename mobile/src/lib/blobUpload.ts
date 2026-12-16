@@ -85,6 +85,11 @@ interface UploadCapability {
   allowedTypes?: string[];
 }
 
+export interface UploadProgressInfo {
+  stage: 'uploading' | 'processing';
+  fraction: number;
+}
+
 export interface SanitizedMobileUploadResult {
   imageUrl: string;
   thumbnailUrl: string;
@@ -106,6 +111,7 @@ export async function uploadWallpaperToVercelBlob(
     wallpaperId?: string;
     previousImageUrl?: string;
     previousThumbnailUrl?: string;
+    onProgress?: (progress: UploadProgressInfo) => void;
   },
 ): Promise<SanitizedMobileUploadResult> {
   const fileInfo = await FileSystem.getInfoAsync(localUri);
@@ -128,7 +134,8 @@ export async function uploadWallpaperToVercelBlob(
 
   // Direct in-memory server sanitization for <= 4 MB
   if (fileSizeBytes <= 4 * 1024 * 1024) {
-    const processRes = await FileSystem.uploadAsync(
+    options?.onProgress?.({ stage: 'uploading', fraction: 0.05 });
+    const uploadTask = FileSystem.createUploadTask(
       `${API_BASE_URL}/api/process-upload`,
       localUri,
       {
@@ -140,7 +147,24 @@ export async function uploadWallpaperToVercelBlob(
           ...(options?.wallpaperId ? { 'x-wallpaper-id': options.wallpaperId } : {}),
         },
       },
+      ({ totalBytesSent, totalBytesExpectedToSend }) => {
+        if (totalBytesExpectedToSend > 0) {
+          const ratio = Math.max(0.05, Math.min(1, totalBytesSent / totalBytesExpectedToSend));
+          if (ratio >= 0.99) {
+            options?.onProgress?.({ stage: 'processing', fraction: 1 });
+          } else {
+            options?.onProgress?.({ stage: 'uploading', fraction: ratio });
+          }
+        }
+      },
     );
+
+    const processRes = await uploadTask.uploadAsync();
+    if (!processRes) {
+      throw new Error('Upload was interrupted. Please try again.');
+    }
+
+    options?.onProgress?.({ stage: 'processing', fraction: 1 });
 
     if (processRes.status === 404) {
       throw new Error(
@@ -220,18 +244,34 @@ export async function uploadWallpaperToVercelBlob(
     const clientToken = tokenBody.clientToken;
     const storeId = clientToken.split('_')[3] || '';
 
+    options?.onProgress?.({ stage: 'uploading', fraction: 0.05 });
     const uploadUrl = `https://vercel.com/api/blob/?pathname=${encodeURIComponent(pathname)}`;
-    const uploadResult = await FileSystem.uploadAsync(uploadUrl, uploadUri, {
-      httpMethod: 'PUT',
-      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-      headers: {
-        authorization: `Bearer ${clientToken}`,
-        'x-api-version': '13',
-        'x-vercel-blob-store-id': storeId,
-        'x-vercel-blob-access': usePrivate ? 'private' : 'public',
-        'x-content-type': uploadMime,
+    const blobTask = FileSystem.createUploadTask(
+      uploadUrl,
+      uploadUri,
+      {
+        httpMethod: 'PUT',
+        uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+        headers: {
+          authorization: `Bearer ${clientToken}`,
+          'x-api-version': '13',
+          'x-vercel-blob-store-id': storeId,
+          'x-vercel-blob-access': usePrivate ? 'private' : 'public',
+          'x-content-type': uploadMime,
+        },
       },
-    });
+      ({ totalBytesSent, totalBytesExpectedToSend }) => {
+        if (totalBytesExpectedToSend > 0) {
+          const ratio = Math.max(0.05, Math.min(1, totalBytesSent / totalBytesExpectedToSend));
+          options?.onProgress?.({ stage: 'uploading', fraction: ratio });
+        }
+      },
+    );
+
+    const uploadResult = await blobTask.uploadAsync();
+    if (!uploadResult) {
+      throw new Error('Upload was interrupted. Please try again.');
+    }
 
     if (uploadResult.status < 200 || uploadResult.status >= 300) {
       throw new Error(`Upload failed (HTTP ${uploadResult.status}). Please try again.`);
@@ -242,6 +282,7 @@ export async function uploadWallpaperToVercelBlob(
       throw new Error('Upload succeeded but no staged URL was returned.');
     }
 
+    options?.onProgress?.({ stage: 'processing', fraction: 1 });
     const processRes = await fetch(`${API_BASE_URL}/api/process-upload`, {
       method: 'POST',
       headers: {

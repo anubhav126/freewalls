@@ -4,6 +4,7 @@ import {
   Alert,
   Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -11,7 +12,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import type { WallpaperItem } from '../types/wallpaper';
 import type { AppTheme } from '../theme';
@@ -32,7 +33,7 @@ interface WallpaperDetailModalProps {
   onPrev?: () => void;
   onNext?: () => void;
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
-  onSaveToPhotos: (wallpaper: WallpaperItem) => void;
+  onSaveToPhotos: (wallpaper: WallpaperItem) => Promise<boolean> | boolean | void;
   onSelectTag: (tag: string) => void;
   onDelete: (wallpaper: WallpaperItem) => void;
   onReplacePhoto?: (wallpaper: WallpaperItem) => void;
@@ -57,16 +58,24 @@ export function WallpaperDetailModal({
   onDelete,
   onReplacePhoto,
 }: WallpaperDetailModalProps) {
+  const insets = useSafeAreaInsets();
   const [imgError, setImgError] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [showLockClock, setShowLockClock] = useState(true);
+  const [previewMode, setPreviewMode] = useState<'lock' | 'home'>('lock');
+  const [showOverlay, setShowOverlay] = useState(true);
+  const [showWallpaperGuide, setShowWallpaperGuide] = useState(false);
 
   useEffect(() => {
     setImgError(false);
     setPreviewOpen(false);
+    setShowWallpaperGuide(false);
+    setPreviewMode('lock');
+    setShowOverlay(true);
   }, [wallpaper?.id]);
 
   if (!wallpaper) return null;
+
+  const previewUri = wallpaper.thumbnailUrl || wallpaper.imageUrl;
 
   const now = new Date();
   const lockDate = new Intl.DateTimeFormat('en-US', {
@@ -115,6 +124,14 @@ export function WallpaperDetailModal({
     }
   };
 
+  const handleDownloadPress = async () => {
+    hapticMedium();
+    const ok = await onSaveToPhotos(wallpaper);
+    if (ok && Platform.OS === 'ios') {
+      setShowWallpaperGuide(true);
+    }
+  };
+
   return (
     <Modal
       visible={Boolean(wallpaper)}
@@ -122,7 +139,7 @@ export function WallpaperDetailModal({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <SafeAreaView style={[styles.container, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.bg }]} edges={['top']}>
         {/* Header Bar */}
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
           <View style={styles.headerMeta}>
@@ -175,14 +192,14 @@ export function WallpaperDetailModal({
                 style={styles.stagePressable}
               >
                 <Image
-                  source={{ uri: wallpaper.imageUrl }}
+                  source={{ uri: previewUri }}
                   style={styles.previewImage}
                   resizeMode="contain"
                   onError={() => setImgError(true)}
                 />
                 <View style={styles.previewPill}>
                   <Ionicons name="phone-portrait-outline" size={12} color="#FFFFFF" />
-                  <Text style={styles.previewPillText}>Lock Screen Preview</Text>
+                  <Text style={styles.previewPillText}>Lock &amp; Home Preview</Text>
                 </View>
               </Pressable>
             )}
@@ -371,30 +388,64 @@ export function WallpaperDetailModal({
           </View>
         </ScrollView>
 
+        {/* Post-Download iPhone Wallpaper Setup Guide */}
+        {showWallpaperGuide && (
+          <View
+            style={[
+              styles.guideBanner,
+              { backgroundColor: theme.surfaceElevated, borderTopColor: theme.border },
+            ]}
+          >
+            <View style={styles.guideHeader}>
+              <View style={styles.guideTitleRow}>
+                <Ionicons name="checkmark-circle" size={16} color={theme.success} />
+                <Text style={[styles.guideTitle, { color: theme.text }]}>
+                  Saved to Photos · Set as Wallpaper
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  hapticLight();
+                  setShowWallpaperGuide(false);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss wallpaper setup guide"
+                style={styles.guideCloseBtn}
+              >
+                <Ionicons name="close" size={16} color={theme.textSubtle} />
+              </Pressable>
+            </View>
+            <Text style={[styles.guideBody, { color: theme.textMuted }]}>
+              Open Photos → tap the Share button → Choose “Use as Wallpaper”, or go to Settings → Wallpaper → Add New Wallpaper.
+            </Text>
+          </View>
+        )}
+
         {/* Bottom Primary Action Bar */}
         <View
           style={[
             styles.footer,
-            { backgroundColor: theme.surface, borderTopColor: theme.border },
+            {
+              backgroundColor: theme.surface,
+              borderTopColor: theme.border,
+              paddingBottom: Math.max(insets.bottom, 12),
+            },
           ]}
         >
           <Pressable
-            onPress={() => {
-              hapticMedium();
-              onSaveToPhotos(wallpaper);
-            }}
+            onPress={() => void handleDownloadPress()}
             disabled={saving}
             accessibilityRole="button"
-            accessibilityLabel="Save full quality wallpaper to Photos"
+            accessibilityLabel="Download full quality wallpaper"
             style={[styles.downloadBtn, { backgroundColor: theme.accentBg }]}
           >
             {saving ? (
               <ActivityIndicator size="small" color={theme.accentText} />
             ) : (
-              <Ionicons name="download-outline" size={18} color={theme.accentText} />
+              <Ionicons name="arrow-down-outline" size={18} color={theme.accentText} />
             )}
             <Text style={[styles.downloadText, { color: theme.accentText }]}>
-              {saving ? 'Saving to Photos...' : 'Save Full Quality'}
+              {saving ? 'Downloading...' : 'Download'}
             </Text>
           </Pressable>
 
@@ -404,7 +455,7 @@ export function WallpaperDetailModal({
               onToggleFavorite(wallpaper);
             }}
             accessibilityRole="button"
-            accessibilityLabel={isFavorited ? 'Remove from favorites' : 'Add to favorites'}
+            accessibilityLabel={isFavorited ? 'Remove favorite' : 'Favorite wallpaper'}
             style={[
               styles.favFooterBtn,
               {
@@ -430,7 +481,7 @@ export function WallpaperDetailModal({
         </View>
       </SafeAreaView>
 
-      {/* Full-Screen iPhone Lock Screen Preview Modal */}
+      {/* Full-Screen Lock Screen & Home Screen Preview Modal */}
       <Modal
         visible={previewOpen}
         animationType="fade"
@@ -441,41 +492,105 @@ export function WallpaperDetailModal({
           <Pressable
             onPress={() => {
               hapticLight();
-              setShowLockClock((prev) => !prev);
+              setShowOverlay((prev) => !prev);
             }}
             style={styles.fullPreviewTapArea}
           >
             <Image
-              source={{ uri: wallpaper.imageUrl }}
+              source={{ uri: previewUri }}
               style={styles.fullPreviewImage}
               resizeMode="cover"
             />
 
-            {showLockClock && (
-              <SafeAreaView style={styles.lockOverlay} edges={['top']}>
-                <Text style={styles.lockDate}>{lockDate}</Text>
-                <Text style={styles.lockTime}>{lockTime}</Text>
+            {showOverlay && previewMode === 'lock' && (
+              <>
+                <SafeAreaView style={styles.lockOverlay} edges={['top']}>
+                  <Text style={styles.lockDate}>{lockDate}</Text>
+                  <Text style={styles.lockTime}>{lockTime}</Text>
+                </SafeAreaView>
+
+                <SafeAreaView pointerEvents="none" style={styles.lockBottomActions} edges={['bottom']}>
+                  <View style={styles.lockQuickIcon}>
+                    <Ionicons name="flashlight-outline" size={20} color="#FFFFFF" />
+                  </View>
+                  <View style={styles.lockQuickIcon}>
+                    <Ionicons name="camera-outline" size={20} color="#FFFFFF" />
+                  </View>
+                </SafeAreaView>
+              </>
+            )}
+
+            {showOverlay && previewMode === 'home' && (
+              <SafeAreaView pointerEvents="none" style={styles.homeOverlay} edges={['top', 'bottom']}>
+                <View style={styles.homeGridWrap}>
+                  <View style={styles.homeTopWidgets}>
+                    <View style={styles.homeWidgetCard} />
+                    <View style={styles.homeMiniGrid}>
+                      {Array.from({ length: 4 }).map((_, i) => (
+                        <View key={`hw-${i}`} style={styles.homeIconSlot}>
+                          <View style={styles.homeAppIcon} />
+                          <View style={styles.homeAppLabel} />
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+
+                  <View style={styles.homeRows}>
+                    {Array.from({ length: 3 }).map((_, rowIdx) => (
+                      <View key={`hr-${rowIdx}`} style={styles.homeIconRow}>
+                        {Array.from({ length: 4 }).map((__, colIdx) => (
+                          <View key={`hc-${rowIdx}-${colIdx}`} style={styles.homeIconSlot}>
+                            <View style={styles.homeAppIcon} />
+                            <View style={styles.homeAppLabel} />
+                          </View>
+                        ))}
+                      </View>
+                    ))}
+                  </View>
+                </View>
+
+                <View style={styles.homeDock}>
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <View key={`hd-${i}`} style={styles.homeDockIcon} />
+                  ))}
+                </View>
               </SafeAreaView>
             )}
           </Pressable>
 
           <SafeAreaView style={styles.fullPreviewTopBar} edges={['top']}>
-            <Pressable
-              onPress={() => {
-                hapticSelection();
-                setShowLockClock((prev) => !prev);
-              }}
-              style={styles.fullPreviewPill}
-            >
-              <Ionicons
-                name={showLockClock ? 'time' : 'time-outline'}
-                size={15}
-                color="#FFFFFF"
-              />
-              <Text style={styles.fullPreviewPillText}>
-                {showLockClock ? 'Clock On' : 'Clock Off'}
-              </Text>
-            </Pressable>
+            <View style={styles.modeSwitchPill}>
+              {(['lock', 'home'] as const).map((mode) => {
+                const active = previewMode === mode;
+                return (
+                  <Pressable
+                    key={mode}
+                    onPress={() => {
+                      hapticSelection();
+                      setPreviewMode(mode);
+                      setShowOverlay(true);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={mode === 'lock' ? 'Lock Screen overlay' : 'Home Screen overlay'}
+                    style={[styles.modeSwitchBtn, active && styles.modeSwitchBtnActive]}
+                  >
+                    <Ionicons
+                      name={mode === 'lock' ? 'lock-closed-outline' : 'apps-outline'}
+                      size={13}
+                      color={active ? '#09090B' : '#FFFFFF'}
+                    />
+                    <Text
+                      style={[
+                        styles.modeSwitchText,
+                        { color: active ? '#09090B' : '#FFFFFF' },
+                      ]}
+                    >
+                      {mode === 'lock' ? 'Lock Screen' : 'Home Screen'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
 
             <Pressable
               onPress={() => {
@@ -520,9 +635,9 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 18, fontWeight: '700' },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   closeButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -567,10 +682,10 @@ const styles = StyleSheet.create({
   stageNavBtn: {
     position: 'absolute',
     top: '50%',
-    marginTop: -18,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    marginTop: -22,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(9, 9, 11, 0.68)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -615,9 +730,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   deleteBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -661,12 +776,46 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   tagText: { fontSize: 12, fontWeight: '500' },
+  guideBanner: {
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 14,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 6,
+  },
+  guideHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  guideTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+  },
+  guideTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  guideCloseBtn: {
+    width: 44,
+    height: 36,
+    marginRight: -10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guideBody: {
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
   footer: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 18,
-    paddingVertical: 12,
+    paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   downloadBtn: {
@@ -735,25 +884,133 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
-  fullPreviewPill: {
+  modeSwitchPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    padding: 3,
     borderRadius: 99,
     backgroundColor: 'rgba(9, 9, 11, 0.65)',
+    gap: 2,
   },
-  fullPreviewPillText: {
-    color: '#FFFFFF',
+  modeSwitchBtn: {
+    minHeight: 38,
+    paddingHorizontal: 12,
+    borderRadius: 99,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  modeSwitchBtnActive: {
+    backgroundColor: '#FFFFFF',
+  },
+  modeSwitchText: {
     fontSize: 12,
     fontWeight: '600',
   },
+  lockBottomActions: {
+    position: 'absolute',
+    left: 36,
+    right: 36,
+    bottom: 24,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  lockQuickIcon: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: 'rgba(9, 9, 11, 0.45)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeOverlay: {
+    position: 'absolute',
+    top: 64,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 22,
+    justifyContent: 'space-between',
+  },
+  homeGridWrap: {
+    gap: 20,
+    marginTop: 12,
+  },
+  homeTopWidgets: {
+    flexDirection: 'row',
+    gap: 16,
+    alignItems: 'center',
+  },
+  homeWidgetCard: {
+    flex: 1,
+    aspectRatio: 1,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255, 255, 255, 0.24)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.35)',
+  },
+  homeMiniGrid: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 14,
+  },
+  homeRows: {
+    gap: 18,
+  },
+  homeIconRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  homeIconSlot: {
+    width: 60,
+    alignItems: 'center',
+    gap: 6,
+  },
+  homeAppIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.28)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.36)',
+  },
+  homeAppLabel: {
+    width: 34,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+  },
+  homeDock: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    alignItems: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 10,
+    marginBottom: 14,
+    borderRadius: 28,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.32)',
+  },
+  homeDockIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.32)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.4)',
+  },
   fullPreviewClose: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(9, 9, 11, 0.65)',
     alignItems: 'center',
     justifyContent: 'center',

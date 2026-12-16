@@ -2,10 +2,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { initializeApp, getApps } from 'firebase/app';
 import {
   GoogleAuthProvider,
+  OAuthProvider,
   initializeAuth,
   getAuth,
   signInWithCredential,
   signOut,
+  updateProfile,
   type Auth,
   type User,
 } from 'firebase/auth';
@@ -140,6 +142,25 @@ export async function signInWithGoogleIdToken(idToken: string): Promise<User> {
   return result.user;
 }
 
+export async function signInWithAppleCredential(
+  identityToken: string,
+  rawNonce: string,
+  fullName?: string | null,
+): Promise<User> {
+  const provider = new OAuthProvider('apple.com');
+  const credential = provider.credential({
+    idToken: identityToken,
+    rawNonce,
+  });
+  const result = await signInWithCredential(auth, credential);
+  const cleanName = fullName?.trim();
+  if (cleanName && !result.user.displayName) {
+    await updateProfile(result.user, { displayName: cleanName }).catch(() => {});
+  }
+  await ensureUserProfile(result.user);
+  return result.user;
+}
+
 export async function signOutUser(): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (uid) syncedProfileUids.delete(uid);
@@ -228,6 +249,20 @@ function docToWallpaper(id: string, data: DocumentData): WallpaperItem | null {
     downloadsCount: typeof data.downloadsCount === 'number' ? data.downloadsCount : 0,
     createdAtMs,
   };
+}
+
+export async function fetchUserOwnWallpapers(uid: string): Promise<WallpaperItem[]> {
+  const q = query(collection(db, 'wallpapers'), where('uploaderUid', '==', uid), limit(60));
+  const snapshot = await getDocs(q);
+  const items: WallpaperItem[] = [];
+  snapshot.forEach((docSnap) => {
+    const parsed = docToWallpaper(docSnap.id, docSnap.data());
+    if (parsed) {
+      items.push(parsed);
+    }
+  });
+  items.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  return items;
 }
 
 export async function fetchPublicWallpapers(): Promise<WallpaperItem[]> {
@@ -424,6 +459,15 @@ export async function finalizePublishedWallpaperRecord(
     downloadsCount: 0,
     createdAtMs: Date.now(),
   };
+}
+
+export async function markWallpaperProcessingRecord(wallpaperId: string): Promise<void> {
+  await updateDoc(doc(db, 'wallpapers', wallpaperId), {
+    status: 'processing',
+    visibility: 'private',
+    processingError: '',
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function markWallpaperFailedRecord(

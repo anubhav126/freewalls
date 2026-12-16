@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
+  Alert,
+  Animated,
   Image,
   Pressable,
   RefreshControl,
@@ -18,6 +20,8 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import * as AppleAuthentication from 'expo-apple-authentication';
+import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
 import * as Google from 'expo-auth-session/providers/google';
 import * as ImagePicker from 'expo-image-picker';
@@ -25,7 +29,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import type {
-  SortOption,
   ThemePreference,
   WallpaperFilterState,
   WallpaperItem,
@@ -49,9 +52,11 @@ import {
   ensureUserProfile,
   fetchPublicWallpapers,
   fetchUserFavoriteIds,
+  fetchUserOwnWallpapers,
   FIREBASE_CONFIG,
   incrementWallpaperDownloadsInFirestore,
   replaceWallpaperImageRecord,
+  signInWithAppleCredential,
   signInWithGoogleIdToken,
   signOutUser,
   toggleFavoriteInFirestore,
@@ -60,7 +65,8 @@ import { saveWallpaperToPhotos, uploadWallpaperToVercelBlob } from './src/lib/bl
 import { WallpaperCard } from './src/components/WallpaperCard';
 import { WallpaperDetailModal } from './src/components/WallpaperDetailModal';
 import { UploadModal } from './src/components/UploadModal';
-import { LiquidGlassNavbar } from './src/components/LiquidGlassNavbar';
+import { SortFilterSheet } from './src/components/SortFilterSheet';
+import { LiquidGlassNavbar, NAVBAR_HEIGHT } from './src/components/LiquidGlassNavbar';
 import { ProfileView } from './src/components/ProfileView';
 import { BrandLogo } from './src/components/BrandLogo';
 import { SplashOverlay } from './src/components/SplashOverlay';
@@ -70,6 +76,7 @@ WebBrowser.maybeCompleteAuthSession();
 const THEME_STORAGE_KEY = 'freewalls-mobile-theme';
 const HAPTICS_STORAGE_KEY = 'freewalls-mobile-haptics';
 const GUEST_FAVORITES_KEY = 'freewalls-mobile-guest-favorites';
+const HEADER_HEIGHT = 64;
 
 const DEFAULT_FILTERS: WallpaperFilterState = {
   searchQuery: '',
@@ -79,12 +86,6 @@ const DEFAULT_FILTERS: WallpaperFilterState = {
   tab: 'explore',
   sortBy: 'newest',
 };
-
-const SORT_OPTIONS: { key: SortOption; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
-  { key: 'newest', label: 'Newest', icon: 'time-outline' },
-  { key: 'popular', label: 'Most Liked', icon: 'heart-outline' },
-  { key: 'downloads', label: 'Most Saved', icon: 'download-outline' },
-];
 
 const SKELETON_RATIOS_LEFT = [0.72, 1.33, 0.78];
 const SKELETON_RATIOS_RIGHT = [1.28, 0.72, 0.85];
@@ -106,15 +107,18 @@ function FreeWallsMobile() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
+  const [appleAvailable, setAppleAvailable] = useState(false);
 
   const [wallpapers, setWallpapers] = useState<WallpaperItem[]>([]);
+  const [ownWallpapers, setOwnWallpapers] = useState<WallpaperItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [pullRefreshing, setPullRefreshing] = useState(false);
-  const [manualRefreshing, setManualRefreshing] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
   const [filters, setFilters] = useState<WallpaperFilterState>(DEFAULT_FILTERS);
+  const [sortFilterVisible, setSortFilterVisible] = useState(false);
 
   const [navHidden, setNavHidden] = useState(false);
+  const headerCollapseAnim = useRef(new Animated.Value(0)).current;
   const galleryScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const lastScrollYRef = useRef(0);
   const scrollAnchorRef = useRef<{ y: number; dir: 'up' | 'down' | 'none' }>({
@@ -162,7 +166,19 @@ function FreeWallsMobile() {
         }
       })
       .catch(() => {});
+
+    AppleAuthentication.isAvailableAsync()
+      .then(setAppleAvailable)
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    Animated.timing(headerCollapseAnim, {
+      toValue: navHidden ? 1 : 0,
+      duration: 210,
+      useNativeDriver: true,
+    }).start();
+  }, [headerCollapseAnim, navHidden]);
 
   // Subscribe to Firebase Auth
   useEffect(() => {
@@ -202,14 +218,31 @@ function FreeWallsMobile() {
       });
   }, [googleResponse, showToast]);
 
+  const loadOwnWallpapers = useCallback(async (uid?: string | null) => {
+    const targetUid = uid ?? user?.uid;
+    if (!targetUid) {
+      setOwnWallpapers([]);
+      return;
+    }
+    try {
+      const items = await fetchUserOwnWallpapers(targetUid);
+      setOwnWallpapers(items);
+    } catch {
+      // Best-effort refresh for processing/failed status visibility
+    }
+  }, [user?.uid]);
+
   const loadWallpapers = useCallback(
-    async (mode: 'initial' | 'pull' | 'manual' = 'initial') => {
+    async (mode: 'initial' | 'pull' = 'initial') => {
       if (mode === 'pull') setPullRefreshing(true);
-      else if (mode === 'manual') setManualRefreshing(true);
       else setLoading(true);
       try {
-        const items = await fetchPublicWallpapers();
+        const [items, own] = await Promise.all([
+          fetchPublicWallpapers(),
+          user ? fetchUserOwnWallpapers(user.uid).catch(() => null) : Promise.resolve(null),
+        ]);
         setWallpapers(items);
+        if (own) setOwnWallpapers(own);
         if (mode !== 'initial') hapticSuccess();
       } catch {
         hapticError();
@@ -217,10 +250,9 @@ function FreeWallsMobile() {
       } finally {
         setLoading(false);
         setPullRefreshing(false);
-        setManualRefreshing(false);
       }
     },
-    [showToast],
+    [showToast, user],
   );
 
   useEffect(() => {
@@ -233,6 +265,7 @@ function FreeWallsMobile() {
     let active = true;
 
     if (!user) {
+      setOwnWallpapers([]);
       AsyncStorage.getItem(GUEST_FAVORITES_KEY)
         .then((raw) => {
           if (!active) return;
@@ -252,9 +285,12 @@ function FreeWallsMobile() {
     }
 
     ensureUserProfile(user)
-      .then(() => fetchUserFavoriteIds(user.uid))
-      .then((ids) => {
-        if (active) setFavoriteIds(new Set(ids));
+      .then(() => Promise.all([fetchUserFavoriteIds(user.uid), fetchUserOwnWallpapers(user.uid)]))
+      .then(([ids, own]) => {
+        if (active) {
+          setFavoriteIds(new Set(ids));
+          setOwnWallpapers(own);
+        }
       })
       .catch(() => {});
 
@@ -263,11 +299,25 @@ function FreeWallsMobile() {
     };
   }, [authReady, user]);
 
+  const favoritedWallpapersCount = useMemo(
+    () => wallpapers.filter((w) => favoriteIds.has(w.id)).length,
+    [wallpapers, favoriteIds],
+  );
+
+  const showFilterControls =
+    filters.tab === 'explore' ||
+    (filters.tab === 'favorites' && favoritedWallpapersCount >= 10);
+
+  const effectiveFilters = useMemo(
+    () => (showFilterControls ? filters : { ...DEFAULT_FILTERS, tab: filters.tab }),
+    [filters, showFilterControls],
+  );
+
   const popularTags = useMemo(() => extractPopularTags(wallpapers, 12), [wallpapers]);
 
   const visibleWallpapers = useMemo(
-    () => filterWallpapers(wallpapers, filters, favoriteIds, user?.uid ?? null),
-    [wallpapers, filters, favoriteIds, user?.uid],
+    () => filterWallpapers(wallpapers, effectiveFilters, favoriteIds, user?.uid ?? null),
+    [wallpapers, effectiveFilters, favoriteIds, user?.uid],
   );
 
   // Distribute cards into two balanced masonry columns by clamped aspect ratio
@@ -294,17 +344,19 @@ function FreeWallsMobile() {
     return { left, right };
   }, [visibleWallpapers]);
 
+  const hasSheetFilters =
+    filters.deviceType !== 'all' ||
+    filters.orientation !== 'all' ||
+    filters.sortBy !== 'newest';
+
   const hasActiveFilters = Boolean(
-    filters.searchQuery.trim() ||
-      filters.deviceType !== 'all' ||
-      filters.orientation !== 'all' ||
-      filters.selectedTag !== null ||
-      filters.sortBy !== 'newest',
+    filters.searchQuery.trim() || filters.selectedTag !== null || hasSheetFilters,
   );
 
   const selectedWallpaper = useMemo(
-    () => wallpapers.find((w) => w.id === selectedWallpaperId) ?? null,
-    [wallpapers, selectedWallpaperId],
+    () =>
+      [...wallpapers, ...ownWallpapers].find((w) => w.id === selectedWallpaperId) ?? null,
+    [ownWallpapers, wallpapers, selectedWallpaperId],
   );
 
   const selectedIndex = useMemo(
@@ -359,12 +411,6 @@ function FreeWallsMobile() {
     void AsyncStorage.setItem(THEME_STORAGE_KEY, next);
   };
 
-  const handleToggleQuickTheme = () => {
-    hapticSelection();
-    const next: ThemePreference = isDark ? 'light' : 'dark';
-    handleChangeThemePreference(next);
-  };
-
   const handleToggleHaptics = (enabled: boolean) => {
     setHapticsEnabledState(enabled);
     setHapticsEnabled(enabled);
@@ -394,6 +440,68 @@ function FreeWallsMobile() {
     void promptGoogleAsync();
   };
 
+  const handleAppleSignIn = async () => {
+    setAuthLoading(true);
+    try {
+      const rawNonce = Crypto.randomUUID();
+      const hashedNonce = await Crypto.digestStringAsync(
+        Crypto.CryptoDigestAlgorithm.SHA256,
+        rawNonce,
+      );
+      const credential = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+        nonce: hashedNonce,
+      });
+
+      if (!credential.identityToken) {
+        hapticError();
+        showToast('Apple Sign-In did not return an identity token.');
+        return;
+      }
+
+      const fullName = [credential.fullName?.givenName, credential.fullName?.familyName]
+        .filter(Boolean)
+        .join(' ')
+        .trim();
+
+      const signedIn = await signInWithAppleCredential(
+        credential.identityToken,
+        rawNonce,
+        fullName || null,
+      );
+      hapticSuccess();
+      showToast(`Signed in as ${signedIn.displayName || 'Photographer'}`);
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'ERR_REQUEST_CANCELED') {
+        return;
+      }
+      hapticError();
+      showToast(err instanceof Error ? err.message : 'Apple Sign-In failed.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleHeaderSignInPress = () => {
+    hapticLight();
+    if (!appleAvailable) {
+      handleGoogleSignIn();
+      return;
+    }
+    Alert.alert('Sign in to Free Walls', 'Choose a sign-in method', [
+      { text: 'Continue with Apple', onPress: () => void handleAppleSignIn() },
+      { text: 'Continue with Google', onPress: handleGoogleSignIn },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
+
   const handleSignOut = async () => {
     await signOutUser();
     hapticSuccess();
@@ -414,16 +522,21 @@ function FreeWallsMobile() {
         w.id === wallpaper.id ? { ...w, favoritesCount: Math.max(0, w.favoritesCount + delta) } : w,
       ),
     );
+    setOwnWallpapers((prev) =>
+      prev.map((w) =>
+        w.id === wallpaper.id ? { ...w, favoritesCount: Math.max(0, w.favoritesCount + delta) } : w,
+      ),
+    );
 
     if (!user) {
       void AsyncStorage.setItem(GUEST_FAVORITES_KEY, JSON.stringify(Array.from(nextFavs)));
-      showToast(currentlyFav ? 'Removed from favorites' : 'Saved locally (sign in to sync)');
+      showToast(currentlyFav ? 'Removed from favorites' : 'Favorited locally (sign in to sync)');
       return;
     }
 
     try {
       await toggleFavoriteInFirestore(user, wallpaper.id, currentlyFav);
-      showToast(currentlyFav ? 'Removed from favorites' : 'Saved to favorites');
+      showToast(currentlyFav ? 'Removed from favorites' : 'Added to favorites');
     } catch {
       hapticError();
       setFavoriteIds(favoriteIds);
@@ -432,11 +545,16 @@ function FreeWallsMobile() {
           w.id === wallpaper.id ? { ...w, favoritesCount: Math.max(0, w.favoritesCount - delta) } : w,
         ),
       );
+      setOwnWallpapers((prev) =>
+        prev.map((w) =>
+          w.id === wallpaper.id ? { ...w, favoritesCount: Math.max(0, w.favoritesCount - delta) } : w,
+        ),
+      );
       showToast('Could not update favorite right now.');
     }
   };
 
-  const handleSaveToPhotos = async (wallpaper: WallpaperItem) => {
+  const handleSaveToPhotos = async (wallpaper: WallpaperItem): Promise<boolean> => {
     setSavingId(wallpaper.id);
     try {
       await saveWallpaperToPhotos(wallpaper);
@@ -445,14 +563,21 @@ function FreeWallsMobile() {
           w.id === wallpaper.id ? { ...w, downloadsCount: w.downloadsCount + 1 } : w,
         ),
       );
+      setOwnWallpapers((prev) =>
+        prev.map((w) =>
+          w.id === wallpaper.id ? { ...w, downloadsCount: w.downloadsCount + 1 } : w,
+        ),
+      );
       if (user) {
         void incrementWallpaperDownloadsInFirestore(wallpaper.id).catch(() => {});
       }
       hapticSuccess();
-      showToast(`Saved "${wallpaper.title}" in full quality to Photos`);
+      showToast(`Downloaded "${wallpaper.title}" to Photos`);
+      return true;
     } catch (err) {
       hapticError();
-      showToast(err instanceof Error ? err.message : 'Could not save photo.');
+      showToast(err instanceof Error ? err.message : 'Could not download photo.');
+      return false;
     } finally {
       setSavingId(null);
     }
@@ -464,6 +589,7 @@ function FreeWallsMobile() {
     try {
       await deleteWallpaperInFirestore(wallpaper.id, wallpaper.imageUrl, wallpaper.thumbnailUrl);
       setWallpapers((prev) => prev.filter((w) => w.id !== wallpaper.id));
+      setOwnWallpapers((prev) => prev.filter((w) => w.id !== wallpaper.id));
       setSelectedWallpaperId(null);
       hapticSuccess();
       showToast('Wallpaper deleted');
@@ -473,6 +599,31 @@ function FreeWallsMobile() {
     } finally {
       setDeletingId(null);
     }
+  };
+
+  const handleSelectMyUpload = (item: WallpaperItem) => {
+    if (item.status === 'processing') {
+      hapticLight();
+      showToast('Processing your wallpaper...');
+      return;
+    }
+    if (item.status === 'failed') {
+      hapticError();
+      Alert.alert(
+        'Upload failed',
+        item.processingError || 'Processing failed for this wallpaper.',
+        [
+          { text: 'Close', style: 'cancel' },
+          {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: () => void handleDelete(item),
+          },
+        ],
+      );
+      return;
+    }
+    setSelectedWallpaperId(item.id);
   };
 
   const handleReplacePhoto = async (wallpaper: WallpaperItem) => {
@@ -516,8 +667,8 @@ function FreeWallsMobile() {
         fileSizeBytes: uploaded.fileSizeBytes,
         orientation,
       });
-      setWallpapers((prev) =>
-        prev.map((w) =>
+      const applyReplacement = (list: WallpaperItem[]) =>
+        list.map((w) =>
           w.id === wallpaper.id
             ? {
                 ...w,
@@ -527,11 +678,12 @@ function FreeWallsMobile() {
                 height,
                 fileSizeBytes: uploaded.fileSizeBytes,
                 orientation,
-                status: 'published',
+                status: 'published' as const,
               }
             : w,
-        ),
-      );
+        );
+      setWallpapers(applyReplacement);
+      setOwnWallpapers(applyReplacement);
       hapticSuccess();
       showToast('Photo replaced & GPS metadata stripped');
     } catch (err) {
@@ -542,242 +694,207 @@ function FreeWallsMobile() {
     }
   };
 
+  const headerTitle =
+    filters.tab === 'favorites'
+      ? 'Favorites'
+      : filters.tab === 'profile'
+        ? 'Profile'
+        : 'Free Walls';
+
   const headerSubtitle =
     filters.tab === 'profile'
-      ? 'Account, stats & preferences'
+      ? user
+        ? 'Account, stats & preferences'
+        : 'Sign in & preferences'
       : filters.tab === 'favorites'
-        ? `${favoriteIds.size} saved ${favoriteIds.size === 1 ? 'wallpaper' : 'wallpapers'}`
+        ? `${favoritedWallpapersCount} ${favoritedWallpapersCount === 1 ? 'wallpaper' : 'wallpapers'}`
         : 'Free forever · Original full quality';
 
-  const renderFilterHeader = () => (
-    <View style={styles.listHeader}>
-      {/* Search Bar */}
-      <View
-        style={[
-          styles.searchBar,
-          { backgroundColor: theme.surface, borderColor: theme.border },
-        ]}
-      >
-        <Ionicons name="search-outline" size={16} color={theme.textSubtle} />
-        <TextInput
-          value={filters.searchQuery}
-          onChangeText={(q) => setFilters((prev) => ({ ...prev, searchQuery: q }))}
-          returnKeyType="search"
-          placeholder="Search title, photographer, camera, phone, tag..."
-          placeholderTextColor={theme.textSubtle}
-          style={[styles.searchInput, { color: theme.text }]}
-        />
-        {filters.searchQuery.length > 0 && (
-          <Pressable
-            onPress={() => {
-              hapticSelection();
-              setFilters((prev) => ({ ...prev, searchQuery: '' }));
-            }}
-          >
-            <Ionicons name="close-circle" size={16} color={theme.textSubtle} />
-          </Pressable>
-        )}
-      </View>
+  const scrollPaddingTop = 16 + insets.top + HEADER_HEIGHT;
+  const scrollPaddingBottom = NAVBAR_HEIGHT + Math.max(insets.bottom, 12) + 24;
+  const headerRefreshOffset = insets.top + HEADER_HEIGHT;
 
-      {/* Gear, Orientation & Sort Row */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filterRow}
-      >
-        {SORT_OPTIONS.map((opt) => {
-          const active = filters.sortBy === opt.key;
-          return (
-            <Pressable
-              key={opt.key}
-              onPress={() => {
-                if (!active) {
-                  hapticSelection();
-                  setFilters((prev) => ({ ...prev, sortBy: opt.key }));
-                }
-              }}
-              style={[
-                styles.filterBtn,
-                styles.filterBtnWithIcon,
-                {
-                  backgroundColor: active ? theme.accentBg : theme.surface,
-                  borderColor: active ? theme.accentBg : theme.border,
-                },
-              ]}
-            >
-              <Ionicons
-                name={opt.icon}
-                size={12}
-                color={active ? theme.accentText : theme.textMuted}
-              />
-              <Text
-                style={[
-                  styles.filterBtnText,
-                  { color: active ? theme.accentText : theme.textMuted },
-                ]}
-              >
-                {opt.label}
-              </Text>
-            </Pressable>
-          );
-        })}
+  const renderFilterHeader = () => {
+    if (!showFilterControls) return null;
 
-        <View style={[styles.filterDivider, { backgroundColor: theme.border }]} />
-
-        {(['all', 'camera', 'phone'] as const).map((gear) => {
-          const active = filters.deviceType === gear;
-          return (
-            <Pressable
-              key={gear}
-              onPress={() => {
-                if (!active) {
-                  hapticSelection();
-                  setFilters((prev) => ({ ...prev, deviceType: gear }));
-                }
-              }}
-              style={[
-                styles.filterBtn,
-                {
-                  backgroundColor: active ? theme.accentBg : theme.surface,
-                  borderColor: active ? theme.accentBg : theme.border,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.filterBtnText,
-                  { color: active ? theme.accentText : theme.textMuted },
-                ]}
-              >
-                {gear === 'all' ? 'All Gear' : gear === 'camera' ? 'Camera' : 'Phone'}
-              </Text>
-            </Pressable>
-          );
-        })}
-
-        {(['all', 'portrait', 'landscape'] as const).map((ratio) => {
-          const active = filters.orientation === ratio;
-          return (
-            <Pressable
-              key={ratio}
-              onPress={() => {
-                if (!active) {
-                  hapticSelection();
-                  setFilters((prev) => ({ ...prev, orientation: ratio }));
-                }
-              }}
-              style={[
-                styles.filterBtn,
-                {
-                  backgroundColor: active ? theme.accentBg : theme.surface,
-                  borderColor: active ? theme.accentBg : theme.border,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.filterBtnText,
-                  { color: active ? theme.accentText : theme.textMuted },
-                ]}
-              >
-                {ratio === 'all' ? 'All Ratios' : ratio === 'portrait' ? 'Portrait' : 'Landscape'}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-
-      {/* Popular Tag Filters */}
-      {popularTags.length > 0 && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterRow}
-        >
-          <Pressable
-            onPress={() => {
-              if (filters.selectedTag !== null) {
-                hapticSelection();
-                setFilters((prev) => ({ ...prev, selectedTag: null }));
-              }
-            }}
+    return (
+      <View style={styles.listHeader}>
+        {/* Search Bar + Sort & Filter Button */}
+        <View style={styles.searchRow}>
+          <View
             style={[
-              styles.tagChip,
+              styles.searchBar,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <Ionicons name="search-outline" size={16} color={theme.textSubtle} />
+            <TextInput
+              value={filters.searchQuery}
+              onChangeText={(q) => setFilters((prev) => ({ ...prev, searchQuery: q }))}
+              returnKeyType="search"
+              placeholder="Search wallpapers"
+              placeholderTextColor={theme.textSubtle}
+              style={[styles.searchInput, { color: theme.text }]}
+            />
+            {filters.searchQuery.length > 0 && (
+              <Pressable
+                onPress={() => {
+                  hapticSelection();
+                  setFilters((prev) => ({ ...prev, searchQuery: '' }));
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+                style={styles.searchClearBtn}
+              >
+                <Ionicons name="close-circle" size={18} color={theme.textSubtle} />
+              </Pressable>
+            )}
+          </View>
+
+          <Pressable
+            onPress={() => {
+              hapticLight();
+              setSortFilterVisible(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Sort and filter"
+            style={[
+              styles.sortFilterBtn,
               {
-                backgroundColor:
-                  filters.selectedTag === null ? theme.accentBg : theme.surfaceElevated,
+                backgroundColor: hasSheetFilters ? theme.accentBg : theme.surface,
+                borderColor: hasSheetFilters ? theme.accentBg : theme.border,
               },
             ]}
           >
-            <Text
-              style={[
-                styles.tagChipText,
-                { color: filters.selectedTag === null ? theme.accentText : theme.textMuted },
-              ]}
-            >
-              All tags
-            </Text>
-          </Pressable>
-          {popularTags.map(({ tag }) => {
-            const active = filters.selectedTag === tag;
-            return (
-              <Pressable
-                key={tag}
-                onPress={() => {
-                  hapticSelection();
-                  setFilters((prev) => ({
-                    ...prev,
-                    selectedTag: prev.selectedTag === tag ? null : tag,
-                  }));
-                }}
-                style={[
-                  styles.tagChip,
-                  { backgroundColor: active ? theme.accentBg : theme.surfaceElevated },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.tagChipText,
-                    { color: active ? theme.accentText : theme.textMuted },
-                  ]}
-                >
-                  {tag}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      )}
-
-      {/* Active Filter Count & Quick Reset */}
-      {hasActiveFilters && (
-        <View style={styles.resultsBar}>
-          <Text style={[styles.resultsCount, { color: theme.textSubtle }]}>
-            {visibleWallpapers.length} {visibleWallpapers.length === 1 ? 'wallpaper' : 'wallpapers'}
-          </Text>
-          <Pressable
-            onPress={() => {
-              hapticSelection();
-              setFilters((prev) => ({ ...DEFAULT_FILTERS, tab: prev.tab }));
-            }}
-            style={[styles.clearFiltersBtn, { backgroundColor: theme.surfaceElevated }]}
-          >
-            <Ionicons name="refresh-outline" size={12} color={theme.textMuted} />
-            <Text style={[styles.clearFiltersText, { color: theme.textMuted }]}>Reset</Text>
+            <Ionicons
+              name="options-outline"
+              size={18}
+              color={hasSheetFilters ? theme.accentText : theme.text}
+            />
           </Pressable>
         </View>
-      )}
-    </View>
-  );
+
+        {/* Popular Tag Filters (only chip row) */}
+        {popularTags.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterRow}
+          >
+            <Pressable
+              onPress={() => {
+                if (filters.selectedTag !== null) {
+                  hapticSelection();
+                  setFilters((prev) => ({ ...prev, selectedTag: null }));
+                }
+              }}
+              style={[
+                styles.tagChip,
+                {
+                  backgroundColor:
+                    filters.selectedTag === null ? theme.accentBg : theme.surfaceElevated,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.tagChipText,
+                  { color: filters.selectedTag === null ? theme.accentText : theme.textMuted },
+                ]}
+              >
+                All tags
+              </Text>
+            </Pressable>
+            {popularTags.map(({ tag }) => {
+              const active = filters.selectedTag === tag;
+              return (
+                <Pressable
+                  key={tag}
+                  onPress={() => {
+                    hapticSelection();
+                    setFilters((prev) => ({
+                      ...prev,
+                      selectedTag: prev.selectedTag === tag ? null : tag,
+                    }));
+                  }}
+                  style={[
+                    styles.tagChip,
+                    { backgroundColor: active ? theme.accentBg : theme.surfaceElevated },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tagChipText,
+                      { color: active ? theme.accentText : theme.textMuted },
+                    ]}
+                  >
+                    {tag}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )}
+
+        {/* Active Filter Count & Quick Reset */}
+        {hasActiveFilters && (
+          <View style={styles.resultsBar}>
+            <Text style={[styles.resultsCount, { color: theme.textSubtle }]}>
+              {visibleWallpapers.length} {visibleWallpapers.length === 1 ? 'wallpaper' : 'wallpapers'}
+            </Text>
+            <Pressable
+              onPress={() => {
+                hapticSelection();
+                setFilters((prev) => ({ ...DEFAULT_FILTERS, tab: prev.tab }));
+              }}
+              style={[styles.clearFiltersBtn, { backgroundColor: theme.surfaceElevated }]}
+            >
+              <Ionicons name="refresh-outline" size={12} color={theme.textMuted} />
+              <Text style={[styles.clearFiltersText, { color: theme.textMuted }]}>Reset</Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+    );
+  };
 
   const isFavoritesEmpty = filters.tab === 'favorites' && favoriteIds.size === 0;
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
+    <View style={[styles.root, { backgroundColor: theme.bg }]}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
 
-      {/* Top Header Bar */}
-      <View style={[styles.topBar, { borderBottomColor: theme.border }]}>
+      {/* Solid cap keeps collapsed header content clear of system status bar */}
+      <View
+        pointerEvents="none"
+        style={[styles.statusBarCap, { height: insets.top, backgroundColor: theme.bg }]}
+      />
+
+      {/* Collapsible Top Header Bar */}
+      <Animated.View
+        pointerEvents={navHidden ? 'none' : 'auto'}
+        style={[
+          styles.topBar,
+          {
+            top: insets.top,
+            height: HEADER_HEIGHT,
+            backgroundColor: theme.bg,
+            borderBottomColor: theme.border,
+            opacity: headerCollapseAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [1, 0],
+            }),
+            transform: [
+              {
+                translateY: headerCollapseAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0, -HEADER_HEIGHT],
+                }),
+              },
+            ],
+          },
+        ]}
+      >
         <Pressable
           onPress={() => {
             hapticLight();
@@ -790,7 +907,7 @@ function FreeWallsMobile() {
         >
           <BrandLogo size={36} theme={theme} />
           <View style={styles.brandTextCol}>
-            <Text style={[styles.brand, { color: theme.text }]}>Free Walls</Text>
+            <Text style={[styles.brand, { color: theme.text }]}>{headerTitle}</Text>
             <Text style={[styles.brandTagline, { color: theme.textSubtle }]}>
               {headerSubtitle}
             </Text>
@@ -798,19 +915,6 @@ function FreeWallsMobile() {
         </Pressable>
 
         <View style={styles.topActions}>
-          <Pressable
-            onPress={handleToggleQuickTheme}
-            accessibilityRole="button"
-            accessibilityLabel={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            style={[styles.iconBtn, { backgroundColor: theme.surfaceElevated }]}
-          >
-            <Ionicons
-              name={isDark ? 'sunny-outline' : 'moon-outline'}
-              size={18}
-              color={theme.text}
-            />
-          </Pressable>
-
           {user ? (
             <Pressable
               onPress={() => {
@@ -837,13 +941,12 @@ function FreeWallsMobile() {
                 </View>
               )}
             </Pressable>
-          ) : (
+          ) : filters.tab !== 'profile' ? (
             <Pressable
-              onPress={() => {
-                hapticLight();
-                handleGoogleSignIn();
-              }}
+              onPress={handleHeaderSignInPress}
               disabled={authLoading}
+              accessibilityRole="button"
+              accessibilityLabel="Sign in"
               style={[
                 styles.signInBtn,
                 { backgroundColor: theme.accentBg },
@@ -853,28 +956,29 @@ function FreeWallsMobile() {
                 {authLoading ? '...' : 'Sign In'}
               </Text>
             </Pressable>
-          )}
+          ) : null}
         </View>
-      </View>
+      </Animated.View>
 
       {/* Main Content */}
       {filters.tab === 'profile' ? (
         <ProfileView
           user={user}
           authLoading={authLoading}
-          wallpapers={wallpapers}
+          appleAvailable={appleAvailable}
+          headerOffset={headerRefreshOffset}
+          myUploads={ownWallpapers}
           favoriteIds={favoriteIds}
           pullRefreshing={pullRefreshing}
-          manualRefreshing={manualRefreshing}
           theme={theme}
           themePreference={themePreference}
           hapticsEnabled={hapticsEnabledState}
           onPullRefresh={() => void loadWallpapers('pull')}
-          onManualRefresh={() => void loadWallpapers('manual')}
           onSignIn={handleGoogleSignIn}
+          onSignInApple={() => void handleAppleSignIn()}
           onSignOut={() => void handleSignOut()}
           onOpenUpload={() => setUploadVisible(true)}
-          onSelectWallpaper={(w) => setSelectedWallpaperId(w.id)}
+          onSelectWallpaper={handleSelectMyUpload}
           onToggleFavorite={(w) => void handleToggleFavorite(w)}
           onChangeThemePreference={handleChangeThemePreference}
           onToggleHaptics={handleToggleHaptics}
@@ -884,7 +988,10 @@ function FreeWallsMobile() {
         />
       ) : loading ? (
         <ScrollView
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingTop: scrollPaddingTop, paddingBottom: scrollPaddingBottom },
+          ]}
           showsVerticalScrollIndicator={false}
           contentInsetAdjustmentBehavior="never"
           automaticallyAdjustContentInsets={false}
@@ -932,7 +1039,10 @@ function FreeWallsMobile() {
       ) : (
         <ScrollView
           ref={galleryScrollRef}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingTop: scrollPaddingTop, paddingBottom: scrollPaddingBottom },
+          ]}
           showsVerticalScrollIndicator={false}
           contentInsetAdjustmentBehavior="never"
           automaticallyAdjustContentInsets={false}
@@ -944,6 +1054,7 @@ function FreeWallsMobile() {
               refreshing={pullRefreshing}
               onRefresh={() => void loadWallpapers('pull')}
               tintColor={theme.text}
+              progressViewOffset={headerRefreshOffset}
             />
           }
         >
@@ -960,7 +1071,7 @@ function FreeWallsMobile() {
                 {wallpapers.length === 0
                   ? 'No wallpapers uploaded yet'
                   : isFavoritesEmpty
-                    ? 'No saved favorites yet'
+                    ? 'No favorites yet'
                     : 'No wallpapers match these filters'}
               </Text>
               <Text style={[styles.emptySub, { color: theme.textSubtle }]}>
@@ -968,7 +1079,7 @@ function FreeWallsMobile() {
                   ? 'Be the first to share a full-resolution shot from your iPhone or camera.'
                   : isFavoritesEmpty
                     ? 'Tap the heart on any wallpaper in Explore to save it here.'
-                    : 'Try clearing your search or adjusting your gear filters.'}
+                    : 'Try clearing your search or adjusting your filters.'}
               </Text>
               <Pressable
                 onPress={() => {
@@ -990,7 +1101,7 @@ function FreeWallsMobile() {
                   {wallpapers.length === 0
                     ? 'Upload First Photo'
                     : isFavoritesEmpty
-                      ? 'Browse Explore'
+                      ? 'Browse wallpapers'
                       : 'Reset Filters'}
                 </Text>
               </Pressable>
@@ -1026,16 +1137,36 @@ function FreeWallsMobile() {
         </ScrollView>
       )}
 
-      {/* Floating Liquid Glass Bottom Navbar (+ Upload orb stacked on top) */}
+      {/* Floating Liquid Glass Bottom Navbar (with integrated center + upload action) */}
       <LiquidGlassNavbar
         activeTab={filters.tab}
-        favoritesCount={favoriteIds.size}
         userPhotoUrl={user?.photoURL ?? null}
         isSignedIn={Boolean(user)}
         hidden={navHidden}
         theme={theme}
         onSelectTab={handleSelectTab}
         onPressUpload={() => setUploadVisible(true)}
+      />
+
+      <SortFilterSheet
+        visible={sortFilterVisible}
+        sortBy={filters.sortBy}
+        deviceType={filters.deviceType}
+        orientation={filters.orientation}
+        resultCount={visibleWallpapers.length}
+        theme={theme}
+        onChangeSort={(sortBy) => setFilters((prev) => ({ ...prev, sortBy }))}
+        onChangeDeviceType={(deviceType) => setFilters((prev) => ({ ...prev, deviceType }))}
+        onChangeOrientation={(orientation) => setFilters((prev) => ({ ...prev, orientation }))}
+        onReset={() =>
+          setFilters((prev) => ({
+            ...prev,
+            sortBy: DEFAULT_FILTERS.sortBy,
+            deviceType: DEFAULT_FILTERS.deviceType,
+            orientation: DEFAULT_FILTERS.orientation,
+          }))
+        }
+        onClose={() => setSortFilterVisible(false)}
       />
 
       {/* Modals */}
@@ -1061,7 +1192,7 @@ function FreeWallsMobile() {
           }
         }}
         onToggleFavorite={(w) => void handleToggleFavorite(w)}
-        onSaveToPhotos={(w) => void handleSaveToPhotos(w)}
+        onSaveToPhotos={(w) => handleSaveToPhotos(w)}
         onSelectTag={(tag) => {
           setNavHidden(false);
           setFilters((prev) => ({ ...prev, tab: 'explore', selectedTag: tag }));
@@ -1074,16 +1205,23 @@ function FreeWallsMobile() {
         visible={uploadVisible}
         user={user}
         authLoading={authLoading}
+        appleAvailable={appleAvailable}
         theme={theme}
         onClose={() => setUploadVisible(false)}
         onSignIn={handleGoogleSignIn}
+        onSignInApple={() => void handleAppleSignIn()}
         onUploadSuccess={(created) => {
-          hapticSuccess();
           setWallpapers((prev) => [created, ...prev]);
+          setOwnWallpapers((prev) => [created, ...prev.filter((w) => w.id !== created.id)]);
+          showToast(`Published "${created.title}" in full quality`);
+        }}
+        onViewWallpaper={(created) => {
           setFilters(DEFAULT_FILTERS);
           setNavHidden(false);
           setSelectedWallpaperId(created.id);
-          showToast(`Published "${created.title}" in full quality`);
+        }}
+        onOwnUploadsChanged={() => {
+          void loadOwnWallpapers();
         }}
       />
 
@@ -1093,7 +1231,12 @@ function FreeWallsMobile() {
           pointerEvents="none"
           style={[
             styles.toast,
-            { backgroundColor: theme.accentBg, bottom: navHidden ? 92 : 160 },
+            {
+              backgroundColor: theme.accentBg,
+              bottom: navHidden
+                ? Math.max(insets.bottom, 16)
+                : NAVBAR_HEIGHT + Math.max(insets.bottom, 12) + 14,
+            },
           ]}
         >
           <Text style={[styles.toastText, { color: theme.accentText }]}>{toast}</Text>
@@ -1117,16 +1260,27 @@ export default function App() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  statusBarCap: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 25,
+  },
   topBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 20,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   brandWrap: {
     flex: 1,
+    minHeight: 44,
     marginRight: 12,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1136,45 +1290,45 @@ const styles = StyleSheet.create({
   brand: { fontSize: 19, fontWeight: '800', letterSpacing: -0.5 },
   brandTagline: { fontSize: 11, marginTop: 1 },
   topActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  iconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   avatarChip: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     borderWidth: 1.5,
-    padding: 2,
+    padding: 3,
     alignItems: 'center',
     justifyContent: 'center',
   },
   topAvatar: {
     width: '100%',
     height: '100%',
-    borderRadius: 16,
+    borderRadius: 19,
   },
   topAvatarFallback: {
     width: '100%',
     height: '100%',
-    borderRadius: 16,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  topAvatarInitial: { fontSize: 13, fontWeight: '700' },
+  topAvatarInitial: { fontSize: 14, fontWeight: '700' },
   signInBtn: {
-    height: 36,
+    minHeight: 44,
+    minWidth: 68,
     paddingHorizontal: 14,
-    borderRadius: 11,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   signInBtnText: { fontSize: 12.5, fontWeight: '700' },
   listHeader: { gap: 10, marginBottom: 14 },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   searchBar: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -1184,24 +1338,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   searchInput: { flex: 1, fontSize: 14 },
-  filterRow: { gap: 8, paddingVertical: 2, alignItems: 'center' },
-  filterBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  filterBtnWithIcon: {
-    flexDirection: 'row',
+  searchClearBtn: {
+    width: 44,
+    height: 44,
+    marginRight: -10,
     alignItems: 'center',
-    gap: 5,
+    justifyContent: 'center',
   },
-  filterBtnText: { fontSize: 12, fontWeight: '600' },
-  filterDivider: {
-    width: 1,
-    height: 18,
-    marginHorizontal: 2,
+  sortFilterBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  filterRow: { gap: 8, paddingVertical: 2, alignItems: 'center' },
   tagChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,

@@ -38,10 +38,10 @@ export const LIGHT_THEME: AppTheme = {
   successBg: '#ECFDF5',
   rose: '#E11D48',
   roseBg: '#FFF1F2',
-  glassTint: 'rgba(255, 255, 255, 0.72)',
-  glassFallbackBg: 'rgba(255, 255, 255, 0.86)',
-  glassBorder: 'rgba(9, 9, 11, 0.09)',
-  glassActivePill: 'rgba(9, 9, 11, 0.08)',
+  glassTint: 'rgba(255, 255, 255, 0.88)',
+  glassFallbackBg: 'rgba(255, 255, 255, 0.94)',
+  glassBorder: 'rgba(9, 9, 11, 0.14)',
+  glassActivePill: 'rgba(9, 9, 11, 0.09)',
 };
 
 export const DARK_THEME: AppTheme = {
@@ -61,8 +61,8 @@ export const DARK_THEME: AppTheme = {
   successBg: '#064E3B',
   rose: '#FB7185',
   roseBg: '#4C0519',
-  glassTint: 'rgba(24, 24, 27, 0.65)',
-  glassFallbackBg: 'rgba(20, 20, 23, 0.86)',
-  glassBorder: 'rgba(255, 255, 255, 0.14)',
-  glassActivePill: 'rgba(255, 255, 255, 0.14)',
+  glassTint: 'rgba(18, 18, 22, 0.88)',
+  glassFallbackBg: 'rgba(18, 18, 22, 0.94)',
+  glassBorder: 'rgba(255, 255, 255, 0.18)',
+  glassActivePill: 'rgba(255, 255, 255, 0.16)',
 };

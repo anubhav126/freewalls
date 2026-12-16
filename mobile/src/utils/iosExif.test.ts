@@ -96,4 +96,44 @@ test('mobile tag parsing, orientation, and filtering work accurately', () => {
   );
   assert.equal(found.length, 1);
   assert.equal(found[0].id, '1');
+
+  const desktopOnly = filterWallpapers(
+    sample,
+    {
+      searchQuery: '',
+      deviceType: 'all',
+      orientation: 'landscape',
+      selectedTag: null,
+      tab: 'explore',
+      sortBy: 'newest',
+    },
+    new Set(),
+    null,
+  );
+  assert.equal(desktopOnly.length, 0);
+
+  const wideItem: WallpaperItem = {
+    ...sample[0],
+    id: '2',
+    width: 3840,
+    height: 2160,
+    orientation: 'landscape',
+  };
+  const desktopFound = filterWallpapers(
+    [...sample, wideItem],
+    {
+      searchQuery: '',
+      deviceType: 'all',
+      orientation: 'landscape',
+      selectedTag: null,
+      tab: 'explore',
+      sortBy: 'newest',
+    },
+    new Set(),
+    null,
+  );
+  assert.deepEqual(
+    desktopFound.map((w) => w.id),
+    ['2'],
+  );
 });
