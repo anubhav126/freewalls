@@ -1,10 +1,10 @@
 import { Upload } from 'lucide-react';
 import type { GalleryTab } from '../types/wallpaper';
+import { BrandLogo } from './BrandLogo';
 
 interface HeaderProps {
   activeTab: GalleryTab;
   activeOrientation: 'all' | 'landscape' | 'portrait';
-  favoritesCount: number;
   isSignedIn: boolean;
   onSelectExplore: () => void;
   onSelectOrientation: (orientation: 'landscape' | 'portrait') => void;
@@ -16,7 +16,6 @@ interface HeaderProps {
 export function Header({
   activeTab,
   activeOrientation,
-  favoritesCount,
   isSignedIn,
   onSelectExplore,
   onSelectOrientation,
@@ -38,16 +37,17 @@ export function Header({
   return (
     <header className="sticky top-0 z-30 h-16 bg-[#FAFAFA]/90 dark:bg-[#09090B]/90 backdrop-blur-md border-b border-zinc-200/80 dark:border-zinc-800/80">
       <div className="max-w-[1360px] mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
-        {/* Zone 1: Single text element wordmark */}
+        {/* Zone 1: Brand mark + wordmark */}
         <a
           href="#explore"
           onClick={(e) => {
             e.preventDefault();
             onSelectExplore();
           }}
-          className="font-display text-lg font-bold tracking-tight text-zinc-950 dark:text-zinc-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 rounded-sm"
+          className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-zinc-950 dark:text-zinc-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 rounded-sm"
         >
-          Free Walls
+          <BrandLogo size={32} />
+          <span>Free Walls</span>
         </a>
 
         {/* Zone 2: Clean single-line text navigation links */}
@@ -69,7 +69,7 @@ export function Header({
             className={navLinkClass(isLandscape)}
             aria-current={isLandscape ? 'page' : undefined}
           >
-            Landscape
+            Desktop
           </button>
           <button
             type="button"
@@ -77,7 +77,7 @@ export function Header({
             className={navLinkClass(isPortrait)}
             aria-current={isPortrait ? 'page' : undefined}
           >
-            Portrait
+            Phone
           </button>
           <button
             type="button"
@@ -85,7 +85,7 @@ export function Header({
             className={navLinkClass(activeTab === 'favorites')}
             aria-current={activeTab === 'favorites' ? 'page' : undefined}
           >
-            Favorites{favoritesCount > 0 ? ` (${favoritesCount})` : ''}
+            Favorites
           </button>
           {isSignedIn && (
             <button

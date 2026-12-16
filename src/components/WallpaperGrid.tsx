@@ -10,8 +10,8 @@ interface WallpaperGridProps {
   favoriteIds: ReadonlySet<string>;
   onOpenDetail: (wallpaper: WallpaperItem) => void;
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
-  onSelectTag: (tag: string) => void;
   onTrackDownload: (wallpaper: WallpaperItem) => void;
+  onDeleteFailed?: (wallpaper: WallpaperItem) => void;
   onClearFilters: () => void;
   onOpenUpload: () => void;
   onSwitchToExplore: () => void;
@@ -25,8 +25,8 @@ export function WallpaperGrid({
   favoriteIds,
   onOpenDetail,
   onToggleFavorite,
-  onSelectTag,
   onTrackDownload,
+  onDeleteFailed,
   onClearFilters,
   onOpenUpload,
   onSwitchToExplore,
@@ -72,7 +72,7 @@ export function WallpaperGrid({
           {activeTab === 'favorites' ? (
             <>
               <h2 className="font-display text-xl font-semibold text-zinc-950 dark:text-zinc-50">
-                No favorites saved yet
+                No favorites yet
               </h2>
               <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
                 Click the heart icon on any landscape or portrait wallpaper to build your personal
@@ -83,7 +83,7 @@ export function WallpaperGrid({
                 onClick={onSwitchToExplore}
                 className="px-4 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors"
               >
-                Explore Wallpapers
+                Browse wallpapers
               </button>
             </>
           ) : activeTab === 'uploads' ? (
@@ -159,8 +159,8 @@ export function WallpaperGrid({
             isFavorited={favoriteIds.has(wallpaper.id)}
             onOpenDetail={onOpenDetail}
             onToggleFavorite={onToggleFavorite}
-            onSelectTag={onSelectTag}
             onTrackDownload={onTrackDownload}
+            onDeleteFailed={onDeleteFailed}
           />
         ))}
       </div>

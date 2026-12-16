@@ -261,6 +261,29 @@ function docToWallpaper(id: string, data: DocumentData): WallpaperItem | null {
   };
 }
 
+export async function fetchUserOwnWallpapers(uid: string): Promise<WallpaperItem[]> {
+  const path = 'wallpapers';
+  try {
+    const q = query(
+      collection(db, path),
+      where('uploaderUid', '==', uid),
+      limit(60),
+    );
+    const snapshot = await getDocs(q);
+    const items: WallpaperItem[] = [];
+    snapshot.forEach((docSnap) => {
+      const parsed = docToWallpaper(docSnap.id, docSnap.data());
+      if (parsed) {
+        items.push(parsed);
+      }
+    });
+    items.sort((a, b) => b.createdAtMs - a.createdAtMs);
+    return items;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 export async function fetchPublicWallpapers(): Promise<WallpaperItem[]> {
   const path = 'wallpapers';
   try {
@@ -480,6 +503,15 @@ export async function finalizePublishedWallpaperRecord(
     createdAtMs: Date.now(),
     source: 'firestore',
   };
+}
+
+export async function markWallpaperProcessingRecord(wallpaperId: string): Promise<void> {
+  await updateDoc(doc(db, 'wallpapers', wallpaperId), {
+    status: 'processing',
+    visibility: 'private',
+    processingError: '',
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function markWallpaperFailedRecord(

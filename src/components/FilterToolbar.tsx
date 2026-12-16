@@ -1,4 +1,15 @@
-import { Camera, ChevronDown, Monitor, Search, Smartphone, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  Camera,
+  Clock,
+  Heart,
+  Monitor,
+  Search,
+  SlidersHorizontal,
+  Smartphone,
+  X,
+} from 'lucide-react';
 import type {
   DeviceType,
   GalleryTab,
@@ -16,6 +27,12 @@ interface FilterToolbarProps {
   onClearFilters: () => void;
 }
 
+const SORT_ITEMS: { value: SortOption; label: string; icon: typeof Clock }[] = [
+  { value: 'newest', label: 'Newest', icon: Clock },
+  { value: 'popular', label: 'Most Favorited', icon: Heart },
+  { value: 'downloads', label: 'Most Downloaded', icon: ArrowDown },
+];
+
 export function FilterToolbar({
   filters,
   popularTags,
@@ -25,17 +42,45 @@ export function FilterToolbar({
   onChangeFilters,
   onClearFilters,
 }: FilterToolbarProps) {
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  const showFilterControls =
+    filters.tab !== 'favorites' || favoritesCount >= 10;
+
+  const hasSheetFilters =
+    filters.sortBy !== 'newest' ||
+    filters.deviceType !== 'all' ||
+    filters.orientation !== 'all';
+
   const hasActiveFilters =
     filters.searchQuery.trim().length > 0 ||
-    filters.deviceType !== 'all' ||
-    filters.orientation !== 'all' ||
-    filters.selectedTag !== null;
+    filters.selectedTag !== null ||
+    hasSheetFilters;
+
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        setSheetOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSheetOpen(false);
+    };
+    window.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [sheetOpen]);
 
   const segBtn = (active: boolean) =>
-    `inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
+    `inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
       active
-        ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 shadow-xs'
-        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100'
+        ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
+        : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'
     }`;
 
   return (
@@ -48,7 +93,7 @@ export function FilterToolbar({
         {(
           [
             { id: 'explore', label: 'Explore' },
-            { id: 'favorites', label: `Favorites${favoritesCount > 0 ? ` (${favoritesCount})` : ''}` },
+            { id: 'favorites', label: 'Favorites' },
             ...(isSignedIn ? [{ id: 'uploads', label: 'My Uploads' }] : []),
           ] as { id: GalleryTab; label: string }[]
         ).map((tab) => (
@@ -56,189 +101,262 @@ export function FilterToolbar({
             key={tab.id}
             type="button"
             onClick={() => onChangeFilters({ tab: tab.id })}
-            className={`${segBtn(filters.tab === tab.id)} flex-1 justify-center`}
+            className={`flex-1 justify-center inline-flex items-center px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              filters.tab === tab.id
+                ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 shadow-xs'
+                : 'text-zinc-600 dark:text-zinc-400'
+            }`}
           >
             {tab.label}
           </button>
         ))}
       </div>
 
-      {/* Main controls row */}
-      <div className="flex flex-col lg:flex-row lg:items-center gap-2.5 sm:gap-3">
-        {/* Search input */}
-        <div className="relative flex-1 min-w-0">
-          <label htmlFor="wallpaper-search" className="sr-only">
-            Search wallpapers by title, photographer, device, or tag
-          </label>
-          <Search
-            className="w-4 h-4 text-zinc-400 dark:text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
-          <input
-            id="wallpaper-search"
-            type="search"
-            value={filters.searchQuery}
-            onChange={(e) => onChangeFilters({ searchQuery: e.target.value })}
-            placeholder="Search by title, photographer, camera, phone, or tag..."
-            className="w-full h-10 pl-10 pr-9 text-sm rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-600/30 dark:focus:ring-blue-400/30 focus:border-blue-600 dark:focus:border-blue-400 transition-colors"
-          />
-          {filters.searchQuery && (
-            <button
-              type="button"
-              onClick={() => onChangeFilters({ searchQuery: '' })}
-              aria-label="Clear search query"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 rounded"
-            >
-              <X className="w-4 h-4" aria-hidden="true" />
-            </button>
-          )}
+      {/* Section Title for Favorites / My Uploads */}
+      {filters.tab === 'favorites' && (
+        <div className="flex items-baseline justify-between pt-1">
+          <h2 className="font-display text-2xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
+            Favorites
+          </h2>
+          <span className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+            {favoritesCount} {favoritesCount === 1 ? 'wallpaper' : 'wallpapers'}
+          </span>
         </div>
+      )}
 
-        {/* Device & Orientation segmented filters + Sort */}
-        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-          {/* Device type filter */}
-          <div
-            role="group"
-            aria-label="Filter by capture device"
-            className="inline-flex items-center p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800/80"
-          >
-            {(
-              [
-                { value: 'all', label: 'All Gear' },
-                { value: 'camera', label: 'Camera', icon: Camera },
-                { value: 'phone', label: 'Phone', icon: Smartphone },
-              ] as { value: 'all' | DeviceType; label: string; icon?: typeof Camera }[]
-            ).map(({ value, label, icon: Icon }) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => onChangeFilters({ deviceType: value })}
-                aria-pressed={filters.deviceType === value}
-                className={segBtn(filters.deviceType === value)}
-              >
-                {Icon && <Icon className="w-3.5 h-3.5" aria-hidden="true" />}
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
+      {showFilterControls && (
+        <>
+          {/* Search + Single Sort & Filter Trigger */}
+          <div className="relative flex items-center gap-2.5" ref={popoverRef}>
+            <div className="relative flex-1 min-w-0">
+              <label htmlFor="wallpaper-search" className="sr-only">
+                Search wallpapers
+              </label>
+              <Search
+                className="w-4 h-4 text-zinc-400 dark:text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                id="wallpaper-search"
+                type="search"
+                value={filters.searchQuery}
+                onChange={(e) => onChangeFilters({ searchQuery: e.target.value })}
+                placeholder="Search wallpapers"
+                className="w-full h-11 pl-10 pr-11 text-sm rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-600/30 dark:focus:ring-blue-400/30 focus:border-blue-600 dark:focus:border-blue-400 transition-colors"
+              />
+              {filters.searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => onChangeFilters({ searchQuery: '' })}
+                  aria-label="Clear search query"
+                  className="absolute right-0.5 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 rounded-lg"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
 
-          {/* Orientation filter */}
-          <div
-            role="group"
-            aria-label="Filter by orientation"
-            className="inline-flex items-center p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800/80"
-          >
             <button
               type="button"
-              onClick={() => onChangeFilters({ orientation: 'all' })}
-              aria-pressed={filters.orientation === 'all'}
-              className={segBtn(filters.orientation === 'all')}
-            >
-              All Ratios
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeFilters({ orientation: 'landscape' })}
-              aria-pressed={filters.orientation === 'landscape'}
-              className={segBtn(filters.orientation === 'landscape')}
-            >
-              <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Landscape</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeFilters({ orientation: 'portrait' })}
-              aria-pressed={filters.orientation === 'portrait'}
-              className={segBtn(filters.orientation === 'portrait')}
-            >
-              <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Portrait</span>
-            </button>
-          </div>
-
-          {/* Custom-styled Sort select */}
-          <div className="relative shrink-0">
-            <label htmlFor="wallpaper-sort" className="sr-only">
-              Sort wallpapers
-            </label>
-            <select
-              id="wallpaper-sort"
-              value={filters.sortBy}
-              onChange={(e) => onChangeFilters({ sortBy: e.target.value as SortOption })}
-              className="appearance-none h-10 pl-3.5 pr-9 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-blue-600/30 dark:focus:ring-blue-400/30 cursor-pointer"
-            >
-              <option value="newest">Newest</option>
-              <option value="popular">Most Favorited</option>
-              <option value="downloads">Most Downloaded</option>
-            </select>
-            <ChevronDown
-              className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Interactive Tag Filter Bar + Result Summary */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-0.5">
-        {popularTags.length > 0 ? (
-          <div
-            role="group"
-            aria-label="Filter by tag"
-            className="flex items-center gap-1.5 overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 pb-1 max-w-full"
-          >
-            <button
-              type="button"
-              onClick={() => onChangeFilters({ selectedTag: null })}
-              aria-pressed={filters.selectedTag === null}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
-                filters.selectedTag === null
-                  ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-100'
+              onClick={() => setSheetOpen((prev) => !prev)}
+              aria-expanded={sheetOpen}
+              aria-label="Sort and filter"
+              className={`inline-flex items-center justify-center gap-2 min-w-[44px] h-11 px-3.5 text-xs font-medium rounded-xl border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
+                hasSheetFilters
+                  ? 'border-zinc-950 bg-zinc-950 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                  : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80'
               }`}
             >
-              All tags
+              <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Sort &amp; Filter</span>
             </button>
-            {popularTags.map(({ tag }) => {
-              const active = filters.selectedTag === tag;
-              return (
+
+            {/* Sort & Filter Sheet / Popover */}
+            {sheetOpen && (
+              <div
+                role="dialog"
+                aria-label="Sort and filter options"
+                className="fixed inset-x-0 bottom-0 sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-13 z-40 sm:w-[360px] rounded-t-2xl sm:rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-2xl p-5 space-y-5"
+              >
+                <div className="flex items-center justify-between pb-3 border-b border-zinc-200 dark:border-zinc-800">
+                  <span className="font-display text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+                    Sort &amp; Filter
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {hasSheetFilters && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeFilters({
+                            sortBy: 'newest',
+                            deviceType: 'all',
+                            orientation: 'all',
+                          })
+                        }
+                        className="min-h-[36px] px-2.5 text-xs font-medium rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white"
+                      >
+                        Reset
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSheetOpen(false)}
+                      aria-label="Close sort and filter"
+                      className="w-9 h-9 rounded-lg flex items-center justify-center bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                    Sort by
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {SORT_ITEMS.map(({ value, label, icon: Icon }) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => onChangeFilters({ sortBy: value })}
+                        className={segBtn(filters.sortBy === value)}
+                      >
+                        <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                    Shot on
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { value: 'all', label: 'All', icon: null },
+                        { value: 'camera', label: 'Camera', icon: Camera },
+                        { value: 'phone', label: 'Phone', icon: Smartphone },
+                      ] as { value: 'all' | DeviceType; label: string; icon: typeof Camera | null }[]
+                    ).map(({ value, label, icon: Icon }) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => onChangeFilters({ deviceType: value })}
+                        className={segBtn(filters.deviceType === value)}
+                      >
+                        {Icon && <Icon className="w-3.5 h-3.5" aria-hidden="true" />}
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                    Screen Ratio
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onChangeFilters({ orientation: 'all' })}
+                      className={segBtn(filters.orientation === 'all')}
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeFilters({ orientation: 'portrait' })}
+                      className={segBtn(filters.orientation === 'portrait')}
+                    >
+                      <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Phone</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeFilters({ orientation: 'landscape' })}
+                      className={segBtn(filters.orientation === 'landscape')}
+                    >
+                      <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Desktop</span>
+                    </button>
+                  </div>
+                </div>
+
                 <button
-                  key={tag}
                   type="button"
-                  onClick={() =>
-                    onChangeFilters({ selectedTag: active ? null : tag })
-                  }
-                  aria-pressed={active}
+                  onClick={() => setSheetOpen(false)}
+                  className="w-full h-11 text-sm font-semibold rounded-xl bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors"
+                >
+                  Show {resultCount} {resultCount === 1 ? 'wallpaper' : 'wallpapers'}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Only Tag Chip Row + Result Summary */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-0.5">
+            {popularTags.length > 0 ? (
+              <div
+                role="group"
+                aria-label="Filter by tag"
+                className="flex items-center gap-1.5 overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 pb-1 max-w-full"
+              >
+                <button
+                  type="button"
+                  onClick={() => onChangeFilters({ selectedTag: null })}
+                  aria-pressed={filters.selectedTag === null}
                   className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
-                    active
+                    filters.selectedTag === null
                       ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
                       : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-100'
                   }`}
                 >
-                  {tag}
+                  All tags
                 </button>
-              );
-            })}
-          </div>
-        ) : (
-          <div />
-        )}
+                {popularTags.map(({ tag }) => {
+                  const active = filters.selectedTag === tag;
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() =>
+                        onChangeFilters({ selectedTag: active ? null : tag })
+                      }
+                      aria-pressed={active}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
+                        active
+                          ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                          : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-100'
+                      }`}
+                    >
+                      {tag}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div />
+            )}
 
-        <div className="flex items-center justify-between sm:justify-end gap-3 text-xs text-zinc-500 dark:text-zinc-400 shrink-0">
-          <span className="font-mono tabular-nums" data-testid="results-count">
-            {resultCount} {resultCount === 1 ? 'wallpaper' : 'wallpapers'}
-          </span>
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={onClearFilters}
-              className="font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
-            >
-              Reset filters
-            </button>
-          )}
-        </div>
-      </div>
+            <div className="flex items-center justify-between sm:justify-end gap-3 text-xs text-zinc-500 dark:text-zinc-400 shrink-0">
+              <span className="font-mono tabular-nums" data-testid="results-count">
+                {resultCount} {resultCount === 1 ? 'wallpaper' : 'wallpapers'}
+              </span>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={onClearFilters}
+                  className="font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
+                >
+                  Reset filters
+                </button>
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </section>
   );
 }

@@ -11,6 +11,7 @@ import {
   ensureUserProfile,
   fetchPublicWallpapers,
   fetchUserFavoriteIds,
+  fetchUserOwnWallpapers,
   incrementWallpaperDownloadsInFirestore,
   replaceWallpaperImageRecord,
   signInWithGoogle,
@@ -65,6 +66,7 @@ function FreeWallsApp() {
 
   const [isDark, setIsDark] = useState<boolean>(readInitialTheme);
   const [firestoreWallpapers, setFirestoreWallpapers] = useState<WallpaperItem[]>([]);
+  const [ownWallpapers, setOwnWallpapers] = useState<WallpaperItem[]>([]);
   const [loadingWallpapers, setLoadingWallpapers] = useState(true);
 
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => new Set(readGuestFavorites()));
@@ -124,19 +126,40 @@ function FreeWallsApp() {
     };
   }, []);
 
-  // Sync favorites from Firestore once signed in, or localStorage for guests
+  const loadOwnWallpapers = useCallback(
+    async (uid?: string | null) => {
+      const targetUid = uid ?? user?.uid;
+      if (!targetUid) {
+        setOwnWallpapers([]);
+        return;
+      }
+      try {
+        const items = await fetchUserOwnWallpapers(targetUid);
+        setOwnWallpapers(items);
+      } catch {
+        // Best-effort refresh for processing/failed states
+      }
+    },
+    [user?.uid],
+  );
+
+  // Sync favorites and user's own uploads (including processing/failed) once signed in
   useEffect(() => {
     if (!authReady) return;
     if (!user) {
+      setOwnWallpapers([]);
       setFavoriteIds(new Set(readGuestFavorites()));
       return;
     }
 
     let active = true;
     ensureUserProfile(user)
-      .then(() => fetchUserFavoriteIds(user.uid))
-      .then((ids) => {
-        if (active) setFavoriteIds(new Set(ids));
+      .then(() => Promise.all([fetchUserFavoriteIds(user.uid), fetchUserOwnWallpapers(user.uid)]))
+      .then(([ids, own]) => {
+        if (active) {
+          setFavoriteIds(new Set(ids));
+          setOwnWallpapers(own);
+        }
       })
       .catch((err) => {
         console.error('Could not load saved favorites:', err);
@@ -149,16 +172,30 @@ function FreeWallsApp() {
 
   const allWallpapers = firestoreWallpapers;
 
-  const popularTags = useMemo(() => extractPopularTags(allWallpapers, 14), [allWallpapers]);
-
-  const visibleWallpapers = useMemo(
-    () => filterWallpapers(allWallpapers, filters, favoriteIds, user?.uid ?? null),
-    [allWallpapers, filters, favoriteIds, user?.uid],
+  const favoritedWallpapersCount = useMemo(
+    () => allWallpapers.filter((w) => favoriteIds.has(w.id)).length,
+    [allWallpapers, favoriteIds],
   );
 
+  const effectiveFilters = useMemo(
+    () =>
+      filters.tab === 'favorites' && favoritedWallpapersCount < 10
+        ? { ...DEFAULT_FILTERS, tab: filters.tab }
+        : filters,
+    [filters, favoritedWallpapersCount],
+  );
+
+  const popularTags = useMemo(() => extractPopularTags(allWallpapers, 14), [allWallpapers]);
+
+  const visibleWallpapers = useMemo(() => {
+    const source = filters.tab === 'uploads' ? ownWallpapers : allWallpapers;
+    return filterWallpapers(source, effectiveFilters, favoriteIds, user?.uid ?? null);
+  }, [allWallpapers, ownWallpapers, filters.tab, effectiveFilters, favoriteIds, user?.uid]);
+
   const selectedWallpaper = useMemo(
-    () => allWallpapers.find((w) => w.id === selectedWallpaperId) ?? null,
-    [allWallpapers, selectedWallpaperId],
+    () =>
+      [...allWallpapers, ...ownWallpapers].find((w) => w.id === selectedWallpaperId) ?? null,
+    [allWallpapers, ownWallpapers, selectedWallpaperId],
   );
 
   const handleSignIn = async () => {
@@ -206,6 +243,13 @@ function FreeWallsApp() {
           : item,
       ),
     );
+    setOwnWallpapers((prev) =>
+      prev.map((item) =>
+        item.id === wallpaper.id
+          ? { ...item, favoritesCount: Math.max(0, item.favoritesCount + delta) }
+          : item,
+      ),
+    );
 
     if (!user) {
       try {
@@ -235,12 +279,26 @@ function FreeWallsApp() {
             : item,
         ),
       );
+      setOwnWallpapers((prev) =>
+        prev.map((item) =>
+          item.id === wallpaper.id
+            ? { ...item, favoritesCount: Math.max(0, item.favoritesCount - delta) }
+            : item,
+        ),
+      );
       showNotice('Could not update favorite right now. Please try again.');
     }
   };
 
   const handleTrackDownload = (wallpaper: WallpaperItem) => {
     setFirestoreWallpapers((prev) =>
+      prev.map((item) =>
+        item.id === wallpaper.id
+          ? { ...item, downloadsCount: item.downloadsCount + 1 }
+          : item,
+      ),
+    );
+    setOwnWallpapers((prev) =>
       prev.map((item) =>
         item.id === wallpaper.id
           ? { ...item, downloadsCount: item.downloadsCount + 1 }
@@ -263,6 +321,7 @@ function FreeWallsApp() {
     try {
       await deleteWallpaperInFirestore(wallpaper.id, wallpaper.imageUrl, wallpaper.thumbnailUrl);
       setFirestoreWallpapers((prev) => prev.filter((item) => item.id !== wallpaper.id));
+      setOwnWallpapers((prev) => prev.filter((item) => item.id !== wallpaper.id));
       setSelectedWallpaperId(null);
       showNotice('Wallpaper deleted');
     } catch (err) {
@@ -271,6 +330,18 @@ function FreeWallsApp() {
     } finally {
       setDeletingId(null);
     }
+  };
+
+  const handleOpenDetailOrStatus = (item: WallpaperItem) => {
+    if (item.status === 'processing') {
+      showNotice('Processing your wallpaper...');
+      return;
+    }
+    if (item.status === 'failed') {
+      showNotice(item.processingError || 'Processing failed for this upload.');
+      return;
+    }
+    setSelectedWallpaperId(item.id);
   };
 
   const handleReplacePhoto = async (wallpaper: WallpaperItem, file: File) => {
@@ -306,8 +377,8 @@ function FreeWallsApp() {
         fileSizeBytes: uploaded.fileSizeBytes,
         orientation,
       });
-      setFirestoreWallpapers((prev) =>
-        prev.map((item) =>
+      const applyReplaced = (list: WallpaperItem[]) =>
+        list.map((item) =>
           item.id === wallpaper.id
             ? {
                 ...item,
@@ -317,11 +388,12 @@ function FreeWallsApp() {
                 height: dims.height,
                 fileSizeBytes: uploaded.fileSizeBytes,
                 orientation,
-                status: 'published',
+                status: 'published' as const,
               }
             : item,
-        ),
-      );
+        );
+      setFirestoreWallpapers(applyReplaced);
+      setOwnWallpapers(applyReplaced);
       showNotice('Photo replaced and location metadata stripped');
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Unable to replace photo.');
@@ -332,9 +404,13 @@ function FreeWallsApp() {
 
   const handleUploadSuccess = (newWallpaper: WallpaperItem) => {
     setFirestoreWallpapers((prev) => [newWallpaper, ...prev]);
+    setOwnWallpapers((prev) => [newWallpaper, ...prev.filter((w) => w.id !== newWallpaper.id)]);
+    showNotice(`Published "${newWallpaper.title}" in full quality`);
+  };
+
+  const handleViewPublishedWallpaper = (newWallpaper: WallpaperItem) => {
     setFilters(DEFAULT_FILTERS);
     setSelectedWallpaperId(newWallpaper.id);
-    showNotice(`Published "${newWallpaper.title}" in full quality`);
   };
 
   const updateFilters = (patch: Partial<WallpaperFilterState>) => {
@@ -353,7 +429,6 @@ function FreeWallsApp() {
       <Header
         activeTab={filters.tab}
         activeOrientation={filters.orientation}
-        favoritesCount={favoriteIds.size}
         isSignedIn={Boolean(user)}
         onSelectExplore={() =>
           setFilters((prev) => ({ ...prev, tab: 'explore', orientation: 'all' }))
@@ -382,7 +457,7 @@ function FreeWallsApp() {
           filters={filters}
           popularTags={popularTags}
           resultCount={visibleWallpapers.length}
-          favoritesCount={favoriteIds.size}
+          favoritesCount={favoritedWallpapersCount}
           isSignedIn={Boolean(user)}
           onChangeFilters={updateFilters}
           onClearFilters={clearFilters}
@@ -394,12 +469,10 @@ function FreeWallsApp() {
           loading={loadingWallpapers}
           activeTab={filters.tab}
           favoriteIds={favoriteIds}
-          onOpenDetail={(item) => setSelectedWallpaperId(item.id)}
+          onOpenDetail={handleOpenDetailOrStatus}
           onToggleFavorite={(item) => void handleToggleFavorite(item)}
-          onSelectTag={(tag) =>
-            setFilters((prev) => ({ ...prev, tab: 'explore', selectedTag: tag }))
-          }
           onTrackDownload={handleTrackDownload}
+          onDeleteFailed={(item) => void handleDeleteWallpaper(item)}
           onClearFilters={clearFilters}
           onOpenUpload={() => setUploadOpen(true)}
           onSwitchToExplore={() => setFilters(DEFAULT_FILTERS)}
@@ -447,6 +520,10 @@ function FreeWallsApp() {
         onClose={() => setUploadOpen(false)}
         onSignIn={handleSignIn}
         onUploadSuccess={handleUploadSuccess}
+        onViewWallpaper={handleViewPublishedWallpaper}
+        onOwnUploadsChanged={() => {
+          void loadOwnWallpapers();
+        }}
       />
 
       {/* Accessible subtle status toast */}

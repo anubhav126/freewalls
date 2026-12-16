@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Aperture,
+  ArrowDown,
   Camera,
-  Download,
   Gauge,
   Heart,
   ImageOff,
+  LayoutGrid,
+  Lock,
   Maximize2,
   RefreshCw,
   Smartphone,
@@ -52,23 +54,48 @@ export function WallpaperDetailModal({
 }: WallpaperDetailModalProps) {
   const [imgError, setImgError] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewMode, setPreviewMode] = useState<'lock' | 'home'>('lock');
+  const [showOverlay, setShowOverlay] = useState(true);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setImgError(false);
     setConfirmDelete(false);
+    setPreviewOpen(false);
+    setPreviewMode('lock');
+    setShowOverlay(true);
   }, [wallpaper?.id]);
 
   useEffect(() => {
     if (!wallpaper) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (previewOpen) {
+          setPreviewOpen(false);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [wallpaper, onClose]);
+  }, [wallpaper, previewOpen, onClose]);
 
   if (!wallpaper) return null;
+
+  const previewSrc = wallpaper.thumbnailUrl || wallpaper.imageUrl;
+  const now = new Date();
+  const lockDate = new Intl.DateTimeFormat('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  }).format(now);
+  const lockTime = new Intl.DateTimeFormat('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: false,
+  }).format(now);
 
   const downloadUrl = buildDownloadUrl(wallpaper);
   const downloadFilename = buildDownloadFilename(
@@ -99,26 +126,37 @@ export function WallpaperDetailModal({
           type="button"
           onClick={onClose}
           aria-label="Close wallpaper details"
-          className="absolute top-3.5 right-3.5 z-20 w-10 h-10 rounded-lg flex items-center justify-center bg-black/60 text-white hover:bg-black/80 lg:bg-zinc-100 lg:text-zinc-700 lg:hover:bg-zinc-200 lg:dark:bg-zinc-800 lg:dark:text-zinc-200 lg:dark:hover:bg-zinc-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          className="absolute top-3 right-3 z-20 w-11 h-11 rounded-xl flex items-center justify-center bg-black/60 text-white hover:bg-black/80 lg:bg-zinc-100 lg:text-zinc-700 lg:hover:bg-zinc-200 lg:dark:bg-zinc-800 lg:dark:text-zinc-200 lg:dark:hover:bg-zinc-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
 
-        {/* Left / Top: High-resolution media preview stage */}
-        <div className="bg-[#0B0B0D] flex items-center justify-center p-4 sm:p-8 min-h-[300px] lg:min-h-[600px] lg:max-h-[92vh]">
-          {imgError ? (
+        {/* Left / Top: Compressed thumbnail preview stage (original fetched only on Download) */}
+        <div className="relative bg-[#0B0B0D] flex items-center justify-center p-4 sm:p-8 min-h-[300px] lg:min-h-[600px] lg:max-h-[92vh]">
+          {imgError || !previewSrc ? (
             <div className="flex flex-col items-center justify-center gap-3 text-zinc-400 py-16">
               <ImageOff className="w-8 h-8" aria-hidden="true" />
               <p className="text-sm">{wallpaper.title}</p>
             </div>
           ) : (
-            <img
-              src={wallpaper.imageUrl}
-              alt={`${wallpaper.title} — shot on ${wallpaper.deviceModel} by ${wallpaper.uploaderName}`}
-              referrerPolicy="no-referrer"
-              onError={() => setImgError(true)}
-              className="max-w-full max-h-[65vh] lg:max-h-[82vh] w-auto h-auto object-contain rounded-lg"
-            />
+            <>
+              <img
+                src={previewSrc}
+                alt={`${wallpaper.title} — shot on ${wallpaper.deviceModel} by ${wallpaper.uploaderName}`}
+                referrerPolicy="no-referrer"
+                onError={() => setImgError(true)}
+                onClick={() => setPreviewOpen(true)}
+                className="max-w-full max-h-[65vh] lg:max-h-[82vh] w-auto h-auto object-contain rounded-lg cursor-zoom-in"
+              />
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(true)}
+                className="absolute bottom-4 right-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/70 hover:bg-black/85 text-white text-xs font-medium backdrop-blur-md transition-colors"
+              >
+                <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Lock &amp; Home Preview</span>
+              </button>
+            </>
           )}
         </div>
 
@@ -299,8 +337,8 @@ export function WallpaperDetailModal({
                 }}
                 className="flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors whitespace-nowrap"
               >
-                <Download className="w-4 h-4" aria-hidden="true" />
-                <span>Download Full Quality</span>
+                <ArrowDown className="w-4 h-4" aria-hidden="true" />
+                <span>Download</span>
               </a>
 
               <button
@@ -396,6 +434,123 @@ export function WallpaperDetailModal({
           </div>
         </div>
       </div>
+
+      {/* Full-Screen Lock Screen & Home Screen Preview */}
+      {previewOpen && previewSrc && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Lock Screen and Home Screen Preview"
+          className="fixed inset-0 z-[60] bg-black/95 flex flex-col items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md flex items-center justify-between gap-3 mb-4">
+            <div className="inline-flex items-center p-1 rounded-full bg-zinc-900/90 border border-white/15">
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewMode('lock');
+                  setShowOverlay(true);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full transition-colors ${
+                  previewMode === 'lock'
+                    ? 'bg-white text-zinc-950'
+                    : 'text-white/80 hover:text-white'
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Lock Screen</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewMode('home');
+                  setShowOverlay(true);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full transition-colors ${
+                  previewMode === 'home'
+                    ? 'bg-white text-zinc-950'
+                    : 'text-white/80 hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Home Screen</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(false)}
+              aria-label="Close full screen preview"
+              className="w-11 h-11 rounded-full flex items-center justify-center bg-zinc-900/90 border border-white/15 text-white hover:bg-zinc-800 transition-colors"
+            >
+              <X className="w-5 h-5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowOverlay((prev) => !prev)}
+            className="relative w-full max-w-[360px] aspect-[9/19.5] rounded-[40px] overflow-hidden border-[3px] border-white/20 shadow-2xl text-left focus:outline-none"
+          >
+            <img
+              src={previewSrc}
+              alt={wallpaper.title}
+              className="w-full h-full object-cover"
+            />
+
+            {showOverlay && previewMode === 'lock' && (
+              <div className="absolute inset-0 flex flex-col items-center justify-between pt-14 pb-8 px-7 pointer-events-none">
+                <div className="text-center text-white drop-shadow">
+                  <p className="text-sm font-semibold opacity-95">{lockDate}</p>
+                  <p className="text-6xl font-bold tracking-tight tabular-nums leading-none mt-1">
+                    {lockTime}
+                  </p>
+                </div>
+                <div className="w-full flex items-center justify-between">
+                  <span className="w-10 h-10 rounded-full bg-black/45 border border-white/25 backdrop-blur-md" />
+                  <span className="w-10 h-10 rounded-full bg-black/45 border border-white/25 backdrop-blur-md" />
+                </div>
+              </div>
+            )}
+
+            {showOverlay && previewMode === 'home' && (
+              <div className="absolute inset-0 flex flex-col justify-between pt-14 pb-5 px-5 pointer-events-none">
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="aspect-square rounded-2xl bg-white/25 border border-white/35 backdrop-blur-md" />
+                    <div className="grid grid-cols-2 gap-3">
+                      {Array.from({ length: 4 }).map((_, i) => (
+                        <div key={i} className="flex flex-col items-center gap-1">
+                          <div className="w-full aspect-square rounded-xl bg-white/30 border border-white/35 backdrop-blur-md" />
+                          <div className="w-7 h-1.5 rounded-full bg-white/75" />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-3">
+                    {Array.from({ length: 12 }).map((_, i) => (
+                      <div key={i} className="flex flex-col items-center gap-1">
+                        <div className="w-full aspect-square rounded-xl bg-white/30 border border-white/35 backdrop-blur-md" />
+                        <div className="w-7 h-1.5 rounded-full bg-white/75" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-4 gap-3 p-3 rounded-[24px] bg-white/22 border border-white/30 backdrop-blur-md">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="aspect-square rounded-xl bg-white/35 border border-white/40"
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
