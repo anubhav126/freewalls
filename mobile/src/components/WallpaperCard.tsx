@@ -1,9 +1,10 @@
-import React from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useRef } from 'react';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { WallpaperItem } from '../types/wallpaper';
 import type { AppTheme } from '../theme';
 import { formatResolution } from '../utils/wallpaperFilters';
+import { hapticLight, hapticMedium } from '../utils/haptics';
 
 interface WallpaperCardProps {
   wallpaper: WallpaperItem;
@@ -23,11 +24,44 @@ export function WallpaperCard({
   const rawRatio =
     wallpaper.width > 0 && wallpaper.height > 0 ? wallpaper.width / wallpaper.height : 0.75;
   const clampedRatio = Math.max(0.62, Math.min(1.5, rawRatio));
+  const imageOpacity = useRef(new Animated.Value(0)).current;
+  const cardScale = useRef(new Animated.Value(1)).current;
+
+  const handleImageLoad = () => {
+    Animated.timing(imageOpacity, {
+      toValue: 1,
+      duration: 220,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const handlePressIn = () => {
+    Animated.spring(cardScale, {
+      toValue: 0.975,
+      useNativeDriver: true,
+      tension: 260,
+      friction: 18,
+    }).start();
+  };
+
+  const handlePressOut = () => {
+    Animated.spring(cardScale, {
+      toValue: 1,
+      useNativeDriver: true,
+      tension: 240,
+      friction: 18,
+    }).start();
+  };
 
   return (
-    <View style={styles.card}>
+    <Animated.View style={[styles.card, { transform: [{ scale: cardScale }] }]}>
       <Pressable
-        onPress={onPress}
+        onPress={() => {
+          hapticLight();
+          onPress();
+        }}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
         accessibilityRole="button"
         accessibilityLabel={`Inspect ${wallpaper.title} by ${wallpaper.uploaderName}`}
         style={[
@@ -39,15 +73,17 @@ export function WallpaperCard({
           },
         ]}
       >
-        <Image
-          source={{ uri: wallpaper.imageUrl }}
-          style={styles.image}
+        <Animated.Image
+          source={{ uri: wallpaper.thumbnailUrl || wallpaper.imageUrl }}
+          style={[styles.image, { opacity: imageOpacity }]}
           resizeMode="cover"
+          onLoad={handleImageLoad}
         />
 
         <Pressable
           onPress={(e) => {
             e.stopPropagation();
+            hapticMedium();
             onToggleFavorite();
           }}
           accessibilityRole="button"
@@ -91,7 +127,7 @@ export function WallpaperCard({
           </Text>
         </View>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 

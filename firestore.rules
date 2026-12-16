@@ -42,6 +42,12 @@ service cloud.firestore {
         && url.matches('^(/api/uploads/[a-zA-Z0-9._\\-/]+|https://[a-zA-Z0-9-]+\\.public\\.blob\\.vercel-storage\\.com/wallpapers/[a-zA-Z0-9._\\-/]+|https://firebasestorage\\.googleapis\\.com/v0/b/gen-lang-client-0290408139\\.(firebasestorage\\.app|appspot\\.com)/o/wallpapers%2F[a-zA-Z0-9._%\\-]+(\\?[a-zA-Z0-9._=&%\\-]+)?)$');
     }
 
+    function isSafeOptionalThumbnailUrl(url) {
+      return url is string
+        && url.size() <= 500
+        && (url == '' || isValidWallpaperImageUrl(url));
+    }
+
     // --- Validation Blueprints (Anti-Update-Gap) ---
     function isValidWallpaper(data) {
       return data.keys().hasAll([
@@ -84,6 +90,9 @@ service cloud.firestore {
         'captureSettings',
         'tags',
         'imageUrl',
+        'thumbnailUrl',
+        'status',
+        'processingError',
         'width',
         'height',
         'fileSizeBytes',
@@ -108,12 +117,19 @@ service cloud.firestore {
       && data.captureSettings is string && data.captureSettings.size() <= 100
       && data.tags is list && data.tags.size() >= 1 && data.tags.size() <= 8
       && data.tags[0] is string && data.tags[0].size() >= 1 && data.tags[0].size() <= 32
-      && isValidWallpaperImageUrl(data.imageUrl)
+      && (!('thumbnailUrl' in data) || isSafeOptionalThumbnailUrl(data.thumbnailUrl))
+      && (!('status' in data) || data.status in ['processing', 'published', 'failed'])
+      && (!('processingError' in data) || (data.processingError is string && data.processingError.size() <= 200))
+      && data.visibility in ['public', 'private']
+      && (data.visibility == 'private' || !('status' in data) || data.status == 'published')
+      && (
+        isValidWallpaperImageUrl(data.imageUrl)
+        || (data.visibility == 'private' && 'status' in data && data.status in ['processing', 'failed'] && data.imageUrl == '')
+      )
       && data.width is number && data.width >= 100 && data.width <= 20000
       && data.height is number && data.height >= 100 && data.height <= 20000
-      && data.fileSizeBytes is number && data.fileSizeBytes >= 1 && data.fileSizeBytes <= 30000000
+      && data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 30000000
       && data.orientation in ['landscape', 'portrait', 'square']
-      && data.visibility == 'public'
       && data.favoritesCount is number && data.favoritesCount >= 0 && data.favoritesCount <= 10000000
       && data.downloadsCount is number && data.downloadsCount >= 0 && data.downloadsCount <= 100000000
       && data.createdAt is timestamp
@@ -145,11 +161,14 @@ service cloud.firestore {
 
     // --- Collection: /wallpapers/{wallpaperId} ---
     match /wallpapers/{wallpaperId} {
-      // Public gallery browsing: explicitly validates resource.data.visibility == 'public'
+      // Public gallery browsing: only published public wallpapers; owners can view their own processing/failed items
       allow get: if isValidId(wallpaperId)
-        && (existing().visibility == 'public' || isOwner(existing().uploaderUid));
+        && (
+          (existing().visibility == 'public' && (!('status' in existing()) || existing().status == 'published'))
+          || isOwner(existing().uploaderUid)
+        );
 
-      allow list: if existing().visibility == 'public'
+      allow list: if (existing().visibility == 'public' && (!('status' in existing()) || existing().status == 'published'))
         || (isSignedIn() && existing().uploaderUid == request.auth.uid);
 
       allow create: if isVerifiedUser()
@@ -165,16 +184,10 @@ service cloud.firestore {
         && isValidId(wallpaperId)
         && isValidWallpaper(incoming())
         && incoming().uploaderUid == existing().uploaderUid
-        && incoming().imageUrl == existing().imageUrl
-        && incoming().width == existing().width
-        && incoming().height == existing().height
-        && incoming().fileSizeBytes == existing().fileSizeBytes
-        && incoming().orientation == existing().orientation
-        && incoming().visibility == existing().visibility
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Owner edits metadata
+          // Action 1: Owner edits metadata or replaces/publishes sanitized photo
           (
             existing().uploaderUid == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -188,13 +201,28 @@ service cloud.firestore {
               'focalLength',
               'captureSettings',
               'tags',
+              'imageUrl',
+              'thumbnailUrl',
+              'width',
+              'height',
+              'fileSizeBytes',
+              'orientation',
+              'visibility',
+              'status',
+              'processingError',
               'updatedAt'
             ])
           )
           ||
           // Action 2: Atomic favorite increment (proves doc did not exist before & exists after)
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['favoritesCount', 'updatedAt'])
+            incoming().imageUrl == existing().imageUrl
+            && incoming().width == existing().width
+            && incoming().height == existing().height
+            && incoming().fileSizeBytes == existing().fileSizeBytes
+            && incoming().orientation == existing().orientation
+            && incoming().visibility == existing().visibility
+            && incoming().diff(existing()).affectedKeys().hasOnly(['favoritesCount', 'updatedAt'])
             && incoming().favoritesCount == existing().favoritesCount + 1
             && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(wallpaperId))
             && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(wallpaperId))
@@ -202,7 +230,13 @@ service cloud.firestore {
           ||
           // Action 3: Atomic favorite decrement (proves doc existed before & does not exist after)
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['favoritesCount', 'updatedAt'])
+            incoming().imageUrl == existing().imageUrl
+            && incoming().width == existing().width
+            && incoming().height == existing().height
+            && incoming().fileSizeBytes == existing().fileSizeBytes
+            && incoming().orientation == existing().orientation
+            && incoming().visibility == existing().visibility
+            && incoming().diff(existing()).affectedKeys().hasOnly(['favoritesCount', 'updatedAt'])
             && incoming().favoritesCount == existing().favoritesCount - 1
             && exists(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(wallpaperId))
             && !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(wallpaperId))
@@ -210,7 +244,13 @@ service cloud.firestore {
           ||
           // Action 4: Verified user download count increment
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['downloadsCount', 'updatedAt'])
+            incoming().imageUrl == existing().imageUrl
+            && incoming().width == existing().width
+            && incoming().height == existing().height
+            && incoming().fileSizeBytes == existing().fileSizeBytes
+            && incoming().orientation == existing().orientation
+            && incoming().visibility == existing().visibility
+            && incoming().diff(existing()).affectedKeys().hasOnly(['downloadsCount', 'updatedAt'])
             && incoming().downloadsCount == existing().downloadsCount + 1
           )
         );

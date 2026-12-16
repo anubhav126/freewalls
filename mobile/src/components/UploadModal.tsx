@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
+import * as FileSystem from 'expo-file-system/legacy';
 import { Ionicons } from '@expo/vector-icons';
 import type { User } from 'firebase/auth';
 import {
@@ -25,9 +26,24 @@ import {
 } from '../types/wallpaper';
 import type { AppTheme } from '../theme';
 import { buildCaptureSettingsSummary, parseNativeIosExif } from '../utils/iosExif';
-import { deriveOrientation, normalizeTag, parseTagInput } from '../utils/wallpaperFilters';
+import {
+  deriveOrientation,
+  formatFileSize,
+  normalizeTag,
+  parseTagInput,
+} from '../utils/wallpaperFilters';
 import { uploadWallpaperToVercelBlob } from '../lib/blobUpload';
-import { createWallpaperRecord } from '../lib/firebase';
+import {
+  createProcessingWallpaperRecord,
+  finalizePublishedWallpaperRecord,
+  markWallpaperFailedRecord,
+} from '../lib/firebase';
+import {
+  analyzeWallpaperImage,
+  buildSmartExifFallback,
+  type ImageAnalysisResult,
+} from '../lib/imageAnalysis';
+import { hapticError, hapticLight, hapticSelection, hapticSuccess } from '../utils/haptics';
 
 interface UploadModalProps {
   visible: boolean;
@@ -49,6 +65,7 @@ export function UploadModal({
   onUploadSuccess,
 }: UploadModalProps) {
   const [selectedAsset, setSelectedAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const [selectedFileBytes, setSelectedFileBytes] = useState<number>(0);
   const [exifBanner, setExifBanner] = useState<ParsedExifMetadata | null>(null);
 
   const [title, setTitle] = useState('');
@@ -63,11 +80,25 @@ export function UploadModal({
   const [tagDraft, setTagDraft] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
+  const [analyzingImage, setAnalyzingImage] = useState(false);
+  const [analysisSource, setAnalysisSource] = useState<'ai-vision' | 'smart-exif' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const titleEditedRef = useRef(false);
+  const tagsEditedRef = useRef(false);
+  const analysisJobIdRef = useRef(0);
+  const analysisPromiseRef = useRef<Promise<ImageAnalysisResult> | null>(null);
+
   const resetForm = () => {
+    analysisJobIdRef.current += 1;
+    analysisPromiseRef.current = null;
+    titleEditedRef.current = false;
+    tagsEditedRef.current = false;
     setSelectedAsset(null);
+    setSelectedFileBytes(0);
     setExifBanner(null);
+    setAnalyzingImage(false);
+    setAnalysisSource(null);
     setTitle('');
     setDescription('');
     setDeviceType('phone');
@@ -81,10 +112,57 @@ export function UploadModal({
     setError(null);
   };
 
+  const runImageAnalysis = (
+    asset: ImagePicker.ImagePickerAsset,
+    parsedExif: ParsedExifMetadata,
+    forceOverwrite: boolean,
+  ) => {
+    const jobId = ++analysisJobIdRef.current;
+    setAnalyzingImage(true);
+
+    const task = analyzeWallpaperImage({
+      uri: asset.uri,
+      width: asset.width || 1920,
+      height: asset.height || 1080,
+      fileName: asset.fileName,
+      rawExif: (asset.exif as Record<string, unknown> | undefined) ?? null,
+      parsedExif,
+      user,
+    });
+
+    analysisPromiseRef.current = task;
+
+    task
+      .then((analysis) => {
+        if (analysisJobIdRef.current !== jobId) return;
+        setAnalysisSource(analysis.source);
+
+        if (forceOverwrite || !titleEditedRef.current) {
+          setTitle(analysis.title);
+          if (forceOverwrite) titleEditedRef.current = false;
+        }
+        if (forceOverwrite || !tagsEditedRef.current) {
+          setTags(analysis.tags);
+          if (forceOverwrite) tagsEditedRef.current = false;
+        }
+        hapticSuccess();
+      })
+      .finally(() => {
+        if (analysisJobIdRef.current === jobId) {
+          setAnalyzingImage(false);
+          analysisPromiseRef.current = null;
+        }
+      });
+
+    return task;
+  };
+
   const handlePickPhoto = async () => {
     setError(null);
+    hapticLight();
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
+      hapticError();
       setError('Allow Photos access in iOS Settings to select a wallpaper.');
       return;
     }
@@ -98,10 +176,33 @@ export function UploadModal({
 
     if (result.canceled || !result.assets?.[0]) return;
     const asset = result.assets[0];
+    titleEditedRef.current = false;
+    tagsEditedRef.current = false;
+    setTitle('');
+    setTags([]);
+    setAnalysisSource(null);
     setSelectedAsset(asset);
+
+    let sizeBytes = typeof asset.fileSize === 'number' ? asset.fileSize : 0;
+    if (sizeBytes <= 0) {
+      const info = await FileSystem.getInfoAsync(asset.uri).catch(() => null);
+      if (info && info.exists && typeof info.size === 'number') {
+        sizeBytes = info.size;
+      }
+    }
+    setSelectedFileBytes(sizeBytes);
+    if (sizeBytes > WALLPAPER_CONSTRAINTS.maxFileSizeBytes) {
+      hapticError();
+      setError('Photo exceeds the 25 MB upload limit. Choose a smaller file.');
+    }
 
     const parsed = parseNativeIosExif(asset.exif as Record<string, unknown> | undefined);
     setExifBanner(parsed);
+    if (parsed.foundAny) {
+      hapticSuccess();
+    } else {
+      hapticLight();
+    }
 
     if (parsed.deviceType) setDeviceType(parsed.deviceType);
     if (parsed.deviceModel) setDeviceModel(parsed.deviceModel);
@@ -109,15 +210,21 @@ export function UploadModal({
     if (parsed.iso) setIso(parsed.iso);
     if (parsed.aperture) setAperture(parsed.aperture);
     if (parsed.focalLength) setFocalLength(parsed.focalLength);
+
+    void runImageAnalysis(asset, parsed, true);
   };
 
   const handleAddTagDraft = () => {
     if (!tagDraft.trim()) return;
+    hapticSelection();
+    tagsEditedRef.current = true;
     setTags(parseTagInput(tagDraft, tags, WALLPAPER_CONSTRAINTS.tagsMax));
     setTagDraft('');
   };
 
   const handleToggleTag = (tag: string) => {
+    hapticSelection();
+    tagsEditedRef.current = true;
     const clean = normalizeTag(tag);
     if (tags.includes(clean)) {
       setTags(tags.filter((t) => t !== clean));
@@ -129,7 +236,20 @@ export function UploadModal({
   const handlePublish = async () => {
     setError(null);
 
-    const finalTags = tagDraft.trim()
+    if (!user) {
+      hapticError();
+      setError('Sign in with Google first to publish your wallpaper.');
+      return;
+    }
+    if (!selectedAsset) {
+      hapticError();
+      setError('Choose a full-resolution photo from your iPhone library.');
+      return;
+    }
+
+    // Wait for ongoing vision analysis if the user taps Publish right after picking
+    let resolvedTitle = title.trim();
+    let finalTags = tagDraft.trim()
       ? parseTagInput(tagDraft, tags, WALLPAPER_CONSTRAINTS.tagsMax)
       : tags;
     if (tagDraft.trim()) {
@@ -137,38 +257,57 @@ export function UploadModal({
       setTagDraft('');
     }
 
-    if (!user) {
-      setError('Sign in with Google first to publish your wallpaper.');
-      return;
+    if (analysisPromiseRef.current && (resolvedTitle.length < WALLPAPER_CONSTRAINTS.titleMin || finalTags.length < 1)) {
+      setSubmitting(true);
+      const analyzed = await analysisPromiseRef.current.catch(() => null);
+      if (analyzed) {
+        if (resolvedTitle.length < WALLPAPER_CONSTRAINTS.titleMin) {
+          resolvedTitle = analyzed.title;
+          setTitle(analyzed.title);
+        }
+        if (finalTags.length < 1) {
+          finalTags = analyzed.tags;
+          setTags(analyzed.tags);
+        }
+      }
+      setSubmitting(false);
     }
-    if (!selectedAsset) {
-      setError('Choose a full-resolution photo from your iPhone library.');
-      return;
+
+    // Guarantee automatic title and tags even if the user cleared them
+    if (resolvedTitle.length < WALLPAPER_CONSTRAINTS.titleMin || finalTags.length < 1) {
+      const fallback = buildSmartExifFallback({
+        uri: selectedAsset.uri,
+        width: selectedAsset.width || 1920,
+        height: selectedAsset.height || 1080,
+        fileName: selectedAsset.fileName,
+        rawExif: (selectedAsset.exif as Record<string, unknown> | undefined) ?? null,
+        parsedExif:
+          exifBanner ??
+          parseNativeIosExif(selectedAsset.exif as Record<string, unknown> | undefined),
+        user,
+      });
+      if (resolvedTitle.length < WALLPAPER_CONSTRAINTS.titleMin) {
+        resolvedTitle = fallback.title;
+        setTitle(fallback.title);
+      }
+      if (finalTags.length < 1) {
+        finalTags = fallback.tags;
+        setTags(fallback.tags);
+      }
     }
-    if (title.trim().length < WALLPAPER_CONSTRAINTS.titleMin) {
-      setError('Enter a title (at least 2 characters).');
-      return;
-    }
+
     if (deviceModel.trim().length < WALLPAPER_CONSTRAINTS.deviceModelMin) {
+      hapticError();
       setError('Enter the camera or phone model used for this photo.');
-      return;
-    }
-    if (finalTags.length < 1) {
-      setError('Add at least 1 metadata tag.');
       return;
     }
 
     setSubmitting(true);
+    let processingId: string | null = null;
     try {
-      const uploaded = await uploadWallpaperToVercelBlob(
-        user,
-        selectedAsset.uri,
-        selectedAsset.mimeType,
-        selectedAsset.fileName,
-      );
-
       const width = selectedAsset.width || 1920;
       const height = selectedAsset.height || 1080;
+      const orientation = deriveOrientation(width, height);
       const captureSettings = buildCaptureSettingsSummary({
         focalLength,
         aperture,
@@ -176,8 +315,8 @@ export function UploadModal({
         iso,
       });
 
-      const created = await createWallpaperRecord(user, {
-        title,
+      const basePayload = {
+        title: resolvedTitle,
         description,
         deviceType,
         deviceModel,
@@ -187,18 +326,38 @@ export function UploadModal({
         focalLength,
         captureSettings,
         tags: finalTags,
-        imageUrl: uploaded.imageUrl,
         width,
         height,
+        fileSizeBytes: selectedFileBytes || 1,
+        orientation,
+      };
+
+      processingId = await createProcessingWallpaperRecord(user, basePayload);
+      const uploaded = await uploadWallpaperToVercelBlob(
+        user,
+        selectedAsset.uri,
+        selectedAsset.mimeType,
+        selectedAsset.fileName,
+        { wallpaperId: processingId },
+      );
+
+      const created = await finalizePublishedWallpaperRecord(processingId, user, {
+        ...basePayload,
+        imageUrl: uploaded.imageUrl,
+        thumbnailUrl: uploaded.thumbnailUrl,
         fileSizeBytes: uploaded.fileSizeBytes,
-        orientation: deriveOrientation(width, height),
       });
 
       onUploadSuccess(created);
       resetForm();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed. Please try again.');
+      hapticError();
+      const msg = err instanceof Error ? err.message : 'Upload failed. Please try again.';
+      if (processingId) {
+        await markWallpaperFailedRecord(processingId, msg);
+      }
+      setError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -209,7 +368,9 @@ export function UploadModal({
       visible={visible}
       animationType="slide"
       presentationStyle="pageSheet"
-      onRequestClose={() => !submitting && onClose()}
+      onRequestClose={() => {
+        if (!submitting) onClose();
+      }}
     >
       <SafeAreaView style={[styles.container, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
@@ -220,7 +381,9 @@ export function UploadModal({
             </Text>
           </View>
           <Pressable
-            onPress={() => !submitting && onClose()}
+            onPress={() => {
+              if (!submitting) onClose();
+            }}
             accessibilityRole="button"
             accessibilityLabel="Close upload dialog"
             style={[styles.closeBtn, { backgroundColor: theme.surfaceElevated }]}
@@ -279,7 +442,8 @@ export function UploadModal({
                   />
                   <Text style={[styles.pickedMeta, { color: theme.textSubtle }]}>
                     {selectedAsset.width} × {selectedAsset.height} ·{' '}
-                    {deriveOrientation(selectedAsset.width, selectedAsset.height)} · Tap to change
+                    {deriveOrientation(selectedAsset.width, selectedAsset.height)}
+                    {selectedFileBytes > 0 ? ` · ${formatFileSize(selectedFileBytes)}` : ''} · Tap to change
                   </Text>
                 </View>
               ) : (
@@ -289,11 +453,61 @@ export function UploadModal({
                     Choose from Photos
                   </Text>
                   <Text style={[styles.pickerSub, { color: theme.textSubtle }]}>
-                    Camera, phone, shutter speed, and ISO are extracted automatically
+                    Title, tags, camera, shutter speed, and ISO are filled automatically
                   </Text>
                 </View>
               )}
             </Pressable>
+
+            {/* AI Vision / Auto-Tag Status Banner */}
+            {selectedAsset && (analyzingImage || analysisSource) && (
+              <View
+                style={[
+                  styles.analysisBanner,
+                  {
+                    backgroundColor: theme.surfaceElevated,
+                    borderColor: theme.border,
+                  },
+                ]}
+              >
+                {analyzingImage ? (
+                  <>
+                    <ActivityIndicator size="small" color={theme.text} />
+                    <Text style={[styles.analysisText, { color: theme.text }]}>
+                      Looking at photo to decide title &amp; tags...
+                    </Text>
+                  </>
+                ) : (
+                  <>
+                    <Ionicons
+                      name={analysisSource === 'ai-vision' ? 'sparkles' : 'pricetag-outline'}
+                      size={15}
+                      color={theme.text}
+                    />
+                    <Text style={[styles.analysisText, { color: theme.textMuted }]}>
+                      {analysisSource === 'ai-vision'
+                        ? 'AI Vision auto-named & tagged from image'
+                        : 'Auto-filled title & tags from photo metadata'}
+                    </Text>
+                    <Pressable
+                      onPress={() => {
+                        hapticSelection();
+                        const parsed =
+                          exifBanner ??
+                          parseNativeIosExif(
+                            selectedAsset.exif as Record<string, unknown> | undefined,
+                          );
+                        void runImageAnalysis(selectedAsset, parsed, true);
+                      }}
+                      style={[styles.regenBtn, { backgroundColor: theme.surface, borderColor: theme.border }]}
+                    >
+                      <Ionicons name="refresh-outline" size={12} color={theme.text} />
+                      <Text style={[styles.regenText, { color: theme.text }]}>Regenerate</Text>
+                    </Pressable>
+                  </>
+                )}
+              </View>
+            )}
 
             {/* Automatic EXIF Banner */}
             {exifBanner?.foundAny && (
@@ -316,11 +530,23 @@ export function UploadModal({
 
             {/* Title */}
             <View style={styles.field}>
-              <Text style={[styles.label, { color: theme.text }]}>Title</Text>
+              <View style={styles.labelRow}>
+                <Text style={[styles.label, { color: theme.text }]}>Title</Text>
+                <Text style={[styles.labelHint, { color: theme.textSubtle }]}>
+                  Auto-decided · optional to edit
+                </Text>
+              </View>
               <TextInput
                 value={title}
-                onChangeText={setTitle}
-                placeholder="e.g. Morning Fog Over Spiti"
+                onChangeText={(next) => {
+                  titleEditedRef.current = next.trim().length > 0;
+                  setTitle(next);
+                }}
+                placeholder={
+                  analyzingImage
+                    ? 'Analyzing image...'
+                    : 'Auto-decided from photo, or type your own'
+                }
                 placeholderTextColor={theme.textSubtle}
                 maxLength={WALLPAPER_CONSTRAINTS.titleMax}
                 style={[
@@ -339,7 +565,10 @@ export function UploadModal({
                   return (
                     <Pressable
                       key={kind}
-                      onPress={() => setDeviceType(kind)}
+                      onPress={() => {
+                        hapticSelection();
+                        setDeviceType(kind);
+                      }}
                       style={[
                         styles.segmentBtn,
                         active && { backgroundColor: theme.surface },
@@ -484,7 +713,11 @@ export function UploadModal({
                   {tags.map((tag) => (
                     <Pressable
                       key={tag}
-                      onPress={() => setTags(tags.filter((t) => t !== tag))}
+                      onPress={() => {
+                        hapticSelection();
+                        tagsEditedRef.current = true;
+                        setTags(tags.filter((t) => t !== tag));
+                      }}
                       style={[styles.activeChip, { backgroundColor: theme.accentBg }]}
                     >
                       <Text style={[styles.activeChipText, { color: theme.accentText }]}>
@@ -625,8 +858,34 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   exifSuccessText: { fontSize: 12, fontWeight: '500', flex: 1 },
+  analysisBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  analysisText: { fontSize: 12, fontWeight: '500', flex: 1 },
+  regenBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  regenText: { fontSize: 11, fontWeight: '600' },
   field: { gap: 6 },
+  labelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   label: { fontSize: 12, fontWeight: '600' },
+  labelHint: { fontSize: 11 },
   smallLabel: { fontSize: 11, fontWeight: '500', marginBottom: 4 },
   input: {
     height: 42,

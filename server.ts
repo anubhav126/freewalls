@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { verifyFirebaseUser } from './api/_lib/firebaseServer';
+import { sanitizeAndVerifyImage } from './api/_lib/locationSanitizer';
+import { generateCleanThumbnail } from './api/_lib/thumbnailer';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -11,25 +13,6 @@ const ROOT_DIR = process.cwd();
 const UPLOADS_DIR = path.resolve(ROOT_DIR, 'uploads');
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-
-interface FirebaseAppletConfig {
-  projectId: string;
-}
-
-function loadFirebaseProjectId(): string {
-  const configPath = path.resolve(ROOT_DIR, 'firebase-applet-config.json');
-  const raw = fs.readFileSync(configPath, 'utf8');
-  const parsed = JSON.parse(raw) as FirebaseAppletConfig;
-  if (!parsed.projectId || typeof parsed.projectId !== 'string') {
-    throw new Error('Missing projectId in firebase-applet-config.json');
-  }
-  return parsed.projectId;
-}
-
-const FIREBASE_PROJECT_ID = loadFirebaseProjectId();
-const FIREBASE_JWKS = createRemoteJWKSet(
-  new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'),
-);
 
 interface AuthenticatedRequest extends Request {
   authUid?: string;
@@ -40,84 +23,20 @@ async function requireFirebaseAuth(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Sign in with Google to upload wallpapers.' });
-    return;
-  }
-
-  const token = authHeader.slice('Bearer '.length).trim();
-  if (!token) {
-    res.status(401).json({ error: 'Missing authentication token.' });
-    return;
-  }
-
   try {
-    const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
-      issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
-      audience: FIREBASE_PROJECT_ID,
-    });
-
-    if (typeof payload.sub !== 'string' || !payload.sub) {
-      res.status(401).json({ error: 'Invalid authentication token.' });
-      return;
-    }
-
-    if (payload.email_verified !== true) {
-      res.status(403).json({ error: 'A verified Google account is required to upload.' });
-      return;
-    }
-
-    req.authUid = payload.sub;
+    const authHeader = req.headers.authorization || '';
+    const uid = await verifyFirebaseUser(
+      new Request('http://localhost/api/uploads', {
+        headers: { authorization: authHeader },
+      }),
+    );
+    req.authUid = uid;
     next();
-  } catch {
-    res.status(401).json({ error: 'Authentication expired. Please sign in again.' });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Authentication expired. Please sign in again.';
+    const status = message.includes('verified Google account') ? 403 : 401;
+    res.status(status).json({ error: message });
   }
-}
-
-interface DetectedImageType {
-  ext: string;
-  mime: string;
-}
-
-function detectImageFromMagicBytes(buf: Buffer): DetectedImageType | null {
-  if (buf.length < 12) return null;
-
-  // JPEG: FF D8 FF
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    return { ext: 'jpg', mime: 'image/jpeg' };
-  }
-
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
-  if (
-    buf[0] === 0x89 &&
-    buf[1] === 0x50 &&
-    buf[2] === 0x4e &&
-    buf[3] === 0x47 &&
-    buf[4] === 0x0d &&
-    buf[5] === 0x0a &&
-    buf[6] === 0x1a &&
-    buf[7] === 0x0a
-  ) {
-    return { ext: 'png', mime: 'image/png' };
-  }
-
-  // WebP: RIFF....WEBP
-  if (
-    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
-    buf.subarray(8, 12).toString('ascii') === 'WEBP'
-  ) {
-    return { ext: 'webp', mime: 'image/webp' };
-  }
-
-  // AVIF: ....ftypavif or ....ftypavis
-  const boxType = buf.subarray(4, 8).toString('ascii');
-  const brand = buf.subarray(8, 12).toString('ascii');
-  if (boxType === 'ftyp' && (brand === 'avif' || brand === 'avis' || brand === 'mif1')) {
-    return { ext: 'avif', mime: 'image/avif' };
-  }
-
-  return null;
 }
 
 function sanitizeDownloadFilename(rawName: unknown, fallbackExt: string): string {
@@ -136,9 +55,9 @@ function sanitizeDownloadFilename(rawName: unknown, fallbackExt: string): string
 const MIME_BY_EXT: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
+  heic: 'image/heic',
   png: 'image/png',
   webp: 'image/webp',
-  avif: 'image/avif',
 };
 
 const upload = multer({
@@ -186,43 +105,60 @@ async function startServer(): Promise<void> {
         next();
       });
     },
-    (req: AuthenticatedRequest, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
       const file = req.file;
       if (!file || !file.buffer || file.buffer.length === 0) {
         res.status(400).json({ error: 'Please select an image file to upload.' });
         return;
       }
 
-      const detected = detectImageFromMagicBytes(file.buffer);
-      if (!detected) {
-        res.status(415).json({
-          error: 'Unsupported image format. Please upload a JPEG, PNG, WebP, or AVIF photograph.',
+      try {
+        // Losslessly strip GPS/XMP/IPTC location tags in memory & verify before writing
+        const sanitized = sanitizeAndVerifyImage(new Uint8Array(file.buffer));
+        const id = crypto.randomUUID();
+        const filename = `clean-${id}.${sanitized.ext}`;
+        const targetPath = path.resolve(UPLOADS_DIR, filename);
+        if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
+          res.status(400).json({ error: 'Invalid upload destination.' });
+          return;
+        }
+
+        fs.writeFileSync(targetPath, Buffer.from(sanitized.buffer));
+
+        let thumbnailUrl = '';
+        const thumb = await generateCleanThumbnail(sanitized.buffer);
+        if (thumb) {
+          const thumbName = `thumb-${id}.${thumb.ext}`;
+          const thumbPath = path.resolve(UPLOADS_DIR, thumbName);
+          if (thumbPath.startsWith(UPLOADS_DIR + path.sep)) {
+            fs.writeFileSync(thumbPath, Buffer.from(thumb.buffer));
+            thumbnailUrl = `/api/uploads/${thumbName}`;
+          }
+        }
+
+        res.status(201).json({
+          imageUrl: `/api/uploads/${filename}`,
+          thumbnailUrl,
+          filename,
+          fileSizeBytes: sanitized.buffer.length,
+          mimeType: sanitized.mime,
+          status: 'published',
         });
-        return;
+      } catch (err) {
+        res.status(422).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Unsupported or corrupt image format. Only JPEG, HEIC, PNG, and WebP are allowed.',
+        });
       }
-
-      const filename = `${crypto.randomUUID()}.${detected.ext}`;
-      const targetPath = path.resolve(UPLOADS_DIR, filename);
-      if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
-        res.status(400).json({ error: 'Invalid upload destination.' });
-        return;
-      }
-
-      fs.writeFileSync(targetPath, file.buffer);
-
-      res.status(201).json({
-        imageUrl: `/api/uploads/${filename}`,
-        filename,
-        fileSizeBytes: file.buffer.length,
-        mimeType: detected.mime,
-      });
     },
   );
 
-  // Serve full-quality uploaded image (supports ?download=1&name=... for original file download)
+  // Serve full-quality clean image (supports ?download=1&name=... for original file download)
   app.get('/api/uploads/:filename', (req: Request, res: Response) => {
     const filename = String(req.params.filename || '');
-    if (!/^[a-f0-9-]{36}\.(jpg|jpeg|png|webp|avif)$/i.test(filename)) {
+    if (!/^(?:(?:clean|thumb)-)?[a-f0-9-]{36}\.(jpg|jpeg|heic|png|webp)$/i.test(filename)) {
       res.status(400).json({ error: 'Invalid file identifier.' });
       return;
     }

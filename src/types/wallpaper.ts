@@ -1,6 +1,7 @@
 export type DeviceType = 'camera' | 'phone';
 
 export type Orientation = 'landscape' | 'portrait' | 'square';
+export type WallpaperStatus = 'processing' | 'published' | 'failed';
 
 export type GalleryTab = 'explore' | 'favorites' | 'uploads';
 
@@ -35,11 +36,14 @@ export interface WallpaperItem {
   captureSettings: string;
   tags: string[];
   imageUrl: string;
+  thumbnailUrl?: string;
+  status?: WallpaperStatus;
+  processingError?: string;
   width: number;
   height: number;
   fileSizeBytes: number;
   orientation: Orientation;
-  visibility: 'public';
+  visibility: 'public' | 'private';
   favoritesCount: number;
   downloadsCount: number;
   createdAtMs: number;

@@ -1,8 +1,9 @@
 import * as Crypto from 'expo-crypto';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library';
 import type { User } from 'firebase/auth';
 import { WALLPAPER_CONSTRAINTS, type WallpaperItem } from '../types/wallpaper';
+import { sanitizeAndVerifyImage } from '../utils/locationSanitizer';
 
 const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_BASE_URL || 'https://freewalls.vercel.app'
@@ -11,42 +12,102 @@ const API_BASE_URL = (
 const MIME_TO_EXT: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/jpg': 'jpg',
+  'image/heic': 'heic',
+  'image/heif': 'heic',
   'image/png': 'png',
   'image/webp': 'webp',
-  'image/avif': 'avif',
 };
 
-function resolveMimeAndExt(mimeType?: string | null, fileName?: string | null): {
-  mime: string;
-  ext: string;
-} {
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function decodeBase64(b64: string): Uint8Array {
+  const clean = b64.replace(/[^A-Za-z0-9+/=]/g, '');
+  const len = clean.length;
+  const pad = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  const out = new Uint8Array((len * 3) / 4 - pad);
+  let p = 0;
+  for (let i = 0; i < len; i += 4) {
+    const c1 = BASE64_CHARS.indexOf(clean[i]);
+    const c2 = BASE64_CHARS.indexOf(clean[i + 1]);
+    const c3 = BASE64_CHARS.indexOf(clean[i + 2]);
+    const c4 = BASE64_CHARS.indexOf(clean[i + 3]);
+    out[p++] = (c1 << 2) | (c2 >> 4);
+    if (c3 >= 0 && p < out.length) out[p++] = ((c2 & 15) << 4) | (c3 >> 2);
+    if (c4 >= 0 && p < out.length) out[p++] = ((c3 & 3) << 6) | c4;
+  }
+  return out;
+}
+
+function encodeBase64(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b1 = bytes[i];
+    const b2 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b3 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += BASE64_CHARS[b1 >> 2];
+    out += BASE64_CHARS[((b1 & 3) << 4) | (b2 >> 4)];
+    out += i + 1 < bytes.length ? BASE64_CHARS[((b2 & 15) << 2) | (b3 >> 6)] : '=';
+    out += i + 2 < bytes.length ? BASE64_CHARS[b3 & 63] : '=';
+  }
+  return out;
+}
+
+function resolveMimeAndExt(
+  mimeType?: string | null,
+  fileName?: string | null,
+): { mime: string; ext: string } {
   const cleanMime = (mimeType || '').toLowerCase().trim();
   if (MIME_TO_EXT[cleanMime]) {
     return {
-      mime: cleanMime === 'image/jpg' ? 'image/jpeg' : cleanMime,
+      mime:
+        cleanMime === 'image/jpg'
+          ? 'image/jpeg'
+          : cleanMime === 'image/heif'
+            ? 'image/heic'
+            : cleanMime,
       ext: MIME_TO_EXT[cleanMime],
     };
   }
 
   const extMatch = (fileName || '').toLowerCase().match(/\.([a-z0-9]+)$/);
-  const ext = extMatch ? extMatch[1] : 'jpg';
+  const ext = extMatch ? extMatch[1] : '';
+  if (ext === 'jpg' || ext === 'jpeg') return { mime: 'image/jpeg', ext: 'jpg' };
+  if (ext === 'heic' || ext === 'heif') return { mime: 'image/heic', ext: 'heic' };
   if (ext === 'png') return { mime: 'image/png', ext: 'png' };
   if (ext === 'webp') return { mime: 'image/webp', ext: 'webp' };
-  if (ext === 'avif') return { mime: 'image/avif', ext: 'avif' };
-  return { mime: 'image/jpeg', ext: 'jpg' };
+
+  throw new Error('Only JPEG, HEIC, PNG, and WebP photos can be cleaned and published.');
+}
+
+interface UploadCapability {
+  configured?: boolean;
+  privateStaging?: boolean;
+  allowedTypes?: string[];
+}
+
+export interface SanitizedMobileUploadResult {
+  imageUrl: string;
+  thumbnailUrl: string;
+  fileSizeBytes: number;
 }
 
 /**
- * Uploads a full-resolution local iOS photo straight to Vercel Blob using
- * native NSURLSession streaming (FileSystem.uploadAsync) via the live
- * `/api/blob-upload` Firebase-authenticated token endpoint.
+ * Uploads a full-resolution photo through the Phase 1 location-stripping pipeline:
+ * - <= 4 MB: streamed directly to `/api/process-upload` (strictly in server RAM)
+ * - > 4 MB: staged into private Blob (`raw/`) when available, or stripped on-device
+ *   before staging (`staging/`), then verified, thumbnailed, and published server-side.
  */
 export async function uploadWallpaperToVercelBlob(
   user: User,
   localUri: string,
   mimeType?: string | null,
   fileName?: string | null,
-): Promise<{ imageUrl: string; fileSizeBytes: number }> {
+  options?: {
+    wallpaperId?: string;
+    previousImageUrl?: string;
+    previousThumbnailUrl?: string;
+  },
+): Promise<SanitizedMobileUploadResult> {
   const fileInfo = await FileSystem.getInfoAsync(localUri);
   if (!fileInfo.exists) {
     throw new Error('Selected photo could not be read from device storage.');
@@ -58,67 +119,179 @@ export async function uploadWallpaperToVercelBlob(
 
   const { mime, ext } = resolveMimeAndExt(mimeType, fileName);
   const idToken = await user.getIdToken();
-  const pathname = `wallpapers/${user.uid}/${Crypto.randomUUID()}.${ext}`;
 
-  // Step 1: Request a signed short-lived Vercel Blob client token from our live Vercel API
-  const tokenRes = await fetch(`${API_BASE_URL}/api/blob-upload`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({
-      type: 'blob.generate-client-token',
-      payload: {
-        pathname,
-        clientPayload: null,
-        multipart: false,
+  const capRes = await fetch(`${API_BASE_URL}/api/blob-upload`, { method: 'GET' });
+  const capBody = (await capRes.json().catch(() => ({}))) as UploadCapability;
+  if (!capRes.ok || capBody.configured === false) {
+    throw new Error('Image upload storage is unavailable right now.');
+  }
+
+  // Direct in-memory server sanitization for <= 4 MB
+  if (fileSizeBytes <= 4 * 1024 * 1024) {
+    const processRes = await FileSystem.uploadAsync(
+      `${API_BASE_URL}/api/process-upload`,
+      localUri,
+      {
+        httpMethod: 'POST',
+        uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/octet-stream',
+          ...(options?.wallpaperId ? { 'x-wallpaper-id': options.wallpaperId } : {}),
+        },
       },
-    }),
-  });
+    );
 
-  const tokenBody = (await tokenRes.json().catch(() => ({}))) as {
-    clientToken?: string;
-    error?: string;
-  };
+    if (processRes.status === 404) {
+      throw new Error(
+        'Server GPS-stripping worker (/api/process-upload) is not deployed yet on this backend.',
+      );
+    }
 
-  if (!tokenRes.ok || !tokenBody.clientToken) {
-    throw new Error(tokenBody.error || `Failed to authorize upload (HTTP ${tokenRes.status}).`);
+    const parsed = JSON.parse(processRes.body || '{}') as {
+      imageUrl?: string;
+      thumbnailUrl?: string;
+      fileSizeBytes?: number;
+      error?: string;
+    };
+    if (processRes.status < 200 || processRes.status >= 300 || !parsed.imageUrl) {
+      throw new Error(
+        parsed.error || `Sanitization failed (HTTP ${processRes.status}). Please try again.`,
+      );
+    }
+
+    return {
+      imageUrl: parsed.imageUrl,
+      thumbnailUrl: parsed.thumbnailUrl || '',
+      fileSizeBytes: parsed.fileSizeBytes ?? fileSizeBytes,
+    };
   }
 
-  const clientToken = tokenBody.clientToken;
-  const storeId = clientToken.split('_')[3] || '';
+  // > 4 MB: stage into private Blob (`raw/`) if available, or pre-strip on-device before `staging/`
+  let uploadUri = localUri;
+  let tempCleanUri: string | null = null;
+  let uploadMime = mime;
+  let uploadExt = ext;
+  const usePrivate = Boolean(capBody.privateStaging);
 
-  // Step 2: Stream the full-resolution file directly to Vercel Blob via native iOS upload
-  const uploadUrl = `https://vercel.com/api/blob/?pathname=${encodeURIComponent(pathname)}`;
-  const uploadResult = await FileSystem.uploadAsync(uploadUrl, localUri, {
-    httpMethod: 'PUT',
-    uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-    headers: {
-      authorization: `Bearer ${clientToken}`,
-      'x-api-version': '13',
-      'x-vercel-blob-store-id': storeId,
-      'x-vercel-blob-access': 'public',
-      'x-content-type': mime,
-    },
-  });
+  try {
+    if (!usePrivate) {
+      const rawB64 = await FileSystem.readAsStringAsync(localUri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      const clean = sanitizeAndVerifyImage(decodeBase64(rawB64));
+      uploadMime = clean.mime;
+      uploadExt = clean.ext;
+      tempCleanUri = `${FileSystem.cacheDirectory}preclean-${Crypto.randomUUID()}.${clean.ext}`;
+      await FileSystem.writeAsStringAsync(tempCleanUri, encodeBase64(clean.buffer), {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      uploadUri = tempCleanUri;
+    }
 
-  if (uploadResult.status < 200 || uploadResult.status >= 300) {
-    throw new Error(`Upload failed (HTTP ${uploadResult.status}). Please try again.`);
+    const prefix = usePrivate ? 'raw' : 'staging';
+    const pathname = `${prefix}/${user.uid}/${Crypto.randomUUID()}.${uploadExt}`;
+
+    const tokenRes = await fetch(`${API_BASE_URL}/api/blob-upload`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        type: 'blob.generate-client-token',
+        payload: {
+          pathname,
+          clientPayload: null,
+          multipart: false,
+        },
+      }),
+    });
+
+    const tokenBody = (await tokenRes.json().catch(() => ({}))) as {
+      clientToken?: string;
+      error?: string;
+    };
+
+    if (!tokenRes.ok || !tokenBody.clientToken) {
+      throw new Error(tokenBody.error || `Failed to authorize upload (HTTP ${tokenRes.status}).`);
+    }
+
+    const clientToken = tokenBody.clientToken;
+    const storeId = clientToken.split('_')[3] || '';
+
+    const uploadUrl = `https://vercel.com/api/blob/?pathname=${encodeURIComponent(pathname)}`;
+    const uploadResult = await FileSystem.uploadAsync(uploadUrl, uploadUri, {
+      httpMethod: 'PUT',
+      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+      headers: {
+        authorization: `Bearer ${clientToken}`,
+        'x-api-version': '13',
+        'x-vercel-blob-store-id': storeId,
+        'x-vercel-blob-access': usePrivate ? 'private' : 'public',
+        'x-content-type': uploadMime,
+      },
+    });
+
+    if (uploadResult.status < 200 || uploadResult.status >= 300) {
+      throw new Error(`Upload failed (HTTP ${uploadResult.status}). Please try again.`);
+    }
+
+    const blobResult = JSON.parse(uploadResult.body) as { url?: string };
+    if (!blobResult.url) {
+      throw new Error('Upload succeeded but no staged URL was returned.');
+    }
+
+    const processRes = await fetch(`${API_BASE_URL}/api/process-upload`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        rawBlobUrl: blobResult.url,
+        wallpaperId: options?.wallpaperId,
+        previousImageUrl: options?.previousImageUrl,
+        previousThumbnailUrl: options?.previousThumbnailUrl,
+      }),
+    });
+
+    if (processRes.status === 404) {
+      throw new Error(
+        'Server GPS-stripping worker (/api/process-upload) is not deployed yet on this backend.',
+      );
+    }
+
+    const processBody = (await processRes.json().catch(() => ({}))) as {
+      imageUrl?: string;
+      thumbnailUrl?: string;
+      fileSizeBytes?: number;
+      error?: string;
+    };
+
+    if (!processRes.ok || !processBody.imageUrl) {
+      throw new Error(
+        processBody.error || `Server image sanitization failed (HTTP ${processRes.status}).`,
+      );
+    }
+
+    return {
+      imageUrl: processBody.imageUrl,
+      thumbnailUrl: processBody.thumbnailUrl || '',
+      fileSizeBytes: processBody.fileSizeBytes ?? fileSizeBytes,
+    };
+  } finally {
+    if (tempCleanUri) {
+      await FileSystem.deleteAsync(tempCleanUri, { idempotent: true }).catch(() => {});
+    }
   }
-
-  const blobResult = JSON.parse(uploadResult.body) as { url?: string };
-  if (!blobResult.url) {
-    throw new Error('Upload succeeded but no public image URL was returned.');
-  }
-
-  return {
-    imageUrl: blobResult.url,
-    fileSizeBytes,
-  };
 }
 
-export async function deleteVercelBlobImage(user: User | null, imageUrl?: string): Promise<void> {
+export async function deleteVercelBlobImage(
+  user: User | null,
+  imageUrl?: string,
+  thumbnailUrl?: string,
+): Promise<void> {
   if (!user || !imageUrl) return;
   try {
     const parsed = new URL(imageUrl);
@@ -136,7 +309,7 @@ export async function deleteVercelBlobImage(user: User | null, imageUrl?: string
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify({ url: imageUrl }),
+      body: JSON.stringify({ url: imageUrl, thumbnailUrl: thumbnailUrl || undefined }),
     });
   } catch {
     // Best-effort cleanup; Firestore record is already deleted.
@@ -144,11 +317,11 @@ export async function deleteVercelBlobImage(user: User | null, imageUrl?: string
 }
 
 /**
- * Downloads the full-resolution wallpaper to local cache and saves it directly
- * into the user's iPhone Photos library.
+ * Downloads the full-resolution clean wallpaper to local cache and saves it directly
+ * into the user's iPhone Photos library using the SDK 58 Asset API.
  */
 export async function saveWallpaperToPhotos(wallpaper: WallpaperItem): Promise<void> {
-  const permission = await MediaLibrary.requestPermissionsAsync();
+  const permission = await MediaLibrary.requestPermissionsAsync(true);
   if (!permission.granted) {
     throw new Error('Allow Photos access in iOS Settings to save wallpapers.');
   }
@@ -165,10 +338,13 @@ export async function saveWallpaperToPhotos(wallpaper: WallpaperItem): Promise<v
 
   const localTarget = `${FileSystem.cacheDirectory}${safeSlug}-${Date.now()}.${ext}`;
   const download = await FileSystem.downloadAsync(wallpaper.imageUrl, localTarget);
-  if (download.status < 200 || download.status >= 300) {
-    throw new Error('Could not download the full-resolution image.');
-  }
+  try {
+    if (download.status < 200 || download.status >= 300) {
+      throw new Error('Could not download the full-resolution image.');
+    }
 
-  await MediaLibrary.saveToLibraryAsync(download.uri);
-  await FileSystem.deleteAsync(download.uri, { idempotent: true });
+    await MediaLibrary.Asset.create(download.uri);
+  } finally {
+    await FileSystem.deleteAsync(download.uri, { idempotent: true }).catch(() => {});
+  }
 }

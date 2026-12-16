@@ -83,7 +83,7 @@ export function filterWallpapers(
       return false;
     }
 
-    if (state.tab === 'uploads') {
+    if (state.tab === 'profile') {
       if (!currentUid || item.uploaderUid !== currentUid) {
         return false;
       }

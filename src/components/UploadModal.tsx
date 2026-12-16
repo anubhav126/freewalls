@@ -35,7 +35,11 @@ import {
   hasValidationErrors,
   validateUploadForm,
 } from '../utils/wallpaperValidation';
-import { createWallpaperRecord } from '../lib/firebase';
+import {
+  createProcessingWallpaperRecord,
+  finalizePublishedWallpaperRecord,
+  markWallpaperFailedRecord,
+} from '../lib/firebase';
 import { uploadWallpaperImage } from '../lib/blobUpload';
 
 interface UploadModalProps {
@@ -244,13 +248,10 @@ export function UploadModal({
 
     setSubmitting(true);
     setUploadProgress(0);
+    let processingId: string | null = null;
     try {
-      const uploaded = await uploadWallpaperImage(user, selectedFile, (percent) => {
-        setUploadProgress(percent);
-      });
-
       const orientation = deriveOrientation(dimensions.width, dimensions.height);
-      const created = await createWallpaperRecord(user, {
+      const basePayload = {
         title,
         description,
         deviceType,
@@ -261,11 +262,25 @@ export function UploadModal({
         focalLength,
         captureSettings,
         tags: finalTags,
-        imageUrl: uploaded.imageUrl,
         width: dimensions.width || 1920,
         height: dimensions.height || 1080,
-        fileSizeBytes: uploaded.fileSizeBytes,
+        fileSizeBytes: selectedFile.size,
         orientation,
+      };
+
+      processingId = await createProcessingWallpaperRecord(user, basePayload);
+      const uploaded = await uploadWallpaperImage(
+        user,
+        selectedFile,
+        (percent) => setUploadProgress(percent),
+        { wallpaperId: processingId },
+      );
+
+      const created = await finalizePublishedWallpaperRecord(processingId, user, {
+        ...basePayload,
+        imageUrl: uploaded.imageUrl,
+        thumbnailUrl: uploaded.thumbnailUrl,
+        fileSizeBytes: uploaded.fileSizeBytes,
       });
 
       onUploadSuccess(created);
@@ -273,6 +288,9 @@ export function UploadModal({
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Upload failed. Please try again.';
+      if (processingId) {
+        await markWallpaperFailedRecord(processingId, msg);
+      }
       setSubmitError(msg);
     } finally {
       setSubmitting(false);
@@ -350,14 +368,14 @@ export function UploadModal({
               htmlFor="wallpaper-file-input"
               className="block text-xs font-semibold text-zinc-800 dark:text-zinc-200"
             >
-              Photo File (JPEG, PNG, WebP, or AVIF · up to 25 MB)
+              Photo File (JPEG, HEIC, PNG, or WebP · up to 25 MB)
             </label>
 
             <input
               ref={fileInputRef}
               id="wallpaper-file-input"
               type="file"
-              accept="image/jpeg,image/png,image/webp,image/avif"
+              accept="image/jpeg,image/heic,image/heif,image/png,image/webp,.heic,.heif"
               onChange={(e) => void handleFileSelected(e.target.files?.[0] ?? null)}
               className="sr-only"
             />

@@ -12,10 +12,13 @@ import {
   fetchPublicWallpapers,
   fetchUserFavoriteIds,
   incrementWallpaperDownloadsInFirestore,
+  replaceWallpaperImageRecord,
   signInWithGoogle,
   signOutUser,
   toggleFavoriteInFirestore,
 } from './lib/firebase';
+import { uploadWallpaperImage } from './lib/blobUpload';
+import { deriveOrientation } from './utils/wallpaperFilters';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
 import { HeroMasthead } from './components/HeroMasthead';
@@ -70,6 +73,7 @@ function FreeWallsApp() {
   const [selectedWallpaperId, setSelectedWallpaperId] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [replacingId, setReplacingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const showNotice = useCallback((message: string) => {
@@ -257,7 +261,7 @@ function FreeWallsApp() {
     }
     setDeletingId(wallpaper.id);
     try {
-      await deleteWallpaperInFirestore(wallpaper.id, wallpaper.imageUrl);
+      await deleteWallpaperInFirestore(wallpaper.id, wallpaper.imageUrl, wallpaper.thumbnailUrl);
       setFirestoreWallpapers((prev) => prev.filter((item) => item.id !== wallpaper.id));
       setSelectedWallpaperId(null);
       showNotice('Wallpaper deleted');
@@ -266,6 +270,63 @@ function FreeWallsApp() {
       showNotice('Unable to delete wallpaper. Please try again.');
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleReplacePhoto = async (wallpaper: WallpaperItem, file: File) => {
+    if (!user || wallpaper.source !== 'firestore' || wallpaper.uploaderUid !== user.uid) {
+      return;
+    }
+    setReplacingId(wallpaper.id);
+    try {
+      const dims = await new Promise<{ width: number; height: number }>((resolve) => {
+        const objUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(objUrl);
+          resolve({ width: img.naturalWidth || wallpaper.width, height: img.naturalHeight || wallpaper.height });
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(objUrl);
+          resolve({ width: wallpaper.width, height: wallpaper.height });
+        };
+        img.src = objUrl;
+      });
+      const uploaded = await uploadWallpaperImage(user, file, undefined, {
+        wallpaperId: wallpaper.id,
+        previousImageUrl: wallpaper.imageUrl,
+        previousThumbnailUrl: wallpaper.thumbnailUrl,
+      });
+      const orientation = deriveOrientation(dims.width, dims.height);
+      await replaceWallpaperImageRecord(wallpaper.id, {
+        imageUrl: uploaded.imageUrl,
+        thumbnailUrl: uploaded.thumbnailUrl,
+        width: dims.width,
+        height: dims.height,
+        fileSizeBytes: uploaded.fileSizeBytes,
+        orientation,
+      });
+      setFirestoreWallpapers((prev) =>
+        prev.map((item) =>
+          item.id === wallpaper.id
+            ? {
+                ...item,
+                imageUrl: uploaded.imageUrl,
+                thumbnailUrl: uploaded.thumbnailUrl || undefined,
+                width: dims.width,
+                height: dims.height,
+                fileSizeBytes: uploaded.fileSizeBytes,
+                orientation,
+                status: 'published',
+              }
+            : item,
+        ),
+      );
+      showNotice('Photo replaced and location metadata stripped');
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Unable to replace photo.');
+    } finally {
+      setReplacingId(null);
     }
   };
 
@@ -368,6 +429,7 @@ function FreeWallsApp() {
             selectedWallpaper.uploaderUid === user.uid,
         )}
         deleting={Boolean(selectedWallpaper && deletingId === selectedWallpaper.id)}
+        replacing={Boolean(selectedWallpaper && replacingId === selectedWallpaper.id)}
         onClose={() => setSelectedWallpaperId(null)}
         onToggleFavorite={(item) => void handleToggleFavorite(item)}
         onTrackDownload={handleTrackDownload}
@@ -375,6 +437,7 @@ function FreeWallsApp() {
           setFilters((prev) => ({ ...prev, tab: 'explore', selectedTag: tag }))
         }
         onDelete={(item) => void handleDeleteWallpaper(item)}
+        onReplacePhoto={(item, file) => void handleReplacePhoto(item, file)}
       />
 
       <UploadModal

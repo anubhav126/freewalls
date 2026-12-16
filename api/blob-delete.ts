@@ -1,38 +1,24 @@
 import { del } from '@vercel/blob';
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { verifyFirebaseUser } from './_lib/firebaseServer';
 
-const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0290408139';
-const FIREBASE_JWKS = createRemoteJWKSet(
-  new URL(
-    'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com',
-  ),
-);
-
-async function verifyFirebaseUser(request: Request): Promise<string> {
-  const authHeader = request.headers.get('authorization');
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    throw new Error('Unauthorized');
+function isOwnedWallpaperBlob(rawUrl: string, uid: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const expectedPrefix = `/wallpapers/${uid}/`;
+    const remainder = parsed.pathname.startsWith(expectedPrefix)
+      ? parsed.pathname.slice(expectedPrefix.length)
+      : '';
+    if (
+      parsed.protocol !== 'https:' ||
+      !parsed.hostname.endsWith('.public.blob.vercel-storage.com') ||
+      !/^[a-zA-Z0-9._-]+\.(jpg|jpeg|heic|heif|png|webp|avif)$/i.test(remainder)
+    ) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
   }
-
-  const token = authHeader.slice('Bearer '.length).trim();
-  if (!token) {
-    throw new Error('Unauthorized');
-  }
-
-  const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
-    issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
-    audience: FIREBASE_PROJECT_ID,
-  });
-
-  if (
-    typeof payload.sub !== 'string' ||
-    !/^[a-zA-Z0-9_-]{1,128}$/.test(payload.sub) ||
-    payload.email_verified !== true
-  ) {
-    throw new Error('Forbidden');
-  }
-
-  return payload.sub;
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -48,35 +34,28 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   let rawUrl = '';
+  let rawThumbUrl = '';
   try {
-    const body = (await request.json()) as { url?: unknown };
+    const body = (await request.json()) as { url?: unknown; thumbnailUrl?: unknown };
     rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
+    rawThumbUrl = typeof body.thumbnailUrl === 'string' ? body.thumbnailUrl.trim() : '';
   } catch {
     return Response.json({ error: 'Invalid request body.' }, { status: 400 });
   }
 
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    return Response.json({ error: 'Invalid blob URL.' }, { status: 400 });
-  }
-
-  // Strictly confine deletion to public Vercel Blob URLs owned by the verified user
-  const expectedPrefix = `/wallpapers/${uid}/`;
-  const remainder = parsed.pathname.startsWith(expectedPrefix)
-    ? parsed.pathname.slice(expectedPrefix.length)
-    : '';
-  if (
-    parsed.protocol !== 'https:' ||
-    !parsed.hostname.endsWith('.public.blob.vercel-storage.com') ||
-    !/^[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp|avif)$/i.test(remainder)
-  ) {
+  const ownedPrimary = rawUrl ? isOwnedWallpaperBlob(rawUrl, uid) : null;
+  if (!ownedPrimary) {
     return Response.json({ error: 'Forbidden blob URL.' }, { status: 403 });
   }
 
+  const targets = [ownedPrimary];
+  if (rawThumbUrl) {
+    const ownedThumb = isOwnedWallpaperBlob(rawThumbUrl, uid);
+    if (ownedThumb) targets.push(ownedThumb);
+  }
+
   try {
-    await del(parsed.toString());
+    await del(targets);
     return Response.json({ deleted: true });
   } catch {
     return Response.json({ error: 'Could not delete blob.' }, { status: 500 });

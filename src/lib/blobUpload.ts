@@ -1,13 +1,33 @@
 import { upload } from '@vercel/blob/client';
 import type { User } from 'firebase/auth';
+import { sanitizeAndVerifyImage } from '../utils/locationSanitizer';
 import { WALLPAPER_CONSTRAINTS } from '../utils/wallpaperValidation';
 
 const ALLOWED_IMAGE_MIME_TO_EXT: Record<string, string> = {
   'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/heic': 'heic',
+  'image/heif': 'heic',
   'image/png': 'png',
   'image/webp': 'webp',
-  'image/avif': 'avif',
 };
+
+function resolveCleanableMimeAndExt(file: File): { mime: string; ext: string } | null {
+  const mime = file.type.toLowerCase().trim();
+  if (ALLOWED_IMAGE_MIME_TO_EXT[mime]) {
+    return {
+      mime: mime === 'image/jpg' ? 'image/jpeg' : mime === 'image/heif' ? 'image/heic' : mime,
+      ext: ALLOWED_IMAGE_MIME_TO_EXT[mime],
+    };
+  }
+  const match = file.name.toLowerCase().match(/\.([a-z0-9]+)$/);
+  const ext = match ? match[1] : '';
+  if (ext === 'jpg' || ext === 'jpeg') return { mime: 'image/jpeg', ext: 'jpg' };
+  if (ext === 'heic' || ext === 'heif') return { mime: 'image/heic', ext: 'heic' };
+  if (ext === 'png') return { mime: 'image/png', ext: 'png' };
+  if (ext === 'webp') return { mime: 'image/webp', ext: 'webp' };
+  return null;
+}
 
 function generateUploadFilename(ext: string): string {
   const id =
@@ -20,7 +40,14 @@ function generateUploadFilename(ext: string): string {
 interface UploadCapabilityResponse {
   storage?: 'vercel-blob' | 'local';
   configured?: boolean;
+  privateStaging?: boolean;
   error?: string;
+}
+
+export interface SanitizedUploadResult {
+  imageUrl: string;
+  thumbnailUrl: string;
+  fileSizeBytes: number;
 }
 
 async function detectUploadBackend(): Promise<UploadCapabilityResponse> {
@@ -43,7 +70,7 @@ async function detectUploadBackend(): Promise<UploadCapabilityResponse> {
     }
     return (await res.json()) as UploadCapabilityResponse;
   } catch {
-    return { storage: 'vercel-blob', configured: true };
+    return { storage: 'vercel-blob', configured: true, privateStaging: false };
   }
 }
 
@@ -51,11 +78,15 @@ export async function uploadWallpaperImage(
   user: User,
   file: File,
   onProgress?: (percent: number) => void,
-): Promise<{ imageUrl: string; fileSizeBytes: number }> {
-  const mime = file.type.toLowerCase();
-  const ext = ALLOWED_IMAGE_MIME_TO_EXT[mime];
-  if (!ext) {
-    throw new Error('Only JPEG, PNG, WebP, and AVIF images are supported.');
+  options?: {
+    wallpaperId?: string;
+    previousImageUrl?: string;
+    previousThumbnailUrl?: string;
+  },
+): Promise<SanitizedUploadResult> {
+  const resolved = resolveCleanableMimeAndExt(file);
+  if (!resolved) {
+    throw new Error('Only JPEG, HEIC, PNG, and WebP images can be cleaned and published.');
   }
   if (file.size <= 0 || file.size > WALLPAPER_CONSTRAINTS.maxFileSizeBytes) {
     throw new Error('Photo must be smaller than 25 MB.');
@@ -64,7 +95,7 @@ export async function uploadWallpaperImage(
   const idToken = await user.getIdToken();
   const capability = await detectUploadBackend();
 
-  // In AI Studio local preview (Express server.ts without Vercel Blob), use /api/uploads
+  // In local Express preview, /api/uploads sanitizes in RAM before writing
   if (capability.storage === 'local') {
     const formData = new FormData();
     formData.append('file', file);
@@ -79,17 +110,19 @@ export async function uploadWallpaperImage(
 
     const uploadBody = (await uploadRes.json()) as {
       imageUrl?: string;
+      thumbnailUrl?: string;
       fileSizeBytes?: number;
       error?: string;
     };
 
     if (!uploadRes.ok || !uploadBody.imageUrl) {
-      throw new Error(uploadBody.error || 'Failed to upload original image.');
+      throw new Error(uploadBody.error || 'Failed to upload and sanitize image.');
     }
 
     onProgress?.(100);
     return {
       imageUrl: uploadBody.imageUrl,
+      thumbnailUrl: uploadBody.thumbnailUrl || '',
       fileSizeBytes: uploadBody.fileSizeBytes ?? file.size,
     };
   }
@@ -101,28 +134,110 @@ export async function uploadWallpaperImage(
     );
   }
 
-  // On Vercel: direct browser-to-Vercel-Blob client upload (supports up to 25 MB via multipart)
-  const pathname = `wallpapers/${user.uid}/${generateUploadFilename(ext)}`;
-  const blob = await upload(pathname, file, {
-    access: 'public',
+  // Direct in-memory sanitization for <= 4 MB (raw bytes never touch public Blob)
+  if (file.size <= 4 * 1024 * 1024) {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (options?.wallpaperId) formData.append('wallpaperId', options.wallpaperId);
+    if (options?.previousImageUrl) formData.append('previousImageUrl', options.previousImageUrl);
+    if (options?.previousThumbnailUrl) {
+      formData.append('previousThumbnailUrl', options.previousThumbnailUrl);
+    }
+
+    onProgress?.(55);
+    const processRes = await fetch('/api/process-upload', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: formData,
+    });
+    const processBody = (await processRes.json().catch(() => ({}))) as {
+      imageUrl?: string;
+      thumbnailUrl?: string;
+      fileSizeBytes?: number;
+      error?: string;
+    };
+    if (!processRes.ok || !processBody.imageUrl) {
+      throw new Error(
+        processBody.error ||
+          `Server image sanitization failed (HTTP ${processRes.status}).`,
+      );
+    }
+    onProgress?.(100);
+    return {
+      imageUrl: processBody.imageUrl,
+      thumbnailUrl: processBody.thumbnailUrl || '',
+      fileSizeBytes: processBody.fileSizeBytes ?? file.size,
+    };
+  }
+
+  // > 4 MB: stage in private Blob (when PRIVATE_BLOB_READ_WRITE_TOKEN is set),
+  // otherwise strip location losslessly on-device before staging, then verify & publish server-side
+  let fileToStage: File = file;
+  if (!capability.privateStaging) {
+    const rawBytes = new Uint8Array(await file.arrayBuffer());
+    const clean = sanitizeAndVerifyImage(rawBytes);
+    const cleanBytes = new Uint8Array(clean.buffer);
+    fileToStage = new File([cleanBytes.buffer], generateUploadFilename(clean.ext), {
+      type: clean.mime,
+    });
+  }
+
+  const prefix = capability.privateStaging ? 'raw' : 'staging';
+  const pathname = `${prefix}/${user.uid}/${generateUploadFilename(resolved.ext)}`;
+  const blob = await upload(pathname, fileToStage, {
+    access: capability.privateStaging ? 'private' : 'public',
     handleUploadUrl: '/api/blob-upload',
     headers: {
       Authorization: `Bearer ${idToken}`,
     },
-    contentType: mime,
-    multipart: file.size > 4 * 1024 * 1024,
+    contentType: resolved.mime,
+    multipart: fileToStage.size > 4 * 1024 * 1024,
     onUploadProgress: ({ percentage }) => {
-      onProgress?.(Math.min(100, Math.round(percentage)));
+      onProgress?.(Math.min(85, Math.round(percentage * 0.85)));
     },
   });
 
+  const processRes = await fetch('/api/process-upload', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      rawBlobUrl: blob.url,
+      wallpaperId: options?.wallpaperId,
+      previousImageUrl: options?.previousImageUrl,
+      previousThumbnailUrl: options?.previousThumbnailUrl,
+    }),
+  });
+
+  const processBody = (await processRes.json().catch(() => ({}))) as {
+    imageUrl?: string;
+    thumbnailUrl?: string;
+    fileSizeBytes?: number;
+    error?: string;
+  };
+  if (!processRes.ok || !processBody.imageUrl) {
+    throw new Error(
+      processBody.error || `Server image sanitization failed (HTTP ${processRes.status}).`,
+    );
+  }
+
+  onProgress?.(100);
   return {
-    imageUrl: blob.url,
-    fileSizeBytes: file.size,
+    imageUrl: processBody.imageUrl,
+    thumbnailUrl: processBody.thumbnailUrl || '',
+    fileSizeBytes: processBody.fileSizeBytes ?? fileToStage.size,
   };
 }
 
-export async function deleteVercelBlobImage(user: User | null, imageUrl?: string): Promise<void> {
+export async function deleteVercelBlobImage(
+  user: User | null,
+  imageUrl?: string,
+  thumbnailUrl?: string,
+): Promise<void> {
   if (!user || !imageUrl) return;
   try {
     const parsed = new URL(imageUrl);
@@ -140,7 +255,7 @@ export async function deleteVercelBlobImage(user: User | null, imageUrl?: string
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify({ url: imageUrl }),
+      body: JSON.stringify({ url: imageUrl, thumbnailUrl: thumbnailUrl || undefined }),
     });
   } catch {
     // Best-effort cleanup; Firestore record is already deleted.

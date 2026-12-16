@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Aperture,
   Camera,
@@ -7,6 +7,7 @@ import {
   Heart,
   ImageOff,
   Maximize2,
+  RefreshCw,
   Smartphone,
   Timer,
   Trash2,
@@ -27,11 +28,13 @@ interface WallpaperDetailModalProps {
   isFavorited: boolean;
   canDelete: boolean;
   deleting: boolean;
+  replacing?: boolean;
   onClose: () => void;
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
   onTrackDownload: (wallpaper: WallpaperItem) => void;
   onSelectTag: (tag: string) => void;
   onDelete: (wallpaper: WallpaperItem) => void;
+  onReplacePhoto?: (wallpaper: WallpaperItem, file: File) => void;
 }
 
 export function WallpaperDetailModal({
@@ -39,14 +42,17 @@ export function WallpaperDetailModal({
   isFavorited,
   canDelete,
   deleting,
+  replacing = false,
   onClose,
   onToggleFavorite,
   onTrackDownload,
   onSelectTag,
   onDelete,
+  onReplacePhoto,
 }: WallpaperDetailModalProps) {
   const [imgError, setImgError] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const replaceInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setImgError(false);
@@ -328,7 +334,34 @@ export function WallpaperDetailModal({
               </span>
 
               {canDelete && (
-                <div>
+                <div className="inline-flex items-center gap-3">
+                  {onReplacePhoto && (
+                    <>
+                      <input
+                        ref={replaceInputRef}
+                        type="file"
+                        accept="image/jpeg,image/heic,image/heif,image/png,image/webp,.heic,.heif"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (file) onReplacePhoto(wallpaper, file);
+                        }}
+                        className="sr-only"
+                      />
+                      <button
+                        type="button"
+                        disabled={replacing || deleting}
+                        onClick={() => replaceInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${replacing ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>{replacing ? 'Replacing...' : 'Replace'}</span>
+                      </button>
+                    </>
+                  )}
                   {confirmDelete ? (
                     <div className="inline-flex items-center gap-2">
                       <button

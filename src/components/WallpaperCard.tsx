@@ -61,7 +61,7 @@ export function WallpaperCard({
             </div>
           ) : (
             <img
-              src={wallpaper.imageUrl}
+              src={wallpaper.thumbnailUrl || wallpaper.imageUrl}
               alt={`${wallpaper.title} — shot on ${wallpaper.deviceModel} by ${wallpaper.uploaderName}`}
               loading="lazy"
               decoding="async"

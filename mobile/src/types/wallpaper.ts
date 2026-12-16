@@ -1,7 +1,9 @@
 export type DeviceType = 'camera' | 'phone';
 export type Orientation = 'landscape' | 'portrait' | 'square';
-export type GalleryTab = 'explore' | 'favorites' | 'uploads';
+export type WallpaperStatus = 'processing' | 'published' | 'failed';
+export type GalleryTab = 'explore' | 'favorites' | 'profile';
 export type SortOption = 'newest' | 'popular' | 'downloads';
+export type ThemePreference = 'system' | 'light' | 'dark';
 
 export interface WallpaperItem {
   id: string;
@@ -19,11 +21,14 @@ export interface WallpaperItem {
   captureSettings: string;
   tags: string[];
   imageUrl: string;
+  thumbnailUrl?: string;
+  status?: WallpaperStatus;
+  processingError?: string;
   width: number;
   height: number;
   fileSizeBytes: number;
   orientation: Orientation;
-  visibility: 'public';
+  visibility: 'public' | 'private';
   favoritesCount: number;
   downloadsCount: number;
   createdAtMs: number;

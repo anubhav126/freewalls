@@ -1,56 +1,34 @@
 import { handleUpload, type HandleUploadBody } from '@vercel/blob/client';
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { verifyFirebaseUser } from './_lib/firebaseServer';
 
-const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0290408139';
-const FIREBASE_JWKS = createRemoteJWKSet(
-  new URL(
-    'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com',
-  ),
-);
-
-const ALLOWED_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
+const ALLOWED_CONTENT_TYPES = [
+  'image/jpeg',
+  'image/heic',
+  'image/heif',
+  'image/png',
+  'image/webp',
+];
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-async function verifyFirebaseUser(request: Request): Promise<string> {
-  const authHeader = request.headers.get('authorization');
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    throw new Error('Sign in with Google to upload wallpapers.');
-  }
-
-  const token = authHeader.slice('Bearer '.length).trim();
-  if (!token) {
-    throw new Error('Missing authentication token.');
-  }
-
-  const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
-    issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
-    audience: FIREBASE_PROJECT_ID,
-  });
-
-  if (typeof payload.sub !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(payload.sub)) {
-    throw new Error('Invalid authentication token.');
-  }
-
-  if (payload.email_verified !== true) {
-    throw new Error('A verified Google account is required to upload.');
-  }
-
-  return payload.sub;
-}
-
 export async function GET(): Promise<Response> {
   return Response.json({
     storage: 'vercel-blob',
     configured: Boolean(process.env.BLOB_READ_WRITE_TOKEN),
+    privateStaging: Boolean(process.env.PRIVATE_BLOB_READ_WRITE_TOKEN),
+    allowedTypes: ALLOWED_CONTENT_TYPES,
   });
 }
 
 export async function POST(request: Request): Promise<Response> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  const privateToken = process.env.PRIVATE_BLOB_READ_WRITE_TOKEN;
+  const publicToken = process.env.BLOB_READ_WRITE_TOKEN;
+  const targetToken = privateToken || publicToken;
+
+  if (!targetToken) {
     return Response.json(
       {
         error:
@@ -68,14 +46,17 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   try {
+    const usePrivateStore = Boolean(privateToken);
     const jsonResponse = await handleUpload({
       body,
       request,
+      token: targetToken,
       onBeforeGenerateToken: async (pathname) => {
         const uid = await verifyFirebaseUser(request);
 
+        const prefix = usePrivateStore ? 'raw' : 'staging';
         const safePathPattern = new RegExp(
-          `^wallpapers/${escapeRegExp(uid)}/[a-zA-Z0-9._-]+\\.(jpg|jpeg|png|webp|avif)$`,
+          `^${prefix}/${escapeRegExp(uid)}/[a-zA-Z0-9._-]+\\.(jpg|jpeg|heic|heif|png|webp)$`,
           'i',
         );
         if (pathname.includes('..') || !safePathPattern.test(pathname)) {
@@ -85,9 +66,10 @@ export async function POST(request: Request): Promise<Response> {
         return {
           allowedContentTypes: ALLOWED_CONTENT_TYPES,
           maximumSizeInBytes: MAX_UPLOAD_BYTES,
+          access: usePrivateStore ? 'private' : 'public',
           addRandomSuffix: true,
-          cacheControlMaxAge: 31536000,
-          tokenPayload: JSON.stringify({ uid }),
+          validUntil: Date.now() + 5 * 60 * 1000, // short-lived 5 minute upload token
+          tokenPayload: JSON.stringify({ uid, prefix }),
         };
       },
     });
