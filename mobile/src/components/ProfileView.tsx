@@ -45,6 +45,7 @@ interface ProfileViewProps {
   onSignIn: () => void;
   onSignInApple: () => void;
   onSignOut: () => void;
+  onOpenUpload: () => void;
   onSelectWallpaper: (wallpaper: WallpaperItem) => void;
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
   onChangeThemePreference: (pref: ThemePreference) => void;
@@ -85,6 +86,7 @@ export function ProfileView({
   onSignIn,
   onSignInApple,
   onSignOut,
+  onOpenUpload,
   onSelectWallpaper,
   onToggleFavorite,
   onChangeThemePreference,
@@ -351,6 +353,16 @@ export function ProfileView({
               <Text style={[styles.sectionTitle, { color: theme.text }]}>
                 My Uploads ({myUploads.length})
               </Text>
+              <Pressable
+                onPress={() => {
+                  hapticLight();
+                  onOpenUpload();
+                }}
+                style={[styles.sectionActionBtn, { backgroundColor: theme.surfaceElevated }]}
+              >
+                <Ionicons name="add" size={14} color={theme.text} />
+                <Text style={[styles.sectionActionText, { color: theme.text }]}>Upload</Text>
+              </Pressable>
             </View>
 
             {myUploads.length > 0 ? (
@@ -383,8 +395,19 @@ export function ProfileView({
                   No wallpapers published yet
                 </Text>
                 <Text style={[styles.emptyUploadsSub, { color: theme.textSubtle }]}>
-                  Wallpapers you publish on freewalls.vercel.app appear here.
+                  Share a full-resolution shot from your iPhone or camera with automatic EXIF metadata.
                 </Text>
+                <Pressable
+                  onPress={() => {
+                    hapticLight();
+                    onOpenUpload();
+                  }}
+                  style={[styles.emptyUploadCta, { backgroundColor: theme.accentBg }]}
+                >
+                  <Text style={[styles.emptyUploadCtaText, { color: theme.accentText }]}>
+                    Upload First Shot
+                  </Text>
+                </Pressable>
               </View>
             )}
           </View>

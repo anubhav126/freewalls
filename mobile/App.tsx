@@ -66,6 +66,7 @@ import { signInWithGoogleInExpo } from './src/lib/googleAuth';
 import { saveWallpaperToPhotos, uploadWallpaperToVercelBlob } from './src/lib/blobUpload';
 import { WallpaperCard } from './src/components/WallpaperCard';
 import { WallpaperDetailModal } from './src/components/WallpaperDetailModal';
+import { UploadModal } from './src/components/UploadModal';
 import { SortFilterSheet } from './src/components/SortFilterSheet';
 import { LiquidGlassNavbar, NAVBAR_HEIGHT } from './src/components/LiquidGlassNavbar';
 import { ProfileView } from './src/components/ProfileView';
@@ -150,6 +151,7 @@ function FreeWallsMobile() {
   const hasCachedFeedRef = useRef(false);
 
   const [selectedWallpaperId, setSelectedWallpaperId] = useState<string | null>(null);
+  const [uploadVisible, setUploadVisible] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [replacingId, setReplacingId] = useState<string | null>(null);
@@ -203,6 +205,20 @@ function FreeWallsMobile() {
       setUser(nextUser);
       setAuthReady(true);
     });
+  }, []);
+
+  const loadOwnWallpapers = useCallback(async () => {
+    const targetUid = userRef.current?.uid;
+    if (!targetUid) {
+      setOwnWallpapers([]);
+      return;
+    }
+    try {
+      const items = await fetchUserOwnWallpapers(targetUid);
+      setOwnWallpapers(items);
+    } catch {
+      // Best-effort refresh for processing/failed status visibility
+    }
   }, []);
 
   const loadWallpapers = useCallback(
@@ -992,6 +1008,7 @@ function FreeWallsMobile() {
           onSignIn={() => void handleGoogleSignIn()}
           onSignInApple={() => void handleAppleSignIn()}
           onSignOut={() => void handleSignOut()}
+          onOpenUpload={() => setUploadVisible(true)}
           onSelectWallpaper={handleSelectMyUpload}
           onToggleFavorite={(w) => void handleToggleFavorite(w)}
           onChangeThemePreference={handleChangeThemePreference}
@@ -1158,7 +1175,7 @@ function FreeWallsMobile() {
         />
       )}
 
-      {/* Floating Liquid Glass Bottom Navbar */}
+      {/* Floating Liquid Glass Bottom Navbar (with integrated center + upload action) */}
       <LiquidGlassNavbar
         activeTab={filters.tab}
         userPhotoUrl={user?.photoURL ?? null}
@@ -1166,6 +1183,7 @@ function FreeWallsMobile() {
         hidden={navHidden}
         theme={theme}
         onSelectTab={handleSelectTab}
+        onPressUpload={() => setUploadVisible(true)}
       />
 
       <SortFilterSheet
@@ -1219,6 +1237,35 @@ function FreeWallsMobile() {
         }}
         onDelete={(w) => void handleDelete(w)}
         onReplacePhoto={(w) => void handleReplacePhoto(w)}
+      />
+
+      <UploadModal
+        visible={uploadVisible}
+        user={user}
+        authLoading={authLoading}
+        appleAvailable={appleAvailable}
+        theme={theme}
+        onClose={() => setUploadVisible(false)}
+        onSignIn={() => void handleGoogleSignIn()}
+        onSignInApple={() => void handleAppleSignIn()}
+        onUploadSuccess={(created) => {
+          setWallpapers((prev) => {
+            const next = [created, ...prev.filter((w) => w.id !== created.id)];
+            prefetchTopPreviews(next);
+            void AsyncStorage.setItem(FEED_CACHE_KEY, JSON.stringify(next.slice(0, 30))).catch(
+              () => {},
+            );
+            return next;
+          });
+          setOwnWallpapers((prev) => [created, ...prev.filter((w) => w.id !== created.id)]);
+          setFilters(DEFAULT_FILTERS);
+          setNavHidden(false);
+          galleryListRef.current?.scrollToOffset({ offset: 0, animated: false });
+          showToast(`Published "${created.title}" in full quality`);
+        }}
+        onOwnUploadsChanged={() => {
+          void loadOwnWallpapers();
+        }}
       />
 
       {/* Toast positioned cleanly above the Liquid Glass dock */}
