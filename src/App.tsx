@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import type { WallpaperFilterState, WallpaperItem } from './types/wallpaper';
 import {
@@ -12,6 +12,7 @@ import {
   fetchPublicWallpapers,
   fetchUserFavoriteIds,
   fetchUserOwnWallpapers,
+  getWallpaperPreviewUrl,
   incrementWallpaperDownloadsInFirestore,
   replaceWallpaperImageRecord,
   signInWithGoogle,
@@ -30,6 +31,8 @@ import { UploadModal } from './components/UploadModal';
 
 const THEME_STORAGE_KEY = 'freewalls-theme';
 const GUEST_FAVORITES_STORAGE_KEY = 'freewalls-guest-favorites';
+const FEED_CACHE_KEY = 'freewalls-web-feed-cache-v1';
+const prefetchedPreviewUrls = new Set<string>();
 
 const DEFAULT_FILTERS: WallpaperFilterState = {
   searchQuery: '',
@@ -58,6 +61,50 @@ function readGuestFavorites(): string[] {
   }
 }
 
+function readCachedFeed(): WallpaperItem[] {
+  try {
+    const raw = localStorage.getItem(FEED_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is WallpaperItem =>
+          typeof item === 'object' &&
+          item !== null &&
+          typeof item.id === 'string' &&
+          typeof item.title === 'string' &&
+          typeof item.imageUrl === 'string' &&
+          typeof item.uploaderName === 'string' &&
+          typeof item.deviceModel === 'string',
+      )
+      .slice(0, 30);
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedFeed(items: WallpaperItem[]): void {
+  try {
+    localStorage.setItem(FEED_CACHE_KEY, JSON.stringify(items.slice(0, 30)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function prefetchTopPreviews(items: WallpaperItem[]): void {
+  if (typeof window === 'undefined' || typeof Image === 'undefined') return;
+  for (const item of items.slice(0, 6)) {
+    const url = getWallpaperPreviewUrl(item);
+    if (!url || prefetchedPreviewUrls.has(url)) continue;
+    prefetchedPreviewUrls.add(url);
+    const img = new Image();
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+    img.src = url;
+  }
+}
+
 function FreeWallsApp() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -65,11 +112,17 @@ function FreeWallsApp() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [isDark, setIsDark] = useState<boolean>(readInitialTheme);
-  const [firestoreWallpapers, setFirestoreWallpapers] = useState<WallpaperItem[]>([]);
+  const [firestoreWallpapers, setFirestoreWallpapers] = useState<WallpaperItem[]>(readCachedFeed);
   const [ownWallpapers, setOwnWallpapers] = useState<WallpaperItem[]>([]);
-  const [loadingWallpapers, setLoadingWallpapers] = useState(true);
+  const [loadingWallpapers, setLoadingWallpapers] = useState<boolean>(
+    () => firestoreWallpapers.length === 0,
+  );
 
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => new Set(readGuestFavorites()));
+  const userRef = useRef<User | null>(user);
+  userRef.current = user;
+  const favoriteIdsRef = useRef<Set<string>>(favoriteIds);
+  favoriteIdsRef.current = favoriteIds;
   const [filters, setFilters] = useState<WallpaperFilterState>(DEFAULT_FILTERS);
 
   const [selectedWallpaperId, setSelectedWallpaperId] = useState<string | null>(null);
@@ -107,13 +160,21 @@ function FreeWallsApp() {
     return unsubscribe;
   }, []);
 
-  // Load community wallpapers from Firestore on mount
+  // Load community wallpapers from Firestore on mount (while keeping cached feed visible immediately)
   useEffect(() => {
     let active = true;
-    setLoadingWallpapers(true);
+    if (firestoreWallpapers.length > 0) {
+      prefetchTopPreviews(firestoreWallpapers);
+    } else {
+      setLoadingWallpapers(true);
+    }
+
     fetchPublicWallpapers()
       .then((items) => {
-        if (active) setFirestoreWallpapers(items);
+        if (!active) return;
+        setFirestoreWallpapers(items);
+        prefetchTopPreviews(items);
+        writeCachedFeed(items);
       })
       .catch((err) => {
         console.error('Could not load community wallpapers:', err);
@@ -124,6 +185,7 @@ function FreeWallsApp() {
     return () => {
       active = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const loadOwnWallpapers = useCallback(
@@ -223,126 +285,148 @@ function FreeWallsApp() {
     showNotice('Signed out');
   };
 
-  const handleToggleFavorite = async (wallpaper: WallpaperItem) => {
-    const currentlyFavorited = favoriteIds.has(wallpaper.id);
-    const delta = currentlyFavorited ? -1 : 1;
+  const handleToggleFavorite = useCallback(
+    async (wallpaper: WallpaperItem) => {
+      const currentFavorites = favoriteIdsRef.current;
+      const currentUser = userRef.current;
+      const currentlyFavorited = currentFavorites.has(wallpaper.id);
+      const delta = currentlyFavorited ? -1 : 1;
 
-    // Optimistic update
-    const nextFavorites = new Set(favoriteIds);
-    if (currentlyFavorited) {
-      nextFavorites.delete(wallpaper.id);
-    } else {
-      nextFavorites.add(wallpaper.id);
-    }
-    setFavoriteIds(nextFavorites);
-
-    setFirestoreWallpapers((prev) =>
-      prev.map((item) =>
-        item.id === wallpaper.id
-          ? { ...item, favoritesCount: Math.max(0, item.favoritesCount + delta) }
-          : item,
-      ),
-    );
-    setOwnWallpapers((prev) =>
-      prev.map((item) =>
-        item.id === wallpaper.id
-          ? { ...item, favoritesCount: Math.max(0, item.favoritesCount + delta) }
-          : item,
-      ),
-    );
-
-    if (!user) {
-      try {
-        localStorage.setItem(GUEST_FAVORITES_STORAGE_KEY, JSON.stringify(Array.from(nextFavorites)));
-      } catch {
-        // ignore storage errors
+      // Optimistic update
+      const nextFavorites = new Set(currentFavorites);
+      if (currentlyFavorited) {
+        nextFavorites.delete(wallpaper.id);
+      } else {
+        nextFavorites.add(wallpaper.id);
       }
-      showNotice(
-        currentlyFavorited
-          ? 'Removed from favorites'
-          : 'Saved to favorites (sign in with Google to sync across devices)',
-      );
-      return;
-    }
+      setFavoriteIds(nextFavorites);
 
-    try {
-      await toggleFavoriteInFirestore(user, wallpaper, currentlyFavorited);
-      showNotice(currentlyFavorited ? 'Removed from favorites' : 'Saved to favorites');
-    } catch (err) {
-      console.error('Failed to sync favorite:', err);
-      // Roll back optimistic state on failure
-      setFavoriteIds(favoriteIds);
       setFirestoreWallpapers((prev) =>
         prev.map((item) =>
           item.id === wallpaper.id
-            ? { ...item, favoritesCount: Math.max(0, item.favoritesCount - delta) }
+            ? { ...item, favoritesCount: Math.max(0, item.favoritesCount + delta) }
             : item,
         ),
       );
       setOwnWallpapers((prev) =>
         prev.map((item) =>
           item.id === wallpaper.id
-            ? { ...item, favoritesCount: Math.max(0, item.favoritesCount - delta) }
+            ? { ...item, favoritesCount: Math.max(0, item.favoritesCount + delta) }
             : item,
         ),
       );
-      showNotice('Could not update favorite right now. Please try again.');
-    }
-  };
 
-  const handleTrackDownload = (wallpaper: WallpaperItem) => {
-    setFirestoreWallpapers((prev) =>
-      prev.map((item) =>
-        item.id === wallpaper.id
-          ? { ...item, downloadsCount: item.downloadsCount + 1 }
-          : item,
-      ),
-    );
-    setOwnWallpapers((prev) =>
-      prev.map((item) =>
-        item.id === wallpaper.id
-          ? { ...item, downloadsCount: item.downloadsCount + 1 }
-          : item,
-      ),
-    );
-    if (user) {
-      void incrementWallpaperDownloadsInFirestore(wallpaper.id).catch((err) => {
-        console.error('Could not increment download count:', err);
-      });
-    }
-    showNotice(`Downloading full-resolution "${wallpaper.title}"`);
-  };
+      if (!currentUser) {
+        try {
+          localStorage.setItem(
+            GUEST_FAVORITES_STORAGE_KEY,
+            JSON.stringify(Array.from(nextFavorites)),
+          );
+        } catch {
+          // ignore storage errors
+        }
+        showNotice(
+          currentlyFavorited
+            ? 'Removed from favorites'
+            : 'Saved to favorites (sign in with Google to sync across devices)',
+        );
+        return;
+      }
 
-  const handleDeleteWallpaper = async (wallpaper: WallpaperItem) => {
-    if (!user || wallpaper.source !== 'firestore' || wallpaper.uploaderUid !== user.uid) {
-      return;
-    }
-    setDeletingId(wallpaper.id);
-    try {
-      await deleteWallpaperInFirestore(wallpaper.id, wallpaper.imageUrl, wallpaper.thumbnailUrl);
-      setFirestoreWallpapers((prev) => prev.filter((item) => item.id !== wallpaper.id));
-      setOwnWallpapers((prev) => prev.filter((item) => item.id !== wallpaper.id));
-      setSelectedWallpaperId(null);
-      showNotice('Wallpaper deleted');
-    } catch (err) {
-      console.error('Could not delete wallpaper:', err);
-      showNotice('Unable to delete wallpaper. Please try again.');
-    } finally {
-      setDeletingId(null);
-    }
-  };
+      try {
+        await toggleFavoriteInFirestore(currentUser, wallpaper, currentlyFavorited);
+        showNotice(currentlyFavorited ? 'Removed from favorites' : 'Saved to favorites');
+      } catch (err) {
+        console.error('Failed to sync favorite:', err);
+        // Roll back optimistic state on failure
+        setFavoriteIds(currentFavorites);
+        setFirestoreWallpapers((prev) =>
+          prev.map((item) =>
+            item.id === wallpaper.id
+              ? { ...item, favoritesCount: Math.max(0, item.favoritesCount - delta) }
+              : item,
+          ),
+        );
+        setOwnWallpapers((prev) =>
+          prev.map((item) =>
+            item.id === wallpaper.id
+              ? { ...item, favoritesCount: Math.max(0, item.favoritesCount - delta) }
+              : item,
+          ),
+        );
+        showNotice('Could not update favorite right now. Please try again.');
+      }
+    },
+    [showNotice],
+  );
 
-  const handleOpenDetailOrStatus = (item: WallpaperItem) => {
-    if (item.status === 'processing') {
-      showNotice('Processing your wallpaper...');
-      return;
-    }
-    if (item.status === 'failed') {
-      showNotice(item.processingError || 'Processing failed for this upload.');
-      return;
-    }
-    setSelectedWallpaperId(item.id);
-  };
+  const handleTrackDownload = useCallback(
+    (wallpaper: WallpaperItem) => {
+      setFirestoreWallpapers((prev) =>
+        prev.map((item) =>
+          item.id === wallpaper.id
+            ? { ...item, downloadsCount: item.downloadsCount + 1 }
+            : item,
+        ),
+      );
+      setOwnWallpapers((prev) =>
+        prev.map((item) =>
+          item.id === wallpaper.id
+            ? { ...item, downloadsCount: item.downloadsCount + 1 }
+            : item,
+        ),
+      );
+      if (userRef.current) {
+        void incrementWallpaperDownloadsInFirestore(wallpaper.id).catch((err) => {
+          console.error('Could not increment download count:', err);
+        });
+      }
+      showNotice(`Downloading full-resolution "${wallpaper.title}"`);
+    },
+    [showNotice],
+  );
+
+  const handleDeleteWallpaper = useCallback(
+    async (wallpaper: WallpaperItem) => {
+      const currentUser = userRef.current;
+      if (!currentUser || wallpaper.source !== 'firestore' || wallpaper.uploaderUid !== currentUser.uid) {
+        return;
+      }
+      setDeletingId(wallpaper.id);
+      try {
+        await deleteWallpaperInFirestore(wallpaper.id, wallpaper.imageUrl, wallpaper.thumbnailUrl);
+        setFirestoreWallpapers((prev) => {
+          const next = prev.filter((item) => item.id !== wallpaper.id);
+          writeCachedFeed(next);
+          return next;
+        });
+        setOwnWallpapers((prev) => prev.filter((item) => item.id !== wallpaper.id));
+        setSelectedWallpaperId(null);
+        showNotice('Wallpaper deleted');
+      } catch (err) {
+        console.error('Could not delete wallpaper:', err);
+        showNotice('Unable to delete wallpaper. Please try again.');
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [showNotice],
+  );
+
+  const handleOpenDetailOrStatus = useCallback(
+    (item: WallpaperItem) => {
+      if (item.status === 'processing') {
+        showNotice('Processing your wallpaper...');
+        return;
+      }
+      if (item.status === 'failed') {
+        showNotice(item.processingError || 'Processing failed for this upload.');
+        return;
+      }
+      setSelectedWallpaperId(item.id);
+    },
+    [showNotice],
+  );
 
   const handleReplacePhoto = async (wallpaper: WallpaperItem, file: File) => {
     if (!user || wallpaper.source !== 'firestore' || wallpaper.uploaderUid !== user.uid) {
@@ -392,7 +476,11 @@ function FreeWallsApp() {
               }
             : item,
         );
-      setFirestoreWallpapers(applyReplaced);
+      setFirestoreWallpapers((prev) => {
+        const next = applyReplaced(prev);
+        writeCachedFeed(next);
+        return next;
+      });
       setOwnWallpapers(applyReplaced);
       showNotice('Photo replaced and location metadata stripped');
     } catch (err) {
@@ -403,7 +491,11 @@ function FreeWallsApp() {
   };
 
   const handleUploadSuccess = (newWallpaper: WallpaperItem) => {
-    setFirestoreWallpapers((prev) => [newWallpaper, ...prev]);
+    setFirestoreWallpapers((prev) => {
+      const next = [newWallpaper, ...prev];
+      writeCachedFeed(next);
+      return next;
+    });
     setOwnWallpapers((prev) => [newWallpaper, ...prev.filter((w) => w.id !== newWallpaper.id)]);
     showNotice(`Published "${newWallpaper.title}" in full quality`);
   };
@@ -417,12 +509,27 @@ function FreeWallsApp() {
     setFilters((prev) => ({ ...prev, ...patch }));
   };
 
-  const clearFilters = () => {
+  const clearFilters = useCallback(() => {
     setFilters((prev) => ({
       ...DEFAULT_FILTERS,
       tab: prev.tab,
     }));
-  };
+  }, []);
+
+  const handleOpenUpload = useCallback(() => setUploadOpen(true), []);
+  const handleSwitchToExplore = useCallback(() => setFilters(DEFAULT_FILTERS), []);
+  const handleToggleFavoriteSync = useCallback(
+    (item: WallpaperItem) => {
+      void handleToggleFavorite(item);
+    },
+    [handleToggleFavorite],
+  );
+  const handleDeleteFailedSync = useCallback(
+    (item: WallpaperItem) => {
+      void handleDeleteWallpaper(item);
+    },
+    [handleDeleteWallpaper],
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAFAFA] text-[#111113] dark:bg-[#09090B] dark:text-[#F4F4F5] transition-colors duration-200">
@@ -470,12 +577,12 @@ function FreeWallsApp() {
           activeTab={filters.tab}
           favoriteIds={favoriteIds}
           onOpenDetail={handleOpenDetailOrStatus}
-          onToggleFavorite={(item) => void handleToggleFavorite(item)}
+          onToggleFavorite={handleToggleFavoriteSync}
           onTrackDownload={handleTrackDownload}
-          onDeleteFailed={(item) => void handleDeleteWallpaper(item)}
+          onDeleteFailed={handleDeleteFailedSync}
           onClearFilters={clearFilters}
-          onOpenUpload={() => setUploadOpen(true)}
-          onSwitchToExplore={() => setFilters(DEFAULT_FILTERS)}
+          onOpenUpload={handleOpenUpload}
+          onSwitchToExplore={handleSwitchToExplore}
         />
       </main>
 

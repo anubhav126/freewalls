@@ -1,6 +1,23 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Heart, Search, Upload } from 'lucide-react';
 import type { GalleryTab, WallpaperItem } from '../types/wallpaper';
 import { WallpaperCard } from './WallpaperCard';
+
+const INITIAL_VISIBLE_COUNT = 18;
+const LOAD_MORE_STEP = 18;
+
+interface MasonryBlock {
+  key: string;
+  startIndex: number;
+  columns: WallpaperItem[][];
+}
+
+function getColumnCount(): number {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 3;
+  if (window.matchMedia('(min-width: 1024px)').matches) return 3;
+  if (window.matchMedia('(min-width: 640px)').matches) return 2;
+  return 1;
+}
 
 interface WallpaperGridProps {
   wallpapers: WallpaperItem[];
@@ -31,6 +48,88 @@ export function WallpaperGrid({
   onOpenUpload,
   onSwitchToExplore,
 }: WallpaperGridProps) {
+  const [columnCount, setColumnCount] = useState<number>(getColumnCount);
+  const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_COUNT);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const lgQuery = window.matchMedia('(min-width: 1024px)');
+    const smQuery = window.matchMedia('(min-width: 640px)');
+    const update = () => {
+      setColumnCount(lgQuery.matches ? 3 : smQuery.matches ? 2 : 1);
+    };
+    update();
+    lgQuery.addEventListener('change', update);
+    smQuery.addEventListener('change', update);
+    return () => {
+      lgQuery.removeEventListener('change', update);
+      smQuery.removeEventListener('change', update);
+    };
+  }, []);
+
+  const listSignature = `${activeTab}:${wallpapers.length}:${wallpapers[0]?.id ?? ''}`;
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_COUNT);
+  }, [listSignature]);
+
+  const hasMore = visibleCount < wallpapers.length;
+
+  useEffect(() => {
+    const sentinel = loadMoreRef.current;
+    if (!sentinel || !hasMore || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((prev) => Math.min(wallpapers.length, prev + LOAD_MORE_STEP));
+        }
+      },
+      { rootMargin: '600px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, wallpapers.length]);
+
+  const renderedWallpapers = useMemo(
+    () => wallpapers.slice(0, visibleCount),
+    [wallpapers, visibleCount],
+  );
+
+  // Chunk into balanced masonry blocks so off-screen blocks skip layout/paint and top cards stay in row order
+  const masonryBlocks = useMemo(() => {
+    const blockSize = columnCount === 3 ? 9 : 6;
+    const blocks: MasonryBlock[] = [];
+
+    for (let i = 0; i < renderedWallpapers.length; i += blockSize) {
+      const slice = renderedWallpapers.slice(i, i + blockSize);
+      const columns: WallpaperItem[][] = Array.from({ length: columnCount }, () => []);
+      const heights = new Array<number>(columnCount).fill(0);
+
+      for (const item of slice) {
+        const rawRatio = item.width > 0 && item.height > 0 ? item.width / item.height : 0.75;
+        const clampedRatio = Math.max(0.62, Math.min(1.5, rawRatio));
+        const weight = 1 / clampedRatio + 0.32;
+
+        let shortestCol = 0;
+        for (let c = 1; c < columnCount; c++) {
+          if (heights[c] < heights[shortestCol]) {
+            shortestCol = c;
+          }
+        }
+        columns[shortestCol].push(item);
+        heights[shortestCol] += weight;
+      }
+
+      blocks.push({
+        key: slice.map((w) => w.id).join('-'),
+        startIndex: i,
+        columns,
+      });
+    }
+
+    return blocks;
+  }, [renderedWallpapers, columnCount]);
+
   if (loading && wallpapers.length === 0) {
     return (
       <section
@@ -148,21 +247,42 @@ export function WallpaperGrid({
       aria-label="Wallpaper gallery"
       className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-16"
     >
-      <div
-        data-testid="wallpaper-grid"
-        className="columns-1 sm:columns-2 lg:columns-3 gap-6"
-      >
-        {wallpapers.map((wallpaper) => (
-          <WallpaperCard
-            key={wallpaper.id}
-            wallpaper={wallpaper}
-            isFavorited={favoriteIds.has(wallpaper.id)}
-            onOpenDetail={onOpenDetail}
-            onToggleFavorite={onToggleFavorite}
-            onTrackDownload={onTrackDownload}
-            onDeleteFailed={onDeleteFailed}
-          />
+      <div data-testid="wallpaper-grid" className="space-y-0">
+        {masonryBlocks.map((block) => (
+          <div
+            key={block.key}
+            style={
+              block.startIndex > 0
+                ? { contentVisibility: 'auto', containIntrinsicSize: '1px 900px' }
+                : undefined
+            }
+            className={
+              columnCount === 3
+                ? 'grid grid-cols-3 gap-6 items-start'
+                : columnCount === 2
+                  ? 'grid grid-cols-2 gap-6 items-start'
+                  : 'grid grid-cols-1 gap-6 items-start'
+            }
+          >
+            {block.columns.map((colItems, colIdx) => (
+              <div key={colIdx} className="min-w-0">
+                {colItems.map((wallpaper) => (
+                  <WallpaperCard
+                    key={wallpaper.id}
+                    wallpaper={wallpaper}
+                    isFavorited={favoriteIds.has(wallpaper.id)}
+                    priority={block.startIndex === 0 ? 'high' : 'normal'}
+                    onOpenDetail={onOpenDetail}
+                    onToggleFavorite={onToggleFavorite}
+                    onTrackDownload={onTrackDownload}
+                    onDeleteFailed={onDeleteFailed}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
         ))}
+        {hasMore && <div ref={loadMoreRef} aria-hidden="true" className="h-12" />}
       </div>
     </section>
   );

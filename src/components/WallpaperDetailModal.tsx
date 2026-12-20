@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { WallpaperItem } from '../types/wallpaper';
+import { getWallpaperPreviewUrl } from '../lib/firebase';
 import {
   buildDownloadFilename,
   buildDownloadUrl,
@@ -52,6 +53,7 @@ export function WallpaperDetailModal({
   onDelete,
   onReplacePhoto,
 }: WallpaperDetailModalProps) {
+  const [useFallback, setUseFallback] = useState(false);
   const [imgError, setImgError] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -60,6 +62,7 @@ export function WallpaperDetailModal({
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    setUseFallback(false);
     setImgError(false);
     setConfirmDelete(false);
     setPreviewOpen(false);
@@ -84,7 +87,16 @@ export function WallpaperDetailModal({
 
   if (!wallpaper) return null;
 
-  const previewSrc = wallpaper.thumbnailUrl || wallpaper.imageUrl;
+  const primaryPreviewSrc = getWallpaperPreviewUrl(wallpaper);
+  const previewSrc = useFallback ? wallpaper.imageUrl : primaryPreviewSrc;
+
+  const handleImageError = () => {
+    if (!useFallback && wallpaper.imageUrl && primaryPreviewSrc !== wallpaper.imageUrl) {
+      setUseFallback(true);
+      return;
+    }
+    setImgError(true);
+  };
   const now = new Date();
   const lockDate = new Intl.DateTimeFormat('en-US', {
     weekday: 'long',
@@ -143,8 +155,10 @@ export function WallpaperDetailModal({
               <img
                 src={previewSrc}
                 alt={`${wallpaper.title} — shot on ${wallpaper.deviceModel} by ${wallpaper.uploaderName}`}
+                decoding="async"
+                fetchPriority="high"
                 referrerPolicy="no-referrer"
-                onError={() => setImgError(true)}
+                onError={handleImageError}
                 onClick={() => setPreviewOpen(true)}
                 className="max-w-full max-h-[65vh] lg:max-h-[82vh] w-auto h-auto object-contain rounded-lg cursor-zoom-in"
               />
@@ -495,6 +509,9 @@ export function WallpaperDetailModal({
             <img
               src={previewSrc}
               alt={wallpaper.title}
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={handleImageError}
               className="w-full h-full object-cover"
             />
 

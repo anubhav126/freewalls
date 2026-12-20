@@ -1,37 +1,59 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowDown, Heart, ImageOff, Loader2, Trash2 } from 'lucide-react';
 import type { WallpaperItem } from '../types/wallpaper';
+import { getWallpaperPreviewUrl } from '../lib/firebase';
 import { buildDownloadFilename, buildDownloadUrl } from '../utils/wallpaperFilters';
 import { downloadWallpaperFile } from '../utils/wallpaperDownload';
 
 interface WallpaperCardProps {
   wallpaper: WallpaperItem;
   isFavorited: boolean;
+  priority?: 'high' | 'normal';
   onOpenDetail: (wallpaper: WallpaperItem) => void;
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
   onTrackDownload: (wallpaper: WallpaperItem) => void;
   onDeleteFailed?: (wallpaper: WallpaperItem) => void;
 }
 
-export function WallpaperCard({
+export const WallpaperCard = memo(function WallpaperCard({
   wallpaper,
   isFavorited,
+  priority = 'normal',
   onOpenDetail,
   onToggleFavorite,
   onTrackDownload,
   onDeleteFailed,
 }: WallpaperCardProps) {
+  const [useFallback, setUseFallback] = useState(false);
   const [imgError, setImgError] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   const isProcessing = wallpaper.status === 'processing';
   const isFailed = wallpaper.status === 'failed';
-  const displaySrc = wallpaper.thumbnailUrl || wallpaper.imageUrl;
+  const primarySrc = getWallpaperPreviewUrl(wallpaper);
+  const displaySrc = useFallback ? wallpaper.imageUrl : primarySrc;
 
   useEffect(() => {
+    setUseFallback(false);
     setImgError(false);
     setImgLoaded(false);
+  }, [wallpaper.id, wallpaper.thumbnailUrl, wallpaper.imageUrl]);
+
+  useEffect(() => {
+    if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+      setImgLoaded(true);
+    }
   }, [displaySrc]);
+
+  const handleImageError = () => {
+    if (!useFallback && wallpaper.imageUrl && primarySrc !== wallpaper.imageUrl) {
+      setUseFallback(true);
+      setImgLoaded(false);
+      return;
+    }
+    setImgError(true);
+  };
 
   const downloadUrl = buildDownloadUrl(wallpaper);
   const downloadFilename = buildDownloadFilename(
@@ -92,13 +114,15 @@ export function WallpaperCard({
                 />
               )}
               <img
+                ref={imgRef}
                 src={displaySrc}
                 alt={`${wallpaper.title} by ${wallpaper.uploaderName}`}
-                loading="lazy"
+                loading={priority === 'high' ? 'eager' : 'lazy'}
+                fetchPriority={priority === 'high' ? 'high' : 'auto'}
                 decoding="async"
                 referrerPolicy="no-referrer"
                 onLoad={() => setImgLoaded(true)}
-                onError={() => setImgError(true)}
+                onError={handleImageError}
                 className={`w-full h-full object-cover transition-all duration-300 ease-out group-hover:scale-[1.02] ${
                   imgLoaded ? 'opacity-100' : 'opacity-0'
                 }`}
@@ -186,4 +210,4 @@ export function WallpaperCard({
       </div>
     </article>
   );
-}
+});
