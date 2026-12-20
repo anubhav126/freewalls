@@ -167,7 +167,7 @@ export async function signOutUser(): Promise<void> {
   await signOut(auth);
 }
 
-const API_BASE_URL = (
+export const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_BASE_URL || 'https://freewalls.vercel.app'
 ).replace(/\/+$/, '');
 

@@ -13,17 +13,16 @@ This folder contains the native **Expo (React Native + TypeScript)** iOS app for
    ```
 3. Scan the QR code with your iPhone Camera app to open **Free Walls** in Expo Go.
 
-## 2. Enable Google Sign-In on iOS
+## 2. Enable Google Sign-In in Expo Go (no Apple Developer account needed)
 
-1. Copy `.env.example` to `.env`:
-   ```bash
-   cp .env.example .env
+Expo Go uses `exp://` callback URLs, which Google OAuth rejects directly. To work around this without needing an iOS standalone build or paid Apple Developer account, the mobile app routes Google Sign-In through your deployed Vercel endpoint (`/api/mobile-auth`):
+
+1. Deploy this repository to Vercel (`https://freewalls.vercel.app`) so `/api/mobile-auth` is live.
+2. In **Google Cloud Console → APIs & Services → Credentials** (project `gen-lang-client-0290408139`), open your **Web application** OAuth 2.0 Client ID (`22767603645-sr64lagk462d8bu2uq908oqf6h88fnt9.apps.googleusercontent.com`) and add this URL under **Authorized redirect URIs**:
    ```
-2. In **Google Cloud Console → APIs & Services → Credentials** (project `gen-lang-client-0290408139`), click **Create Credentials → OAuth client ID → iOS**, enter Bundle ID `com.freewalls.app`, and paste the generated iOS Client ID into `mobile/.env`:
-   ```env
-   EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID=your-ios-client-id.apps.googleusercontent.com
+   https://freewalls.vercel.app/api/mobile-auth
    ```
-3. Restart `npx expo start -c`.
+3. Run `npx expo start -c` inside `mobile/` and sign in with Google in Expo Go. *(You do not need `mobile/.env` unless you want to override `EXPO_PUBLIC_API_BASE_URL` or add an optional `EXPO_PUBLIC_GEMINI_API_KEY`.)*
 
 ## 3. Build a standalone iOS app / TestFlight from Windows (EAS Build)
 

@@ -23,7 +23,6 @@ import { StatusBar } from 'expo-status-bar';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
-import * as Google from 'expo-auth-session/providers/google';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
@@ -53,14 +52,13 @@ import {
   fetchPublicWallpapers,
   fetchUserFavoriteIds,
   fetchUserOwnWallpapers,
-  FIREBASE_CONFIG,
   incrementWallpaperDownloadsInFirestore,
   replaceWallpaperImageRecord,
   signInWithAppleCredential,
-  signInWithGoogleIdToken,
   signOutUser,
   toggleFavoriteInFirestore,
 } from './src/lib/firebase';
+import { signInWithGoogleInExpo } from './src/lib/googleAuth';
 import { saveWallpaperToPhotos, uploadWallpaperToVercelBlob } from './src/lib/blobUpload';
 import { WallpaperCard } from './src/components/WallpaperCard';
 import { WallpaperDetailModal } from './src/components/WallpaperDetailModal';
@@ -133,11 +131,6 @@ function FreeWallsMobile() {
   const [replacingId, setReplacingId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const [googleRequest, googleResponse, promptGoogleAsync] = Google.useIdTokenAuthRequest({
-    clientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || FIREBASE_CONFIG.webClientId,
-    iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || undefined,
-  });
-
   const showToast = useCallback((message: string) => {
     setToast(message);
   }, []);
@@ -187,36 +180,6 @@ function FreeWallsMobile() {
       setAuthReady(true);
     });
   }, []);
-
-  // Complete Google Sign-In when OAuth response arrives
-  useEffect(() => {
-    if (googleResponse?.type !== 'success') {
-      if (googleResponse?.type === 'error' || googleResponse?.type === 'dismiss') {
-        setAuthLoading(false);
-      }
-      return;
-    }
-    const idToken = googleResponse.params?.id_token;
-    if (!idToken) {
-      setAuthLoading(false);
-      hapticError();
-      showToast('Google sign-in did not return an ID token.');
-      return;
-    }
-
-    signInWithGoogleIdToken(idToken)
-      .then((signedIn) => {
-        hapticSuccess();
-        showToast(`Signed in as ${signedIn.displayName || 'Photographer'}`);
-      })
-      .catch((err) => {
-        hapticError();
-        showToast(err instanceof Error ? err.message : 'Google sign-in failed.');
-      })
-      .finally(() => {
-        setAuthLoading(false);
-      });
-  }, [googleResponse, showToast]);
 
   const loadOwnWallpapers = useCallback(async (uid?: string | null) => {
     const targetUid = uid ?? user?.uid;
@@ -430,14 +393,19 @@ function FreeWallsMobile() {
     showToast('Cleared local favorites');
   };
 
-  const handleGoogleSignIn = () => {
-    if (!googleRequest) {
-      hapticError();
-      showToast('Add EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID in mobile/.env to sign in on iOS.');
-      return;
-    }
+  const handleGoogleSignIn = async () => {
     setAuthLoading(true);
-    void promptGoogleAsync();
+    try {
+      const signedIn = await signInWithGoogleInExpo();
+      if (!signedIn) return;
+      hapticSuccess();
+      showToast(`Signed in as ${signedIn.displayName || 'Photographer'}`);
+    } catch (err) {
+      hapticError();
+      showToast(err instanceof Error ? err.message : 'Google sign-in failed.');
+    } finally {
+      setAuthLoading(false);
+    }
   };
 
   const handleAppleSignIn = async () => {
@@ -492,12 +460,12 @@ function FreeWallsMobile() {
   const handleHeaderSignInPress = () => {
     hapticLight();
     if (!appleAvailable) {
-      handleGoogleSignIn();
+      void handleGoogleSignIn();
       return;
     }
     Alert.alert('Sign in to Free Walls', 'Choose a sign-in method', [
       { text: 'Continue with Apple', onPress: () => void handleAppleSignIn() },
-      { text: 'Continue with Google', onPress: handleGoogleSignIn },
+      { text: 'Continue with Google', onPress: () => void handleGoogleSignIn() },
       { text: 'Cancel', style: 'cancel' },
     ]);
   };
@@ -974,7 +942,7 @@ function FreeWallsMobile() {
           themePreference={themePreference}
           hapticsEnabled={hapticsEnabledState}
           onPullRefresh={() => void loadWallpapers('pull')}
-          onSignIn={handleGoogleSignIn}
+          onSignIn={() => void handleGoogleSignIn()}
           onSignInApple={() => void handleAppleSignIn()}
           onSignOut={() => void handleSignOut()}
           onOpenUpload={() => setUploadVisible(true)}
@@ -1208,7 +1176,7 @@ function FreeWallsMobile() {
         appleAvailable={appleAvailable}
         theme={theme}
         onClose={() => setUploadVisible(false)}
-        onSignIn={handleGoogleSignIn}
+        onSignIn={() => void handleGoogleSignIn()}
         onSignInApple={() => void handleAppleSignIn()}
         onUploadSuccess={(created) => {
           setWallpapers((prev) => [created, ...prev]);
