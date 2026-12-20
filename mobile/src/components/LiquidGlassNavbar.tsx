@@ -25,7 +25,6 @@ interface LiquidGlassNavbarProps {
   hidden: boolean;
   theme: AppTheme;
   onSelectTab: (tab: GalleryTab) => void;
-  onPressUpload: () => void;
 }
 
 const PILL_PADDING = 5;
@@ -38,7 +37,6 @@ export function LiquidGlassNavbar({
   hidden,
   theme,
   onSelectTab,
-  onPressUpload,
 }: LiquidGlassNavbarProps) {
   const insets = useSafeAreaInsets();
   const [reduceTransparency, setReduceTransparency] = useState(false);
@@ -48,7 +46,6 @@ export function LiquidGlassNavbar({
 
   const indicatorX = useRef(new Animated.Value(0)).current;
   const indicatorW = useRef(new Animated.Value(0)).current;
-  const uploadScale = useRef(new Animated.Value(1)).current;
   const hideProgress = useRef(new Animated.Value(hidden ? 1 : 0)).current;
 
   const useNativeGlass = Platform.OS === 'ios' && isLiquidGlassAvailable() && !reduceTransparency;
@@ -123,24 +120,6 @@ export function LiquidGlassNavbar({
     }
   };
 
-  const handleUploadPressIn = () => {
-    Animated.spring(uploadScale, {
-      toValue: 0.92,
-      useNativeDriver: true,
-      tension: 250,
-      friction: 16,
-    }).start();
-  };
-
-  const handleUploadPressOut = () => {
-    Animated.spring(uploadScale, {
-      toValue: 1,
-      useNativeDriver: true,
-      tension: 220,
-      friction: 16,
-    }).start();
-  };
-
   const inactiveColor = theme.isDark
     ? 'rgba(244, 244, 245, 0.78)'
     : 'rgba(9, 9, 11, 0.72)';
@@ -150,7 +129,6 @@ export function LiquidGlassNavbar({
     label: string,
     icon: keyof typeof Ionicons.glyphMap,
     activeIcon: keyof typeof Ionicons.glyphMap,
-    flexWeight: number,
   ) => {
     const active = activeTab === key;
     const showAvatar = key === 'profile' && isSignedIn && Boolean(userPhotoUrl);
@@ -163,7 +141,7 @@ export function LiquidGlassNavbar({
         accessibilityRole="tab"
         accessibilityState={{ selected: active }}
         accessibilityLabel={label}
-        style={[styles.tabButton, { flex: flexWeight }]}
+        style={styles.tabButton}
       >
         <View style={styles.iconWrap}>
           {showAvatar ? (
@@ -219,29 +197,9 @@ export function LiquidGlassNavbar({
         />
       )}
 
-      {/* Left: Explore (flex: 2 balances Favorites + Profile flex: 1 + 1 on right) */}
-      {renderTab('explore', 'Explore', 'compass-outline', 'compass', 2)}
-
-      {/* Center Upload Action */}
-      <Animated.View style={[styles.centerUploadWrap, { transform: [{ scale: uploadScale }] }]}>
-        <Pressable
-          onPress={() => {
-            hapticLight();
-            onPressUpload();
-          }}
-          onPressIn={handleUploadPressIn}
-          onPressOut={handleUploadPressOut}
-          accessibilityRole="button"
-          accessibilityLabel="Upload wallpaper"
-          style={[styles.centerUploadBtn, { backgroundColor: theme.accentBg }]}
-        >
-          <Ionicons name="add" size={24} color={theme.accentText} />
-        </Pressable>
-      </Animated.View>
-
-      {/* Right: Favorites & Profile */}
-      {renderTab('favorites', 'Favorites', 'heart-outline', 'heart', 1)}
-      {renderTab('profile', 'Profile', 'person-outline', 'person', 1)}
+      {renderTab('explore', 'Explore', 'compass-outline', 'compass')}
+      {renderTab('favorites', 'Favorites', 'heart-outline', 'heart')}
+      {renderTab('profile', 'Profile', 'person-outline', 'person')}
     </View>
   );
 
@@ -350,6 +308,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   tabButton: {
+    flex: 1,
     height: '100%',
     minWidth: 44,
     minHeight: 44,
@@ -357,19 +316,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 2,
     zIndex: 1,
-  },
-  centerUploadWrap: {
-    marginHorizontal: 4,
-    zIndex: 2,
-  },
-  centerUploadBtn: {
-    width: 50,
-    height: 48,
-    minWidth: 44,
-    minHeight: 44,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   iconWrap: {
     position: 'relative',

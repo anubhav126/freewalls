@@ -34,7 +34,8 @@
       ],
       "expo-asset",
       "expo-font",
-      "expo-apple-authentication"
+      "expo-apple-authentication",
+      "expo-image"
     ],
     "extra": {
       "apiBaseUrl": "https://freewalls.vercel.app"

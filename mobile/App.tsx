@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
+  FlatList,
   Image,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -20,6 +22,7 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import { Image as ExpoImage } from 'expo-image';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
@@ -52,6 +55,7 @@ import {
   fetchPublicWallpapers,
   fetchUserFavoriteIds,
   fetchUserOwnWallpapers,
+  getWallpaperPreviewUrl,
   incrementWallpaperDownloadsInFirestore,
   replaceWallpaperImageRecord,
   signInWithAppleCredential,
@@ -62,7 +66,6 @@ import { signInWithGoogleInExpo } from './src/lib/googleAuth';
 import { saveWallpaperToPhotos, uploadWallpaperToVercelBlob } from './src/lib/blobUpload';
 import { WallpaperCard } from './src/components/WallpaperCard';
 import { WallpaperDetailModal } from './src/components/WallpaperDetailModal';
-import { UploadModal } from './src/components/UploadModal';
 import { SortFilterSheet } from './src/components/SortFilterSheet';
 import { LiquidGlassNavbar, NAVBAR_HEIGHT } from './src/components/LiquidGlassNavbar';
 import { ProfileView } from './src/components/ProfileView';
@@ -74,7 +77,26 @@ WebBrowser.maybeCompleteAuthSession();
 const THEME_STORAGE_KEY = 'freewalls-mobile-theme';
 const HAPTICS_STORAGE_KEY = 'freewalls-mobile-haptics';
 const GUEST_FAVORITES_KEY = 'freewalls-mobile-guest-favorites';
+const FEED_CACHE_KEY = 'freewalls-mobile-feed-cache-v1';
 const HEADER_HEIGHT = 64;
+const MASONRY_BLOCK_SIZE = 6;
+
+interface MasonryBlock {
+  key: string;
+  startIndex: number;
+  left: WallpaperItem[];
+  right: WallpaperItem[];
+}
+
+function prefetchTopPreviews(items: WallpaperItem[]) {
+  const urls = items
+    .slice(0, 6)
+    .map((item) => getWallpaperPreviewUrl(item))
+    .filter((u): u is string => Boolean(u && u.startsWith('http')));
+  if (urls.length > 0) {
+    void ExpoImage.prefetch(urls, 'memory-disk').catch(() => {});
+  }
+}
 
 const DEFAULT_FILTERS: WallpaperFilterState = {
   searchQuery: '',
@@ -117,15 +139,17 @@ function FreeWallsMobile() {
 
   const [navHidden, setNavHidden] = useState(false);
   const headerCollapseAnim = useRef(new Animated.Value(0)).current;
-  const galleryScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const galleryListRef = useRef<FlatList<MasonryBlock>>(null);
   const lastScrollYRef = useRef(0);
   const scrollAnchorRef = useRef<{ y: number; dir: 'up' | 'down' | 'none' }>({
     y: 0,
     dir: 'none',
   });
+  const userRef = useRef<User | null>(user);
+  userRef.current = user;
+  const hasCachedFeedRef = useRef(false);
 
   const [selectedWallpaperId, setSelectedWallpaperId] = useState<string | null>(null);
-  const [uploadVisible, setUploadVisible] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [replacingId, setReplacingId] = useState<string | null>(null);
@@ -181,45 +205,60 @@ function FreeWallsMobile() {
     });
   }, []);
 
-  const loadOwnWallpapers = useCallback(async (uid?: string | null) => {
-    const targetUid = uid ?? user?.uid;
-    if (!targetUid) {
-      setOwnWallpapers([]);
-      return;
-    }
-    try {
-      const items = await fetchUserOwnWallpapers(targetUid);
-      setOwnWallpapers(items);
-    } catch {
-      // Best-effort refresh for processing/failed status visibility
-    }
-  }, [user?.uid]);
-
   const loadWallpapers = useCallback(
     async (mode: 'initial' | 'pull' = 'initial') => {
-      if (mode === 'pull') setPullRefreshing(true);
-      else setLoading(true);
+      if (mode === 'pull') {
+        setPullRefreshing(true);
+      } else if (!hasCachedFeedRef.current) {
+        setLoading(true);
+      }
       try {
+        const currentUser = userRef.current;
         const [items, own] = await Promise.all([
           fetchPublicWallpapers(),
-          user ? fetchUserOwnWallpapers(user.uid).catch(() => null) : Promise.resolve(null),
+          currentUser ? fetchUserOwnWallpapers(currentUser.uid).catch(() => null) : Promise.resolve(null),
         ]);
+        hasCachedFeedRef.current = true;
         setWallpapers(items);
         if (own) setOwnWallpapers(own);
+        prefetchTopPreviews(items);
+        void AsyncStorage.setItem(FEED_CACHE_KEY, JSON.stringify(items.slice(0, 30))).catch(
+          () => {},
+        );
         if (mode !== 'initial') hapticSuccess();
       } catch {
-        hapticError();
-        showToast('Could not load wallpapers. Pull to refresh.');
+        if (!hasCachedFeedRef.current) {
+          hapticError();
+          showToast('Could not load wallpapers. Pull to refresh.');
+        }
       } finally {
         setLoading(false);
         setPullRefreshing(false);
       }
     },
-    [showToast, user],
+    [showToast],
   );
 
+  // Hydrate cached feed immediately on launch while fetching fresh catalog in parallel
   useEffect(() => {
-    void loadWallpapers();
+    let active = true;
+    AsyncStorage.getItem(FEED_CACHE_KEY)
+      .then((raw) => {
+        if (!active || !raw || hasCachedFeedRef.current) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          hasCachedFeedRef.current = true;
+          setWallpapers(parsed as WallpaperItem[]);
+          setLoading(false);
+          prefetchTopPreviews(parsed as WallpaperItem[]);
+        }
+      })
+      .catch(() => {});
+
+    void loadWallpapers('initial');
+    return () => {
+      active = false;
+    };
   }, [loadWallpapers]);
 
   // Sync favorites from Firestore (signed-in) or AsyncStorage (guest)
@@ -283,28 +322,38 @@ function FreeWallsMobile() {
     [wallpapers, effectiveFilters, favoriteIds, user?.uid],
   );
 
-  // Distribute cards into two balanced masonry columns by clamped aspect ratio
-  const masonryColumns = useMemo(() => {
-    const left: WallpaperItem[] = [];
-    const right: WallpaperItem[] = [];
-    let leftHeight = 0;
-    let rightHeight = 0;
+  // Chunk into balanced 2-column masonry blocks so FlatList virtualizes off-screen images
+  const masonryBlocks = useMemo(() => {
+    const blocks: MasonryBlock[] = [];
+    for (let i = 0; i < visibleWallpapers.length; i += MASONRY_BLOCK_SIZE) {
+      const slice = visibleWallpapers.slice(i, i + MASONRY_BLOCK_SIZE);
+      const left: WallpaperItem[] = [];
+      const right: WallpaperItem[] = [];
+      let leftHeight = 0;
+      let rightHeight = 0;
 
-    for (const item of visibleWallpapers) {
-      const rawRatio = item.width > 0 && item.height > 0 ? item.width / item.height : 0.75;
-      const clampedRatio = Math.max(0.62, Math.min(1.5, rawRatio));
-      const weight = 1 / clampedRatio + 0.32;
+      for (const item of slice) {
+        const rawRatio = item.width > 0 && item.height > 0 ? item.width / item.height : 0.75;
+        const clampedRatio = Math.max(0.62, Math.min(1.5, rawRatio));
+        const weight = 1 / clampedRatio + 0.32;
 
-      if (leftHeight <= rightHeight) {
-        left.push(item);
-        leftHeight += weight;
-      } else {
-        right.push(item);
-        rightHeight += weight;
+        if (leftHeight <= rightHeight) {
+          left.push(item);
+          leftHeight += weight;
+        } else {
+          right.push(item);
+          rightHeight += weight;
+        }
       }
-    }
 
-    return { left, right };
+      blocks.push({
+        key: slice.map((w) => w.id).join('-'),
+        startIndex: i,
+        left,
+        right,
+      });
+    }
+    return blocks;
   }, [visibleWallpapers]);
 
   const hasSheetFilters =
@@ -363,7 +412,7 @@ function FreeWallsMobile() {
     lastScrollYRef.current = 0;
 
     if (tab === filters.tab && tab !== 'profile') {
-      galleryScrollRef.current?.scrollTo({ y: 0, animated: true });
+      galleryListRef.current?.scrollToOffset({ offset: 0, animated: true });
       return;
     }
     setFilters((prev) => ({ ...prev, tab }));
@@ -683,8 +732,6 @@ function FreeWallsMobile() {
   const headerRefreshOffset = insets.top + HEADER_HEIGHT;
 
   const renderFilterHeader = () => {
-    if (!showFilterControls) return null;
-
     return (
       <View style={styles.listHeader}>
         {/* Search Bar + Sort & Filter Button */}
@@ -868,7 +915,7 @@ function FreeWallsMobile() {
             hapticLight();
             setNavHidden(false);
             if (filters.tab !== 'profile') {
-              galleryScrollRef.current?.scrollTo({ y: 0, animated: true });
+              galleryListRef.current?.scrollToOffset({ offset: 0, animated: true });
             }
           }}
           style={styles.brandWrap}
@@ -945,7 +992,6 @@ function FreeWallsMobile() {
           onSignIn={() => void handleGoogleSignIn()}
           onSignInApple={() => void handleAppleSignIn()}
           onSignOut={() => void handleSignOut()}
-          onOpenUpload={() => setUploadVisible(true)}
           onSelectWallpaper={handleSelectMyUpload}
           onToggleFavorite={(w) => void handleToggleFavorite(w)}
           onChangeThemePreference={handleChangeThemePreference}
@@ -1005,8 +1051,10 @@ function FreeWallsMobile() {
           </View>
         </ScrollView>
       ) : (
-        <ScrollView
-          ref={galleryScrollRef}
+        <FlatList
+          ref={galleryListRef}
+          data={masonryBlocks}
+          keyExtractor={(block) => block.key}
           contentContainerStyle={[
             styles.listContent,
             { paddingTop: scrollPaddingTop, paddingBottom: scrollPaddingBottom },
@@ -1017,6 +1065,11 @@ function FreeWallsMobile() {
           keyboardDismissMode="on-drag"
           onScroll={handleFeedScroll}
           scrollEventThrottle={16}
+          initialNumToRender={2}
+          maxToRenderPerBatch={2}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
+          ListHeaderComponent={showFilterControls ? renderFilterHeader() : undefined}
           refreshControl={
             <RefreshControl
               refreshing={pullRefreshing}
@@ -1025,10 +1078,7 @@ function FreeWallsMobile() {
               progressViewOffset={headerRefreshOffset}
             />
           }
-        >
-          {renderFilterHeader()}
-
-          {visibleWallpapers.length === 0 ? (
+          ListEmptyComponent={
             <View style={styles.emptyState}>
               <Ionicons
                 name={isFavoritesEmpty ? 'heart-outline' : 'images-outline'}
@@ -1037,14 +1087,14 @@ function FreeWallsMobile() {
               />
               <Text style={[styles.emptyTitle, { color: theme.text }]}>
                 {wallpapers.length === 0
-                  ? 'No wallpapers uploaded yet'
+                  ? 'No wallpapers available'
                   : isFavoritesEmpty
                     ? 'No favorites yet'
                     : 'No wallpapers match these filters'}
               </Text>
               <Text style={[styles.emptySub, { color: theme.textSubtle }]}>
                 {wallpapers.length === 0
-                  ? 'Be the first to share a full-resolution shot from your iPhone or camera.'
+                  ? 'Pull down or tap Refresh to load the latest wallpapers.'
                   : isFavoritesEmpty
                     ? 'Tap the heart on any wallpaper in Explore to save it here.'
                     : 'Try clearing your search or adjusting your filters.'}
@@ -1053,7 +1103,7 @@ function FreeWallsMobile() {
                 onPress={() => {
                   hapticLight();
                   if (wallpapers.length === 0) {
-                    setUploadVisible(true);
+                    void loadWallpapers('pull');
                   } else if (isFavoritesEmpty) {
                     handleSelectTab('explore');
                   } else {
@@ -1067,21 +1117,23 @@ function FreeWallsMobile() {
               >
                 <Text style={[styles.emptyActionText, { color: theme.accentText }]}>
                   {wallpapers.length === 0
-                    ? 'Upload First Photo'
+                    ? 'Refresh'
                     : isFavoritesEmpty
                       ? 'Browse wallpapers'
                       : 'Reset Filters'}
                 </Text>
               </Pressable>
             </View>
-          ) : (
+          }
+          renderItem={({ item: block }) => (
             <View style={styles.masonryRow}>
               <View style={styles.masonryCol}>
-                {masonryColumns.left.map((item) => (
+                {block.left.map((item) => (
                   <WallpaperCard
                     key={item.id}
                     wallpaper={item}
                     isFavorited={favoriteIds.has(item.id)}
+                    priority={block.startIndex === 0 ? 'high' : 'normal'}
                     theme={theme}
                     onPress={() => setSelectedWallpaperId(item.id)}
                     onToggleFavorite={() => void handleToggleFavorite(item)}
@@ -1089,11 +1141,12 @@ function FreeWallsMobile() {
                 ))}
               </View>
               <View style={styles.masonryCol}>
-                {masonryColumns.right.map((item) => (
+                {block.right.map((item) => (
                   <WallpaperCard
                     key={item.id}
                     wallpaper={item}
                     isFavorited={favoriteIds.has(item.id)}
+                    priority={block.startIndex === 0 ? 'high' : 'normal'}
                     theme={theme}
                     onPress={() => setSelectedWallpaperId(item.id)}
                     onToggleFavorite={() => void handleToggleFavorite(item)}
@@ -1102,10 +1155,10 @@ function FreeWallsMobile() {
               </View>
             </View>
           )}
-        </ScrollView>
+        />
       )}
 
-      {/* Floating Liquid Glass Bottom Navbar (with integrated center + upload action) */}
+      {/* Floating Liquid Glass Bottom Navbar */}
       <LiquidGlassNavbar
         activeTab={filters.tab}
         userPhotoUrl={user?.photoURL ?? null}
@@ -1113,7 +1166,6 @@ function FreeWallsMobile() {
         hidden={navHidden}
         theme={theme}
         onSelectTab={handleSelectTab}
-        onPressUpload={() => setUploadVisible(true)}
       />
 
       <SortFilterSheet
@@ -1167,30 +1219,6 @@ function FreeWallsMobile() {
         }}
         onDelete={(w) => void handleDelete(w)}
         onReplacePhoto={(w) => void handleReplacePhoto(w)}
-      />
-
-      <UploadModal
-        visible={uploadVisible}
-        user={user}
-        authLoading={authLoading}
-        appleAvailable={appleAvailable}
-        theme={theme}
-        onClose={() => setUploadVisible(false)}
-        onSignIn={() => void handleGoogleSignIn()}
-        onSignInApple={() => void handleAppleSignIn()}
-        onUploadSuccess={(created) => {
-          setWallpapers((prev) => [created, ...prev]);
-          setOwnWallpapers((prev) => [created, ...prev.filter((w) => w.id !== created.id)]);
-          showToast(`Published "${created.title}" in full quality`);
-        }}
-        onViewWallpaper={(created) => {
-          setFilters(DEFAULT_FILTERS);
-          setNavHidden(false);
-          setSelectedWallpaperId(created.id);
-        }}
-        onOwnUploadsChanged={() => {
-          void loadOwnWallpapers();
-        }}
       />
 
       {/* Toast positioned cleanly above the Liquid Glass dock */}

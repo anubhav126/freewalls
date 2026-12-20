@@ -36,42 +36,42 @@ export function SplashOverlay({ theme, onFinish }: SplashOverlayProps) {
       Animated.parallel([
         Animated.timing(bracketOpacity, {
           toValue: 1,
-          duration: 360,
+          duration: 210,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
         Animated.spring(bracketScale, {
           toValue: 1,
-          tension: 120,
+          tension: 150,
           friction: 14,
           useNativeDriver: true,
         }),
         Animated.timing(logoOpacity, {
           toValue: 1,
-          duration: 320,
+          duration: 190,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
         Animated.spring(logoScale, {
           toValue: 1,
-          tension: 140,
+          tension: 165,
           friction: 13,
           useNativeDriver: true,
         }),
       ]),
 
       // 2. Wordmark, tagline, and hairline rule reveal
-      Animated.stagger(90, [
+      Animated.stagger(55, [
         Animated.parallel([
           Animated.timing(titleOpacity, {
             toValue: 1,
-            duration: 300,
+            duration: 180,
             easing: Easing.out(Easing.cubic),
             useNativeDriver: true,
           }),
           Animated.timing(titleY, {
             toValue: 0,
-            duration: 320,
+            duration: 190,
             easing: Easing.out(Easing.cubic),
             useNativeDriver: true,
           }),
@@ -79,27 +79,27 @@ export function SplashOverlay({ theme, onFinish }: SplashOverlayProps) {
         Animated.parallel([
           Animated.timing(tagOpacity, {
             toValue: 1,
-            duration: 280,
+            duration: 160,
             easing: Easing.out(Easing.cubic),
             useNativeDriver: true,
           }),
           Animated.timing(tagY, {
             toValue: 0,
-            duration: 300,
+            duration: 170,
             easing: Easing.out(Easing.cubic),
             useNativeDriver: true,
           }),
           Animated.timing(lineScaleX, {
             toValue: 1,
-            duration: 360,
+            duration: 210,
             easing: Easing.out(Easing.cubic),
             useNativeDriver: true,
           }),
         ]),
       ]),
 
-      // 3. Brief editorial hold before dissolving into the gallery
-      Animated.delay(380),
+      // 3. Brief hold before dissolving into the gallery
+      Animated.delay(140),
     ]);
 
     intro.start(({ finished }) => {
@@ -109,13 +109,13 @@ export function SplashOverlay({ theme, onFinish }: SplashOverlayProps) {
       Animated.parallel([
         Animated.timing(containerOpacity, {
           toValue: 0,
-          duration: 360,
+          duration: 210,
           easing: Easing.inOut(Easing.cubic),
           useNativeDriver: true,
         }),
         Animated.timing(containerScale, {
-          toValue: 1.05,
-          duration: 380,
+          toValue: 1.04,
+          duration: 220,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),

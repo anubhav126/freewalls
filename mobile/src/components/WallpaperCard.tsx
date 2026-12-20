@@ -1,21 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import type { WallpaperItem } from '../types/wallpaper';
 import type { AppTheme } from '../theme';
+import { getWallpaperPreviewUrl } from '../lib/firebase';
 import { hapticLight, hapticMedium } from '../utils/haptics';
 
 interface WallpaperCardProps {
   wallpaper: WallpaperItem;
   isFavorited: boolean;
+  priority?: 'low' | 'normal' | 'high';
   theme: AppTheme;
   onPress: () => void;
   onToggleFavorite: () => void;
 }
 
-export function WallpaperCard({
+export const WallpaperCard = React.memo(function WallpaperCard({
   wallpaper,
   isFavorited,
+  priority = 'normal',
   theme,
   onPress,
   onToggleFavorite,
@@ -23,50 +27,28 @@ export function WallpaperCard({
   const rawRatio =
     wallpaper.width > 0 && wallpaper.height > 0 ? wallpaper.width / wallpaper.height : 0.75;
   const clampedRatio = Math.max(0.62, Math.min(1.5, rawRatio));
-  const [imageLoaded, setImageLoaded] = useState(false);
+
+  const [useFallback, setUseFallback] = useState(false);
   const [imageError, setImageError] = useState(false);
-  const imageOpacity = useRef(new Animated.Value(0)).current;
-  const skeletonPulse = useRef(new Animated.Value(0.45)).current;
   const cardScale = useRef(new Animated.Value(1)).current;
 
   const isProcessing = wallpaper.status === 'processing';
   const isFailed = wallpaper.status === 'failed';
-  const displayUri = wallpaper.thumbnailUrl || wallpaper.imageUrl;
-  const canRenderImage = Boolean(displayUri) && !isProcessing && !isFailed && !imageError;
+  const primaryUri = getWallpaperPreviewUrl(wallpaper);
+  const activeUri = useFallback ? wallpaper.imageUrl : primaryUri;
+  const canRenderImage = Boolean(activeUri) && !isProcessing && !isFailed && !imageError;
 
   useEffect(() => {
-    if (imageLoaded || !canRenderImage) return;
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(skeletonPulse, {
-          toValue: 0.85,
-          duration: 750,
-          useNativeDriver: true,
-        }),
-        Animated.timing(skeletonPulse, {
-          toValue: 0.4,
-          duration: 750,
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [canRenderImage, imageLoaded, skeletonPulse]);
-
-  useEffect(() => {
-    setImageLoaded(false);
+    setUseFallback(false);
     setImageError(false);
-    imageOpacity.setValue(0);
-  }, [displayUri, imageOpacity]);
+  }, [wallpaper.id, wallpaper.thumbnailUrl, wallpaper.imageUrl]);
 
-  const handleImageLoad = () => {
-    setImageLoaded(true);
-    Animated.timing(imageOpacity, {
-      toValue: 1,
-      duration: 220,
-      useNativeDriver: true,
-    }).start();
+  const handleImageError = () => {
+    if (!useFallback && wallpaper.imageUrl && primaryUri !== wallpaper.imageUrl) {
+      setUseFallback(true);
+      return;
+    }
+    setImageError(true);
   };
 
   const handlePressIn = () => {
@@ -108,24 +90,16 @@ export function WallpaperCard({
         ]}
       >
         {canRenderImage ? (
-          <>
-            {!imageLoaded && (
-              <Animated.View
-                pointerEvents="none"
-                style={[
-                  styles.skeletonPlaceholder,
-                  { backgroundColor: theme.surfaceElevated, opacity: skeletonPulse },
-                ]}
-              />
-            )}
-            <Animated.Image
-              source={{ uri: displayUri }}
-              style={[styles.image, { opacity: imageOpacity }]}
-              resizeMode="cover"
-              onLoad={handleImageLoad}
-              onError={() => setImageError(true)}
-            />
-          </>
+          <Image
+            source={{ uri: activeUri }}
+            style={styles.image}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            priority={priority}
+            transition={150}
+            recyclingKey={wallpaper.id}
+            onError={handleImageError}
+          />
         ) : (
           <View style={styles.statusStage}>
             {isProcessing ? (
@@ -192,7 +166,7 @@ export function WallpaperCard({
       </View>
     </Animated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {
@@ -205,13 +179,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: StyleSheet.hairlineWidth,
     position: 'relative',
-  },
-  skeletonPlaceholder: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
   },
   image: {
     width: '100%',

@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Image,
   Modal,
   Platform,
   Pressable,
@@ -13,9 +12,11 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import type { WallpaperItem } from '../types/wallpaper';
 import type { AppTheme } from '../theme';
+import { getWallpaperPreviewUrl } from '../lib/firebase';
 import { formatFileSize, formatResolution } from '../utils/wallpaperFilters';
 import { hapticLight, hapticMedium, hapticSelection, hapticWarning } from '../utils/haptics';
 
@@ -59,6 +60,7 @@ export function WallpaperDetailModal({
   onReplacePhoto,
 }: WallpaperDetailModalProps) {
   const insets = useSafeAreaInsets();
+  const [useFallback, setUseFallback] = useState(false);
   const [imgError, setImgError] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewMode, setPreviewMode] = useState<'lock' | 'home'>('lock');
@@ -66,6 +68,7 @@ export function WallpaperDetailModal({
   const [showWallpaperGuide, setShowWallpaperGuide] = useState(false);
 
   useEffect(() => {
+    setUseFallback(false);
     setImgError(false);
     setPreviewOpen(false);
     setShowWallpaperGuide(false);
@@ -75,7 +78,16 @@ export function WallpaperDetailModal({
 
   if (!wallpaper) return null;
 
-  const previewUri = wallpaper.thumbnailUrl || wallpaper.imageUrl;
+  const primaryPreviewUri = getWallpaperPreviewUrl(wallpaper);
+  const previewUri = useFallback ? wallpaper.imageUrl : primaryPreviewUri;
+
+  const handleImageError = () => {
+    if (!useFallback && wallpaper.imageUrl && primaryPreviewUri !== wallpaper.imageUrl) {
+      setUseFallback(true);
+      return;
+    }
+    setImgError(true);
+  };
 
   const now = new Date();
   const lockDate = new Intl.DateTimeFormat('en-US', {
@@ -194,8 +206,11 @@ export function WallpaperDetailModal({
                 <Image
                   source={{ uri: previewUri }}
                   style={styles.previewImage}
-                  resizeMode="contain"
-                  onError={() => setImgError(true)}
+                  contentFit="contain"
+                  cachePolicy="memory-disk"
+                  priority="high"
+                  transition={140}
+                  onError={handleImageError}
                 />
                 <View style={styles.previewPill}>
                   <Ionicons name="phone-portrait-outline" size={12} color="#FFFFFF" />
@@ -499,7 +514,10 @@ export function WallpaperDetailModal({
             <Image
               source={{ uri: previewUri }}
               style={styles.fullPreviewImage}
-              resizeMode="cover"
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              priority="high"
+              onError={handleImageError}
             />
 
             {showOverlay && previewMode === 'lock' && (
