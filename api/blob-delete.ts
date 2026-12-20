@@ -1,5 +1,5 @@
 import { del } from '@vercel/blob';
-import { verifyFirebaseUser } from './_lib/firebaseServer';
+import { verifyFirebaseUser } from './_lib/firebaseServer.js';
 
 function isOwnedWallpaperBlob(rawUrl: string, uid: string): string | null {
   try {

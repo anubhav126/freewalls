@@ -1,5 +1,5 @@
 import { handleUpload, type HandleUploadBody } from '@vercel/blob/client';
-import { verifyFirebaseUser } from './_lib/firebaseServer';
+import { verifyFirebaseUser } from './_lib/firebaseServer.js';
 
 const ALLOWED_CONTENT_TYPES = [
   'image/jpeg',

@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
-import { verifyFirebaseUser } from './api/_lib/firebaseServer';
-import { sanitizeAndVerifyImage } from './api/_lib/locationSanitizer';
-import { generateCleanThumbnail } from './api/_lib/thumbnailer';
+import { verifyFirebaseUser } from './api/_lib/firebaseServer.js';
+import { sanitizeAndVerifyImage } from './api/_lib/locationSanitizer.js';
+import { generateCleanThumbnail } from './api/_lib/thumbnailer.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';

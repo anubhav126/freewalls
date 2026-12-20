@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { del, get, put } from '@vercel/blob';
-import { updateWallpaperProcessingState, verifyFirebaseUser } from './_lib/firebaseServer';
-import { sanitizeAndVerifyImage } from './_lib/locationSanitizer';
-import { generateCleanThumbnail } from './_lib/thumbnailer';
+import { updateWallpaperProcessingState, verifyFirebaseUser } from './_lib/firebaseServer.js';
+import { sanitizeAndVerifyImage } from './_lib/locationSanitizer.js';
+import { generateCleanThumbnail } from './_lib/thumbnailer.js';
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
