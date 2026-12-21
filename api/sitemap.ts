@@ -35,6 +35,8 @@ export async function GET(request: Request): Promise<Response> {
     { loc: `${origin}/`, changefreq: 'daily', priority: '1.0', lastmod: latestIso },
     { loc: `${origin}/desktop`, changefreq: 'daily', priority: '0.9', lastmod: latestIso },
     { loc: `${origin}/phone`, changefreq: 'daily', priority: '0.9', lastmod: latestIso },
+    { loc: `${origin}/privacy`, changefreq: 'monthly', priority: '0.4', lastmod: latestIso },
+    { loc: `${origin}/terms`, changefreq: 'monthly', priority: '0.4', lastmod: latestIso },
     ...topTags.map((tag) => ({
       loc: `${origin}/tag/${encodeURIComponent(tag)}`,
       changefreq: 'daily',

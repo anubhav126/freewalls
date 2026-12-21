@@ -1,3 +1,4 @@
+import { PRIVACY_POLICY, TERMS_OF_SERVICE, type LegalDocKind } from '../data/legalContent';
 import { getWallpaperPreviewUrl } from '../lib/firebase';
 import type { WallpaperFilterState, WallpaperItem } from '../types/wallpaper';
 import { getResolutionTier, normalizeTag } from './wallpaperFilters';
@@ -9,6 +10,7 @@ export interface ParsedRouteState {
   selectedTag: string | null;
   searchQuery: string;
   wallpaperId: string | null;
+  legalDoc: LegalDocKind | null;
 }
 
 export function parseLocationToRouteState(pathname: string, search: string): ParsedRouteState {
@@ -17,11 +19,42 @@ export function parseLocationToRouteState(pathname: string, search: string): Par
   const querySearch = params.get('q')?.trim() || '';
   const legacyWallpaperId = params.get('w')?.trim() || null;
 
+  if (cleanPath === '/privacy') {
+    return {
+      orientation: 'all',
+      selectedTag: null,
+      searchQuery: '',
+      wallpaperId: null,
+      legalDoc: 'privacy',
+    };
+  }
+  if (cleanPath === '/terms') {
+    return {
+      orientation: 'all',
+      selectedTag: null,
+      searchQuery: '',
+      wallpaperId: null,
+      legalDoc: 'terms',
+    };
+  }
+
   if (cleanPath === '/desktop') {
-    return { orientation: 'landscape', selectedTag: null, searchQuery: querySearch, wallpaperId: null };
+    return {
+      orientation: 'landscape',
+      selectedTag: null,
+      searchQuery: querySearch,
+      wallpaperId: null,
+      legalDoc: null,
+    };
   }
   if (cleanPath === '/phone') {
-    return { orientation: 'portrait', selectedTag: null, searchQuery: querySearch, wallpaperId: null };
+    return {
+      orientation: 'portrait',
+      selectedTag: null,
+      searchQuery: querySearch,
+      wallpaperId: null,
+      legalDoc: null,
+    };
   }
 
   const tagMatch = cleanPath.match(/^\/tag\/([^/]+)$/);
@@ -38,6 +71,7 @@ export function parseLocationToRouteState(pathname: string, search: string): Par
       selectedTag: normalized || null,
       searchQuery: querySearch,
       wallpaperId: null,
+      legalDoc: null,
     };
   }
 
@@ -54,6 +88,7 @@ export function parseLocationToRouteState(pathname: string, search: string): Par
       selectedTag: null,
       searchQuery: querySearch,
       wallpaperId: decoded || null,
+      legalDoc: null,
     };
   }
 
@@ -62,10 +97,16 @@ export function parseLocationToRouteState(pathname: string, search: string): Par
     selectedTag: null,
     searchQuery: querySearch,
     wallpaperId: legacyWallpaperId,
+    legalDoc: null,
   };
 }
 
-export function buildFilterPath(filters: Pick<WallpaperFilterState, 'tab' | 'orientation' | 'selectedTag'>): string {
+export function buildFilterPath(
+  filters: Pick<WallpaperFilterState, 'tab' | 'orientation' | 'selectedTag'>,
+  legalDoc?: LegalDocKind | null,
+): string {
+  if (legalDoc === 'privacy') return '/privacy';
+  if (legalDoc === 'terms') return '/terms';
   if (filters.tab !== 'explore') return '/';
   if (filters.selectedTag) {
     return `/tag/${encodeURIComponent(filters.selectedTag)}`;
@@ -98,10 +139,11 @@ function setCanonicalHref(href: string): void {
 export function syncDocumentSeo(params: {
   selectedWallpaper: WallpaperItem | null;
   filters: WallpaperFilterState;
+  legalDoc?: LegalDocKind | null;
   leadWallpaper?: WallpaperItem | null;
 }): void {
   if (typeof document === 'undefined') return;
-  const { selectedWallpaper, filters, leadWallpaper } = params;
+  const { selectedWallpaper, filters, legalDoc, leadWallpaper } = params;
 
   let title = 'Free Walls — Original Full-Resolution Wallpapers, Free Forever';
   let description =
@@ -111,7 +153,17 @@ export function syncDocumentSeo(params: {
     ? getWallpaperPreviewUrl(leadWallpaper)
     : `${CANONICAL_ORIGIN}/og-default.png`;
 
-  if (selectedWallpaper) {
+  if (legalDoc === 'privacy') {
+    title = PRIVACY_POLICY.pageTitle;
+    description = PRIVACY_POLICY.description;
+    canonicalUrl = `${CANONICAL_ORIGIN}/privacy`;
+    imageUrl = `${CANONICAL_ORIGIN}/og-default.png`;
+  } else if (legalDoc === 'terms') {
+    title = TERMS_OF_SERVICE.pageTitle;
+    description = TERMS_OF_SERVICE.description;
+    canonicalUrl = `${CANONICAL_ORIGIN}/terms`;
+    imageUrl = `${CANONICAL_ORIGIN}/og-default.png`;
+  } else if (selectedWallpaper) {
     const tier = getResolutionTier(selectedWallpaper.width, selectedWallpaper.height);
     title = `${selectedWallpaper.title} — Free ${tier} ${selectedWallpaper.orientation} Wallpaper | Free Walls`;
     description = [

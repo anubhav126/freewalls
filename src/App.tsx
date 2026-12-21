@@ -33,7 +33,11 @@ import { Header } from './components/Header';
 import { HeroMasthead } from './components/HeroMasthead';
 import { FilterToolbar } from './components/FilterToolbar';
 import { WallpaperGrid } from './components/WallpaperGrid';
+import type { LegalDocKind } from './data/legalContent';
 
+const LegalPage = lazy(() =>
+  import('./components/LegalPage').then((m) => ({ default: m.LegalPage })),
+);
 const WallpaperDetailModal = lazy(() =>
   import('./components/WallpaperDetailModal').then((m) => ({ default: m.WallpaperDetailModal })),
 );
@@ -113,9 +117,10 @@ function readInitialFeed(): WallpaperItem[] {
 function readInitialRouteState(): {
   filters: WallpaperFilterState;
   wallpaperId: string | null;
+  legalDoc: LegalDocKind | null;
 } {
   if (typeof window === 'undefined') {
-    return { filters: DEFAULT_FILTERS, wallpaperId: null };
+    return { filters: DEFAULT_FILTERS, wallpaperId: null, legalDoc: null };
   }
   const parsed = parseLocationToRouteState(window.location.pathname, window.location.search);
   return {
@@ -126,6 +131,7 @@ function readInitialRouteState(): {
       searchQuery: parsed.searchQuery,
     },
     wallpaperId: parsed.wallpaperId,
+    legalDoc: parsed.legalDoc,
   };
 }
 
@@ -173,6 +179,9 @@ function FreeWallsApp() {
 
   const [selectedWallpaperId, setSelectedWallpaperId] = useState<string | null>(
     initialRouteRef.current.wallpaperId,
+  );
+  const [legalDoc, setLegalDoc] = useState<LegalDocKind | null>(
+    initialRouteRef.current.legalDoc,
   );
   const skipHistoryPushRef = useRef(true);
   const selectedWallpaperIdRef = useRef<string | null>(selectedWallpaperId);
@@ -349,6 +358,7 @@ function FreeWallsApp() {
       skipHistoryPushRef.current = true;
       const parsed = parseLocationToRouteState(window.location.pathname, window.location.search);
       setSelectedWallpaperId(parsed.wallpaperId);
+      setLegalDoc(parsed.legalDoc);
       setFilters((prev) => ({
         ...prev,
         tab: 'explore',
@@ -365,13 +375,14 @@ function FreeWallsApp() {
     syncDocumentSeo({
       selectedWallpaper,
       filters,
+      legalDoc,
       leadWallpaper: visibleWallpapers[0] ?? allWallpapers[0] ?? null,
     });
 
     if (typeof window === 'undefined') return;
     const targetPath = selectedWallpaperId
       ? `/wallpaper/${encodeURIComponent(selectedWallpaperId)}`
-      : buildFilterPath(filters);
+      : buildFilterPath(filters, legalDoc);
 
     if (skipHistoryPushRef.current) {
       skipHistoryPushRef.current = false;
@@ -385,7 +396,7 @@ function FreeWallsApp() {
     if (currentPath !== targetPath || window.location.search) {
       window.history.pushState(null, '', targetPath);
     }
-  }, [selectedWallpaper, selectedWallpaperId, filters, visibleWallpapers, allWallpapers]);
+  }, [selectedWallpaper, selectedWallpaperId, legalDoc, filters, visibleWallpapers, allWallpapers]);
 
   // Prefetch adjacent prev/next thumbnails when inspecting a wallpaper
   useEffect(() => {
@@ -678,67 +689,94 @@ function FreeWallsApp() {
         activeTab={filters.tab}
         activeOrientation={filters.orientation}
         isSignedIn={Boolean(user)}
-        onSelectExplore={() =>
+        onSelectExplore={() => {
+          setLegalDoc(null);
           setFilters((prev) => ({
             ...prev,
             tab: 'explore',
             orientation: 'all',
             selectedTag: null,
-          }))
-        }
-        onSelectOrientation={(orientation) =>
+          }));
+        }}
+        onSelectOrientation={(orientation) => {
+          setLegalDoc(null);
           setFilters((prev) => ({
             ...prev,
             tab: 'explore',
             orientation,
             selectedTag: null,
-          }))
-        }
-        onSelectFavorites={() => setFilters((prev) => ({ ...prev, tab: 'favorites' }))}
-        onSelectUploads={() => setFilters((prev) => ({ ...prev, tab: 'uploads' }))}
+          }));
+        }}
+        onSelectFavorites={() => {
+          setLegalDoc(null);
+          setFilters((prev) => ({ ...prev, tab: 'favorites' }));
+        }}
+        onSelectUploads={() => {
+          setLegalDoc(null);
+          setFilters((prev) => ({ ...prev, tab: 'uploads' }));
+        }}
         onOpenUpload={() => setUploadOpen(true)}
       />
 
       <main className="flex-1">
-        <HeroMasthead
-          user={user}
-          authLoading={authLoading}
-          authError={authError}
-          isDark={isDark}
-          totalCount={allWallpapers.length}
-          orientation={filters.tab === 'explore' ? filters.orientation : 'all'}
-          selectedTag={filters.tab === 'explore' ? filters.selectedTag : null}
-          onSignIn={() => void handleSignIn()}
-          onSignOut={() => void handleSignOut()}
-          onToggleTheme={() => setIsDark((prev) => !prev)}
-        />
+        {legalDoc ? (
+          <Suspense fallback={null}>
+            <LegalPage
+              kind={legalDoc}
+              onNavigateHome={() => {
+                setLegalDoc(null);
+                setFilters(DEFAULT_FILTERS);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onNavigateDoc={(nextKind) => {
+                setLegalDoc(nextKind);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          </Suspense>
+        ) : (
+          <>
+            <HeroMasthead
+              user={user}
+              authLoading={authLoading}
+              authError={authError}
+              isDark={isDark}
+              totalCount={allWallpapers.length}
+              orientation={filters.tab === 'explore' ? filters.orientation : 'all'}
+              selectedTag={filters.tab === 'explore' ? filters.selectedTag : null}
+              onSignIn={() => void handleSignIn()}
+              onSignOut={() => void handleSignOut()}
+              onToggleTheme={() => setIsDark((prev) => !prev)}
+            />
 
-        <FilterToolbar
-          filters={filters}
-          popularTags={popularTags}
-          resultCount={visibleWallpapers.length}
-          favoritesCount={favoritedWallpapersCount}
-          myUploads={ownWallpapers}
-          isSignedIn={Boolean(user)}
-          onChangeFilters={updateFilters}
-          onClearFilters={clearFilters}
-          onOpenUpload={handleOpenUpload}
-        />
+            <FilterToolbar
+              filters={filters}
+              popularTags={popularTags}
+              resultCount={visibleWallpapers.length}
+              favoritesCount={favoritedWallpapersCount}
+              myUploads={ownWallpapers}
+              isSignedIn={Boolean(user)}
+              onChangeFilters={updateFilters}
+              onClearFilters={clearFilters}
+              onOpenUpload={handleOpenUpload}
+            />
 
-        <WallpaperGrid
-          wallpapers={visibleWallpapers}
-          totalCount={allWallpapers.length}
-          loading={loadingWallpapers}
-          activeTab={filters.tab}
-          favoriteIds={favoriteIds}
-          onOpenDetail={handleOpenDetailOrStatus}
-          onToggleFavorite={handleToggleFavoriteSync}
-          onTrackDownload={handleTrackDownload}
-          onDeleteFailed={handleDeleteFailedSync}
-          onClearFilters={clearFilters}
-          onOpenUpload={handleOpenUpload}
-          onSwitchToExplore={handleSwitchToExplore}
-        />
+            <WallpaperGrid
+              wallpapers={visibleWallpapers}
+              totalCount={allWallpapers.length}
+              loading={loadingWallpapers}
+              activeTab={filters.tab}
+              favoriteIds={favoriteIds}
+              onOpenDetail={handleOpenDetailOrStatus}
+              onToggleFavorite={handleToggleFavoriteSync}
+              onTrackDownload={handleTrackDownload}
+              onDeleteFailed={handleDeleteFailedSync}
+              onClearFilters={clearFilters}
+              onOpenUpload={handleOpenUpload}
+              onSwitchToExplore={handleSwitchToExplore}
+            />
+          </>
+        )}
       </main>
 
       <footer className="border-t border-zinc-200 dark:border-zinc-800 py-8 mt-auto">
@@ -750,7 +788,37 @@ function FreeWallsApp() {
             <span aria-hidden="true">·</span>
             <span>Free forever for every photographer and screen.</span>
           </div>
-          <p>No paywalls · No watermarks · Original full-resolution downloads</p>
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+            <span>No paywalls · No watermarks · Original full-resolution downloads</span>
+            <nav aria-label="Legal" className="inline-flex items-center gap-3">
+              <a
+                href="/privacy"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                    e.preventDefault();
+                    setLegalDoc('privacy');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+                className="font-medium hover:text-zinc-900 dark:hover:text-zinc-100 hover:underline transition-colors"
+              >
+                Privacy Policy
+              </a>
+              <a
+                href="/terms"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                    e.preventDefault();
+                    setLegalDoc('terms');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+                className="font-medium hover:text-zinc-900 dark:hover:text-zinc-100 hover:underline transition-colors"
+              >
+                Terms of Service
+              </a>
+            </nav>
+          </div>
         </div>
       </footer>
 

@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  LEGAL_CONTACT_EMAIL,
+  PRIVACY_POLICY,
+  TERMS_OF_SERVICE,
+  type LegalDocument,
+} from '../src/data/legalContent.js';
+import {
   escapeHtml,
   fetchPublicWallpaperByIdForSeo,
   fetchPublicWallpapersForSeo,
@@ -261,6 +267,47 @@ function renderWallpaperSsrHtml(params: {
 </div>`;
 }
 
+function renderLegalSsrHtml(doc: LegalDocument): string {
+  const otherHref = doc.kind === 'privacy' ? '/terms' : '/privacy';
+  const otherLabel = doc.kind === 'privacy' ? 'Terms of Service' : 'Privacy Policy';
+  const sectionsHtml = doc.sections
+    .map(
+      (sec) => `
+      <section class="space-y-2.5">
+        <h2 class="font-display text-lg font-semibold text-zinc-950 dark:text-zinc-100">${escapeHtml(sec.heading)}</h2>
+        ${sec.paragraphs
+          .map(
+            (p) =>
+              `<p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">${escapeHtml(p)}</p>`,
+          )
+          .join('')}
+      </section>`,
+    )
+    .join('');
+
+  return `
+<div class="min-h-screen flex flex-col bg-[#FAFAFA] text-[#111113] dark:bg-[#09090B] dark:text-[#F4F4F5]">
+  ${renderNavHtml()}
+  <main class="flex-1">
+    <article class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 space-y-8">
+      <div class="space-y-4 pb-6 border-b border-zinc-200 dark:border-zinc-800">
+        <a href="/" class="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-400">Back to Free Walls</a>
+        <div class="space-y-2">
+          <p class="text-xs font-mono text-zinc-500 dark:text-zinc-400">Last updated ${escapeHtml(doc.lastUpdated)}</p>
+          <h1 class="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">${escapeHtml(doc.title)}</h1>
+          <p class="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed">${escapeHtml(doc.intro)}</p>
+        </div>
+      </div>
+      <div class="space-y-7">${sectionsHtml}</div>
+      <div class="pt-6 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-4 text-xs text-zinc-500 dark:text-zinc-400">
+        <span>Contact: <a href="mailto:${escapeHtml(LEGAL_CONTACT_EMAIL)}">${escapeHtml(LEGAL_CONTACT_EMAIL)}</a></span>
+        <a href="${otherHref}">Read ${otherLabel} →</a>
+      </div>
+    </article>
+  </main>
+</div>`;
+}
+
 function injectHtml(
   template: string,
   headTags: string,
@@ -288,6 +335,33 @@ export async function GET(request: Request): Promise<Response> {
   const canonicalOrigin = CANONICAL_ORIGIN;
 
   try {
+    if (route === 'privacy' || route === 'terms') {
+      const template = await getHtmlTemplate(origin);
+      const doc = route === 'privacy' ? PRIVACY_POLICY : TERMS_OF_SERVICE;
+      const canonicalUrl = `${canonicalOrigin}${doc.canonicalPath}`;
+      const headTags = buildHeadTags({
+        title: doc.pageTitle,
+        description: doc.description,
+        canonicalUrl,
+        imageUrl: `${canonicalOrigin}/og-default.png`,
+        imageAlt: doc.pageTitle,
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'WebPage',
+          name: doc.title,
+          description: doc.description,
+          url: canonicalUrl,
+        },
+      });
+      return new Response(injectHtml(template, headTags, renderLegalSsrHtml(doc), []), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'public, max-age=0, s-maxage=3600, stale-while-revalidate=86400',
+        },
+      });
+    }
+
     const [template, allWallpapers] = await Promise.all([
       getHtmlTemplate(origin),
       fetchPublicWallpapersForSeo(),

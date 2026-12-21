@@ -40,6 +40,14 @@
       "dest": "/api/render?route=wallpaper&id=$1"
     },
     {
+      "src": "^/privacy/?$",
+      "dest": "/api/render?route=privacy"
+    },
+    {
+      "src": "^/terms/?$",
+      "dest": "/api/render?route=terms"
+    },
+    {
       "handle": "filesystem"
     },
     {

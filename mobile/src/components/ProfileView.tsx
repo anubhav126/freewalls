@@ -177,12 +177,12 @@ export function ProfileView({
     }
   };
 
-  const handleOpenWeb = async () => {
+  const handleOpenExternal = async (url: string, fallbackLabel: string) => {
     hapticLight();
     try {
-      await Linking.openURL('https://freewalls.vercel.app');
+      await Linking.openURL(url);
     } catch {
-      onShowToast('Could not open freewalls.vercel.app');
+      onShowToast(`Could not open ${fallbackLabel}`);
     }
   };
 
@@ -537,51 +537,77 @@ export function ProfileView({
         </View>
       </View>
 
-      {/* Free Walls & App Info (signed in) */}
-      {user && (
-        <View style={styles.section}>
-          <View style={styles.brandSectionTitleRow}>
-            <BrandLogo size={24} theme={theme} />
-            <Text style={[styles.sectionTitle, { color: theme.text }]}>Free Walls</Text>
-          </View>
-          <View
+      {/* Free Walls & Legal Info */}
+      <View style={styles.section}>
+        <View style={styles.brandSectionTitleRow}>
+          <BrandLogo size={24} theme={theme} />
+          <Text style={[styles.sectionTitle, { color: theme.text }]}>Free Walls</Text>
+        </View>
+        <View
+          style={[
+            styles.groupedCard,
+            { backgroundColor: theme.surface, borderColor: theme.border },
+          ]}
+        >
+          <Pressable
+            onPress={() => void handleOpenExternal('https://freewalls.vercel.app', 'freewalls.vercel.app')}
             style={[
-              styles.groupedCard,
-              { backgroundColor: theme.surface, borderColor: theme.border },
+              styles.actionRow,
+              { borderBottomColor: theme.border, borderBottomWidth: StyleSheet.hairlineWidth },
             ]}
           >
-            <Pressable
-              onPress={() => void handleOpenWeb()}
-              style={[
-                styles.actionRow,
-                { borderBottomColor: theme.border, borderBottomWidth: StyleSheet.hairlineWidth },
-              ]}
-            >
-              <View style={styles.prefLabelWrap}>
-                <Ionicons name="globe-outline" size={18} color={theme.textMuted} />
-                <Text style={[styles.rowLabel, { color: theme.text }]}>Visit freewalls.vercel.app</Text>
-              </View>
-              <Ionicons name="open-outline" size={16} color={theme.textSubtle} />
-            </Pressable>
+            <View style={styles.prefLabelWrap}>
+              <Ionicons name="globe-outline" size={18} color={theme.textMuted} />
+              <Text style={[styles.rowLabel, { color: theme.text }]}>Visit freewalls.vercel.app</Text>
+            </View>
+            <Ionicons name="open-outline" size={16} color={theme.textSubtle} />
+          </Pressable>
 
-            <Pressable
-              onPress={() => void handleShareApp()}
-              style={[
-                styles.actionRow,
-                { borderBottomColor: theme.border, borderBottomWidth: StyleSheet.hairlineWidth },
-              ]}
-            >
-              <View style={styles.prefLabelWrap}>
-                <Ionicons name="share-outline" size={18} color={theme.textMuted} />
-                <Text style={[styles.rowLabel, { color: theme.text }]}>Share Free Walls</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={theme.textSubtle} />
-            </Pressable>
+          <Pressable
+            onPress={() => void handleShareApp()}
+            style={[
+              styles.actionRow,
+              { borderBottomColor: theme.border, borderBottomWidth: StyleSheet.hairlineWidth },
+            ]}
+          >
+            <View style={styles.prefLabelWrap}>
+              <Ionicons name="share-outline" size={18} color={theme.textMuted} />
+              <Text style={[styles.rowLabel, { color: theme.text }]}>Share Free Walls</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={theme.textSubtle} />
+          </Pressable>
 
-            <DetailRow label="App Version" value="1.0.0 · Expo SDK 58" isLast theme={theme} />
-          </View>
+          <Pressable
+            onPress={() => void handleOpenExternal('https://freewalls.vercel.app/privacy', 'Privacy Policy')}
+            style={[
+              styles.actionRow,
+              { borderBottomColor: theme.border, borderBottomWidth: StyleSheet.hairlineWidth },
+            ]}
+          >
+            <View style={styles.prefLabelWrap}>
+              <Ionicons name="shield-checkmark-outline" size={18} color={theme.textMuted} />
+              <Text style={[styles.rowLabel, { color: theme.text }]}>Privacy Policy</Text>
+            </View>
+            <Ionicons name="open-outline" size={16} color={theme.textSubtle} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => void handleOpenExternal('https://freewalls.vercel.app/terms', 'Terms of Service')}
+            style={[
+              styles.actionRow,
+              { borderBottomColor: theme.border, borderBottomWidth: StyleSheet.hairlineWidth },
+            ]}
+          >
+            <View style={styles.prefLabelWrap}>
+              <Ionicons name="document-text-outline" size={18} color={theme.textMuted} />
+              <Text style={[styles.rowLabel, { color: theme.text }]}>Terms of Service</Text>
+            </View>
+            <Ionicons name="open-outline" size={16} color={theme.textSubtle} />
+          </Pressable>
+
+          <DetailRow label="App Version" value="1.0.0 · Expo SDK 58" isLast theme={theme} />
         </View>
-      )}
+      </View>
 
       {/* Sign Out CTA */}
       {user && (
