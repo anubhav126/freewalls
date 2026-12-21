@@ -28,7 +28,7 @@ export const PRIVACY_POLICY: LegalDocument = {
   canonicalPath: '/privacy',
   lastUpdated: LEGAL_LAST_UPDATED,
   intro:
-    'Free Walls is designed to let you browse and download wallpapers without tracking or paywalls, and to protect photographers by stripping location data from uploaded photos before publication.',
+    'This Privacy Policy explains how Free Walls is designed to let you browse and download wallpapers without tracking or paywalls, and to protect photographers by stripping location data from uploaded photos before publication.',
   sections: [
     {
       heading: '1. Information You Provide & Authentication',

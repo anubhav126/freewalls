@@ -14,6 +14,11 @@ import {
 
 import { hasValidationErrors, validateUploadForm } from './wallpaperValidation';
 import {
+  buildWallpaperMetaDescription,
+  getGallerySeoCopy,
+  normalizeSeoTagSlug,
+} from '../data/seoContent';
+import {
   buildCaptureSettingsSummary,
   formatAperture,
   formatDeviceName,
@@ -478,4 +483,79 @@ test('upload form validation rejects missing required fields and accepts valid s
     height: 4000,
   });
   assert.equal(hasValidationErrors(valid), false);
+});
+
+test('SEO gallery copy aligns H1 keywords with subheading and enforces strict bounds & edge cases', () => {
+  for (const params of [
+    {},
+    undefined,
+    null as unknown as Record<string, never>,
+    { orientation: 'landscape' as const },
+    { orientation: 'portrait' as const },
+    { selectedTag: 'minimal-nature' },
+    { selectedTag: '   ' },
+    { selectedTag: '---' },
+    { selectedTag: '100%' },
+    { selectedTag: 'a'.repeat(32) },
+    { selectedTag: 'very-long-community-photography-tag-exceeding-limit-60-chars' },
+  ]) {
+    const copy = getGallerySeoCopy(params);
+    assert.ok(copy.description.length <= 145, `description too long: ${copy.description.length}`);
+    assert.ok(copy.title.length <= 68, `title too long: ${copy.title.length}`);
+    assert.ok(copy.heading.trim().length > 0);
+    const words = copy.heading
+      .toLowerCase()
+      .replace(/[^a-z0-9-\s]/g, '')
+      .split(/\s+/)
+      .filter(Boolean);
+    const subLower = copy.subheading.toLowerCase();
+    for (const w of words) {
+      assert.ok(subLower.includes(w), `subheading missing H1 word "${w}" for ${copy.canonicalPath}`);
+    }
+  }
+
+  // Punctuation/hyphen-only tags normalize to empty and fall back cleanly
+  assert.equal(normalizeSeoTagSlug('---'), '');
+  assert.equal(getGallerySeoCopy({ selectedTag: '---' }).canonicalPath, '/');
+
+  // Surrogate-pair emoji near truncation cap must never produce lone UTF-16 surrogates
+  const hasLoneSurrogate = (s: string) => {
+    for (let i = 0; i < s.length; i++) {
+      const code = s.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = s.charCodeAt(i + 1);
+        if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+        i += 1;
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const emojiDesc = buildWallpaperMetaDescription({
+    title: `${'A'.repeat(92)} 😀 ${'B'.repeat(25)}`,
+    width: 3840,
+    height: 2160,
+    tier: '4K',
+    uploaderName: 'Bob',
+    deviceModel: 'Canon',
+    captureSettings: '35mm · f/5.6',
+  });
+  assert.ok(emojiDesc.length <= 145, `emoji description too long: ${emojiDesc.length}`);
+  assert.equal(hasLoneSurrogate(emojiDesc), false, 'must not split UTF-16 surrogate pairs');
+
+  // Empty/whitespace/zero bounds degrade gracefully
+  const emptyDesc = buildWallpaperMetaDescription({
+    title: '   ',
+    width: 0,
+    height: 0,
+    tier: '',
+    uploaderName: '',
+    deviceModel: '',
+    captureSettings: '   ',
+  });
+  assert.ok(emptyDesc.includes('Untitled'));
+  assert.ok(!emptyDesc.includes('0×0'));
+  assert.ok(!emptyDesc.includes('EXIF:'));
 });

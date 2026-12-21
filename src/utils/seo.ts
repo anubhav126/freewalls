@@ -1,9 +1,12 @@
 import { PRIVACY_POLICY, TERMS_OF_SERVICE, type LegalDocKind } from '../data/legalContent';
+import {
+  buildWallpaperMetaDescription,
+  CANONICAL_ORIGIN,
+  getGallerySeoCopy,
+} from '../data/seoContent';
 import { getWallpaperPreviewUrl } from '../lib/firebase';
 import type { WallpaperFilterState, WallpaperItem } from '../types/wallpaper';
 import { getResolutionTier, normalizeTag } from './wallpaperFilters';
-
-const CANONICAL_ORIGIN = 'https://freewalls.vercel.app';
 
 export interface ParsedRouteState {
   orientation: 'all' | 'landscape' | 'portrait';
@@ -145,10 +148,10 @@ export function syncDocumentSeo(params: {
   if (typeof document === 'undefined') return;
   const { selectedWallpaper, filters, legalDoc, leadWallpaper } = params;
 
-  let title = 'Free Walls — Original Full-Resolution Wallpapers, Free Forever';
-  let description =
-    'Free Walls is a free-forever community gallery for full-quality desktop and phone wallpapers captured on cameras and smartphones, with automatic EXIF metadata.';
-  let canonicalUrl = `${CANONICAL_ORIGIN}/`;
+  const homeCopy = getGallerySeoCopy({});
+  let title = homeCopy.title;
+  let description = homeCopy.description;
+  let canonicalUrl = `${CANONICAL_ORIGIN}${homeCopy.canonicalPath}`;
   let imageUrl = leadWallpaper
     ? getWallpaperPreviewUrl(leadWallpaper)
     : `${CANONICAL_ORIGIN}/og-default.png`;
@@ -166,33 +169,25 @@ export function syncDocumentSeo(params: {
   } else if (selectedWallpaper) {
     const tier = getResolutionTier(selectedWallpaper.width, selectedWallpaper.height);
     title = `${selectedWallpaper.title} — Free ${tier} ${selectedWallpaper.orientation} Wallpaper | Free Walls`;
-    description = [
-      selectedWallpaper.description,
-      `Download "${selectedWallpaper.title}" (${selectedWallpaper.width} × ${selectedWallpaper.height} ${tier}) by ${selectedWallpaper.uploaderName}, shot on ${selectedWallpaper.deviceModel}.`,
-      'Free forever with zero watermarks.',
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .slice(0, 300);
+    description = buildWallpaperMetaDescription({
+      title: selectedWallpaper.title,
+      width: selectedWallpaper.width,
+      height: selectedWallpaper.height,
+      tier,
+      uploaderName: selectedWallpaper.uploaderName,
+      deviceModel: selectedWallpaper.deviceModel,
+      captureSettings: selectedWallpaper.captureSettings,
+    });
     canonicalUrl = `${CANONICAL_ORIGIN}/wallpaper/${encodeURIComponent(selectedWallpaper.id)}`;
     imageUrl = getWallpaperPreviewUrl(selectedWallpaper);
   } else if (filters.tab === 'explore') {
-    if (filters.selectedTag) {
-      const displayTag = filters.selectedTag.replace(/-/g, ' ');
-      title = `${displayTag} Wallpapers — Free Full-Resolution Photos | Free Walls`;
-      description = `Browse free full-resolution ${displayTag} wallpapers for desktop and mobile with camera EXIF metadata and zero watermarks.`;
-      canonicalUrl = `${CANONICAL_ORIGIN}/tag/${encodeURIComponent(filters.selectedTag)}`;
-    } else if (filters.orientation === 'landscape') {
-      title = 'Free Desktop Wallpapers (4K & Widescreen) — Free Walls';
-      description =
-        'Download free full-resolution 4K and widescreen desktop wallpapers captured on cameras and smartphones, with EXIF metadata and zero watermarks.';
-      canonicalUrl = `${CANONICAL_ORIGIN}/desktop`;
-    } else if (filters.orientation === 'portrait') {
-      title = 'Free Phone Wallpapers (iPhone & Android 4K) — Free Walls';
-      description =
-        'Download free full-resolution vertical portrait wallpapers for iPhone and Android Lock Screens, complete with EXIF metadata and zero watermarks.';
-      canonicalUrl = `${CANONICAL_ORIGIN}/phone`;
-    }
+    const copy = getGallerySeoCopy({
+      orientation: filters.orientation,
+      selectedTag: filters.selectedTag,
+    });
+    title = copy.title;
+    description = copy.description;
+    canonicalUrl = `${CANONICAL_ORIGIN}${copy.canonicalPath}`;
   } else if (filters.tab === 'favorites') {
     title = 'Saved Favorites — Free Walls';
   } else if (filters.tab === 'uploads') {

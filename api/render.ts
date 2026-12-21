@@ -7,6 +7,17 @@ import {
   type LegalDocument,
 } from '../src/data/legalContent.js';
 import {
+  buildWallpaperMetaDescription,
+  CANONICAL_ORIGIN,
+  EDITORIAL_CONTENT,
+  EXIF_SPEC_URL,
+  getGallerySeoCopy,
+  getShareLinks,
+  HOME_SHARE_LINKS,
+  normalizeSeoTagSlug,
+  type EditorialSegment,
+} from '../src/data/seoContent.js';
+import {
   escapeHtml,
   fetchPublicWallpaperByIdForSeo,
   fetchPublicWallpapersForSeo,
@@ -16,7 +27,6 @@ import {
   type SeoWallpaper,
 } from './_lib/publicWallpapers.js';
 
-const CANONICAL_ORIGIN = 'https://freewalls.vercel.app';
 const templateCache = new Map<string, string>();
 
 function resolveRequestOrigin(request: Request): string {
@@ -122,6 +132,7 @@ function buildHeadTags(params: {
     ...preconnectLinks,
     ...preloadLinks,
     `<meta property="og:site_name" content="Free Walls" />`,
+    `<meta property="og:locale" content="en_US" />`,
     `<meta property="og:type" content="${ogType}" />`,
     `<meta property="og:url" content="${escapeHtml(canonicalUrl)}" />`,
     `<meta property="og:title" content="${escapeHtml(title)}" />`,
@@ -156,6 +167,103 @@ function renderNavHtml(): string {
   </header>`;
 }
 
+function sanitizeDownloadHref(rawUrl: string): string {
+  const clean = (rawUrl || '').trim();
+  if (clean.startsWith('/api/uploads/')) return clean;
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return clean;
+  } catch {
+    // Reject malformed URLs
+  }
+  return '#';
+}
+
+function renderEditorialSegmentsHtml(segments: EditorialSegment[]): string {
+  return segments
+    .map((seg) => {
+      if (seg.type === 'text') return escapeHtml(seg.value);
+      if (seg.type === 'strong') {
+        return `<strong class="font-semibold text-zinc-900 dark:text-zinc-100">${escapeHtml(seg.value)}</strong>`;
+      }
+      if (seg.type === 'internal') {
+        return `<a href="${escapeHtml(seg.path)}" class="font-medium text-zinc-900 dark:text-zinc-100 underline underline-offset-2 decoration-zinc-300 dark:decoration-zinc-700">${escapeHtml(seg.label)}</a>`;
+      }
+      return `<a href="${escapeHtml(seg.href)}" target="_blank" rel="noopener noreferrer" class="font-medium text-zinc-900 dark:text-zinc-100 underline underline-offset-2 decoration-zinc-300 dark:decoration-zinc-700">${escapeHtml(seg.label)}</a>`;
+    })
+    .join('');
+}
+
+function renderShareLinksHtml(links: ReturnType<typeof getShareLinks>, promptText: string): string {
+  const anchors = links
+    .map(
+      (item) =>
+        `<a href="${escapeHtml(item.href)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs font-medium text-zinc-700 dark:text-zinc-300">${escapeHtml(item.label)}</a>`,
+    )
+    .join('');
+
+  return `
+    <div class="social-share pt-6 border-t border-zinc-200/80 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-4">
+      <p class="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400">${escapeHtml(promptText)}</p>
+      <div aria-label="Share on social media" class="flex flex-wrap items-center gap-2">${anchors}</div>
+    </div>`;
+}
+
+function renderEditorialSsrHtml(): string {
+  const introHtml = renderEditorialSegmentsHtml(EDITORIAL_CONTENT.intro);
+  const pillarsHtml = EDITORIAL_CONTENT.pillars
+    .map(
+      (pillar) => `
+        <div class="space-y-3">
+          <h3 class="font-display text-base font-semibold text-zinc-950 dark:text-zinc-100">${escapeHtml(pillar.heading)}</h3>
+          ${pillar.paragraphs
+            .map(
+              (p) =>
+                `<p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">${renderEditorialSegmentsHtml(p)}</p>`,
+            )
+            .join('')}
+        </div>`,
+    )
+    .join('');
+
+  const shareBarHtml = renderShareLinksHtml(
+    HOME_SHARE_LINKS,
+    'Like sharing ad-free photography? Spread Free Walls with photographers and setup enthusiasts.',
+  );
+
+  return `
+  <section aria-label="About Free Walls" class="border-t border-zinc-200 dark:border-zinc-800 bg-[#FAFAFA] dark:bg-[#09090B]">
+    <div class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-10">
+      <div class="max-w-3xl space-y-3">
+        <h2 class="font-display text-xl sm:text-2xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">${escapeHtml(EDITORIAL_CONTENT.heading)}</h2>
+        <p class="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed">${introHtml}</p>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-8 lg:gap-10">${pillarsHtml}</div>
+      ${shareBarHtml}
+    </div>
+  </section>`;
+}
+
+function renderFooterHtml(): string {
+  return `
+  <footer class="border-t border-zinc-200 dark:border-zinc-800 py-8 mt-auto">
+    <div class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
+      <div class="flex items-center gap-2">
+        <span class="font-display font-semibold text-zinc-900 dark:text-zinc-100">Free Walls</span>
+        <span aria-hidden="true">·</span>
+        <span>Free forever for every photographer and screen.</span>
+      </div>
+      <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+        <span>No paywalls · No watermarks · Original full-resolution downloads</span>
+        <nav aria-label="Legal" class="inline-flex items-center gap-3">
+          <a href="/privacy" class="font-medium hover:text-zinc-900 dark:hover:text-zinc-100">Privacy Policy</a>
+          <a href="/terms" class="font-medium hover:text-zinc-900 dark:hover:text-zinc-100">Terms of Service</a>
+        </nav>
+      </div>
+    </div>
+  </footer>`;
+}
+
 function renderGallerySsrHtml(params: {
   heading: string;
   subheading: string;
@@ -184,9 +292,9 @@ function renderGallerySsrHtml(params: {
           <img src="${escapeHtml(thumb)}" alt="${escapeHtml(alt)}" width="${w.width}" height="${w.height}" loading="lazy" class="w-full h-auto object-cover" />
         </a>
         <div class="pt-2.5 px-0.5">
-          <h2 class="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
+          <p class="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
             <a href="/wallpaper/${encodeURIComponent(w.id)}">${escapeHtml(w.title)}</a>
-          </h2>
+          </p>
           <p class="text-xs font-medium text-zinc-500 dark:text-zinc-400">${escapeHtml(w.uploaderName)} · ${escapeHtml(w.deviceModel)}</p>
         </div>
       </article>`;
@@ -208,7 +316,9 @@ function renderGallerySsrHtml(params: {
     <section aria-label="Wallpaper gallery" class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-16">
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">${cards}</div>
     </section>
+    ${renderEditorialSsrHtml()}
   </main>
+  ${renderFooterHtml()}
 </div>`;
 }
 
@@ -220,6 +330,7 @@ function renderWallpaperSsrHtml(params: {
   const { wallpaper, related, origin } = params;
   const preview = getPreviewUrlForSeo(wallpaper, origin, 960);
   const tier = getResolutionTierLabel(wallpaper.width, wallpaper.height);
+  const canonicalUrl = `${origin}/wallpaper/${encodeURIComponent(wallpaper.id)}`;
   const alt = `${wallpaper.title} — ${wallpaper.orientation} ${tier} wallpaper shot on ${wallpaper.deviceModel} by ${wallpaper.uploaderName}`;
 
   const tagLinks = wallpaper.tags
@@ -237,10 +348,15 @@ function renderWallpaperSsrHtml(params: {
     )
     .join('');
 
+  const shareBarHtml = renderShareLinksHtml(
+    getShareLinks(canonicalUrl, `${wallpaper.title} — Free ${tier} Wallpaper on Free Walls`),
+    `Share "${wallpaper.title}" with fellow photography and wallpaper fans.`,
+  );
+
   return `
 <div class="min-h-screen flex flex-col bg-[#FAFAFA] text-[#111113] dark:bg-[#09090B] dark:text-[#F4F4F5]">
   ${renderNavHtml()}
-  <main class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+  <main class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8 flex-1">
     <article class="grid grid-cols-1 lg:grid-cols-[1fr_390px] gap-8 items-start">
       <figure class="rounded-2xl overflow-hidden bg-[#0B0B0D] p-4 flex items-center justify-center">
         <img src="${escapeHtml(preview)}" alt="${escapeHtml(alt)}" width="${wallpaper.width}" height="${wallpaper.height}" class="max-w-full h-auto object-contain rounded-lg" />
@@ -249,7 +365,8 @@ function renderWallpaperSsrHtml(params: {
         <p class="text-xs text-zinc-500 dark:text-zinc-400 capitalize">${escapeHtml(wallpaper.orientation)} wallpaper · ${escapeHtml(tier)} · Free forever</p>
         <h1 class="font-display text-3xl font-semibold text-zinc-950 dark:text-zinc-50">${escapeHtml(wallpaper.title)}</h1>
         ${wallpaper.description ? `<p class="text-sm text-zinc-600 dark:text-zinc-400">${escapeHtml(wallpaper.description)}</p>` : ''}
-        <p class="text-sm font-medium text-zinc-800 dark:text-zinc-200">Captured by ${escapeHtml(wallpaper.uploaderName)}</p>
+        <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">Download &ldquo;${escapeHtml(wallpaper.title)}&rdquo; as an original ${escapeHtml(tier)} ${escapeHtml(wallpaper.orientation)} wallpaper shot on ${escapeHtml(wallpaper.deviceModel)} by ${escapeHtml(wallpaper.uploaderName)}, free forever with zero watermarks.</p>
+        <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">All camera EXIF telemetry below is extracted directly from the original upload, while embedded GPS coordinates and location tags are stripped before publishing.</p>
         <dl class="grid grid-cols-2 gap-3 text-sm">
           <div class="col-span-2"><dt class="text-xs text-zinc-500">Device</dt><dd>${escapeHtml(wallpaper.deviceModel)}</dd></div>
           <div><dt class="text-xs text-zinc-500">Resolution</dt><dd>${wallpaper.width} × ${wallpaper.height}</dd></div>
@@ -259,11 +376,18 @@ function renderWallpaperSsrHtml(params: {
           <div><dt class="text-xs text-zinc-500">Focal Length</dt><dd>${escapeHtml(wallpaper.focalLength || 'Not recorded')}</dd></div>
         </dl>
         ${tagLinks ? `<div class="flex flex-wrap gap-2">${tagLinks}</div>` : ''}
-        <a href="${escapeHtml(wallpaper.imageUrl)}" download class="inline-flex items-center justify-center px-5 py-2.5 rounded-lg bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 text-sm font-medium">Download Full Resolution</a>
+        <a href="${escapeHtml(sanitizeDownloadHref(wallpaper.imageUrl))}" download class="inline-flex items-center justify-center px-5 py-2.5 rounded-lg bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 text-sm font-medium">Download Full Resolution</a>
       </div>
     </article>
+    <section class="pt-6 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
+      <h2 class="text-sm font-semibold text-zinc-950 dark:text-zinc-100">Full-Resolution File &amp; Capture Details</h2>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">This original ${wallpaper.width} &times; ${wallpaper.height} photograph is served without compression or paywalls for personal desktop, laptop, tablet, and smartphone screens. Selecting Download Full Resolution retrieves the contributor&rsquo;s clean, full-quality image file rather than a cropped preview thumbnail, preserving fine tonal detail across 4K, Retina, and OLED panels.</p>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">Technical capture fields above follow the <a href="${escapeHtml(EXIF_SPEC_URL)}" target="_blank" rel="noopener noreferrer" class="underline">EXIF photography standard</a> while keeping shooting coordinates strictly private through lossless metadata sanitization. You can also save favorites or publish full-resolution shots from web or mobile. Continue exploring framed shots in the <a href="/desktop" class="underline">Desktop 4K Wallpaper Gallery</a> or browse portrait backgrounds in the <a href="/phone" class="underline">Vertical Phone Wallpaper Collection</a>.</p>
+    </section>
+    ${shareBarHtml}
     ${relatedLinks ? `<section class="pt-6 border-t border-zinc-200 dark:border-zinc-800 space-y-3"><h2 class="text-sm font-semibold">More wallpapers on Free Walls</h2><div class="flex flex-wrap gap-4">${relatedLinks}</div></section>` : ''}
   </main>
+  ${renderFooterHtml()}
 </div>`;
 }
 
@@ -305,6 +429,7 @@ function renderLegalSsrHtml(doc: LegalDocument): string {
       </div>
     </article>
   </main>
+  ${renderFooterHtml()}
 </div>`;
 }
 
@@ -431,15 +556,15 @@ export async function GET(request: Request): Promise<Response> {
       const previewUrl = getPreviewUrlForSeo(wallpaper, canonicalOrigin, 960);
       const canonicalUrl = `${canonicalOrigin}/wallpaper/${encodeURIComponent(wallpaper.id)}`;
       const title = `${wallpaper.title} — Free ${tier} ${wallpaper.orientation} Wallpaper | Free Walls`;
-      const description = [
-        wallpaper.description,
-        `Download "${wallpaper.title}" (${wallpaper.width} × ${wallpaper.height} ${tier}) by ${wallpaper.uploaderName}, shot on ${wallpaper.deviceModel}.`,
-        wallpaper.captureSettings ? `EXIF: ${wallpaper.captureSettings}.` : '',
-        'Free forever with zero watermarks.',
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .slice(0, 300);
+      const description = buildWallpaperMetaDescription({
+        title: wallpaper.title,
+        width: wallpaper.width,
+        height: wallpaper.height,
+        tier,
+        uploaderName: wallpaper.uploaderName,
+        deviceModel: wallpaper.deviceModel,
+        captureSettings: wallpaper.captureSettings,
+      });
 
       const jsonLd = {
         '@context': 'https://schema.org',
@@ -528,50 +653,34 @@ export async function GET(request: Request): Promise<Response> {
 
     // Handle /, /desktop, /phone, /tag/:tag
     let filtered = allWallpapers;
-    let canonicalUrl = `${canonicalOrigin}/`;
-    let title = 'Free Walls — Original Full-Resolution Wallpapers, Free Forever';
-    let description =
-      'Free Walls is a free-forever community gallery for full-quality desktop and phone wallpapers captured on cameras and smartphones, with automatic EXIF metadata.';
-    let heading = 'Original photography for every screen, free forever.';
-    let subheading =
-      'Full-resolution landscape and portrait wallpapers captured on cameras and smartphones, shared with photographer credits and automatic EXIF metadata.';
+    let routeOrientation: 'all' | 'landscape' | 'portrait' = 'all';
+    let routeTag: string | null = null;
 
     if (route === 'desktop') {
       filtered = allWallpapers.filter((w) =>
         w.width > 0 && w.height > 0 ? w.width > w.height : w.orientation === 'landscape',
       );
-      canonicalUrl = `${canonicalOrigin}/desktop`;
-      title = 'Free Desktop Wallpapers (4K & Widescreen) — Free Walls';
-      description =
-        'Download free full-resolution 4K and widescreen desktop wallpapers captured on cameras and smartphones, with EXIF metadata and zero watermarks.';
-      heading = 'Full-resolution desktop wallpapers, free forever.';
-      subheading =
-        'Landscape and widescreen photography ready for Mac, Windows, and ultrawide monitors.';
+      routeOrientation = 'landscape';
     } else if (route === 'phone') {
       filtered = allWallpapers.filter((w) =>
         w.width > 0 && w.height > 0 ? w.height > w.width : w.orientation === 'portrait',
       );
-      canonicalUrl = `${canonicalOrigin}/phone`;
-      title = 'Free Phone Wallpapers (iPhone & Android 4K) — Free Walls';
-      description =
-        'Download free full-resolution vertical portrait wallpapers for iPhone and Android Lock Screens, complete with EXIF metadata and zero watermarks.';
-      heading = 'Full-resolution phone wallpapers, free forever.';
-      subheading =
-        'Crisp vertical photography tailored for iPhone and Android lock and home screens.';
+      routeOrientation = 'portrait';
     } else if (route === 'tag') {
-      const rawTag = decodeURIComponent(reqUrl.searchParams.get('tag') || '')
-        .trim()
-        .toLowerCase();
-      filtered = allWallpapers.filter((w) =>
-        w.tags.some((t) => t.trim().toLowerCase() === rawTag),
-      );
-      const displayTag = rawTag.replace(/-/g, ' ');
-      canonicalUrl = `${canonicalOrigin}/tag/${encodeURIComponent(rawTag)}`;
-      title = `${displayTag ? `${displayTag} Wallpapers` : 'Tagged Wallpapers'} — Free Full-Resolution Photos | Free Walls`;
-      description = `Browse free full-resolution ${displayTag} wallpapers for desktop and mobile with camera EXIF metadata and zero watermarks.`;
-      heading = `${displayTag ? `${displayTag} wallpapers` : 'Tagged wallpapers'}`;
-      subheading = `Full-resolution ${displayTag} photography shared free forever on Free Walls.`;
+      const normalized = normalizeSeoTagSlug(reqUrl.searchParams.get('tag') || '');
+      routeTag = normalized || null;
+      if (routeTag) {
+        filtered = allWallpapers.filter((w) =>
+          w.tags.some((t) => normalizeSeoTagSlug(t) === routeTag),
+        );
+      }
     }
+
+    const { title, description, heading, subheading, canonicalPath } = getGallerySeoCopy({
+      orientation: routeOrientation,
+      selectedTag: routeTag,
+    });
+    const canonicalUrl = `${canonicalOrigin}${canonicalPath}`;
 
     const leadItem = filtered[0] ?? allWallpapers[0];
     const ogImageUrl = leadItem

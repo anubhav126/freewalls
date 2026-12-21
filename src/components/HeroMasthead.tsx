@@ -1,5 +1,6 @@
 import { LogIn, LogOut, Moon, Sun } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import { getGallerySeoCopy } from '../data/seoContent';
 
 interface HeroMastheadProps {
   user: User | null;
@@ -26,21 +27,10 @@ export function HeroMasthead({
   onSignOut,
   onToggleTheme,
 }: HeroMastheadProps) {
-  const heading = selectedTag
-    ? `${selectedTag.replace(/-/g, ' ')} wallpapers, free forever.`
-    : orientation === 'landscape'
-      ? 'Full-resolution desktop wallpapers, free forever.'
-      : orientation === 'portrait'
-        ? 'Full-resolution phone wallpapers, free forever.'
-        : 'Original photography for every screen, free forever.';
-
-  const subtitle = selectedTag
-    ? `Full-resolution ${selectedTag.replace(/-/g, ' ')} photography captured on cameras and smartphones, with automatic EXIF metadata and zero watermarks.`
-    : orientation === 'landscape'
-      ? 'Landscape and widescreen wallpapers ready for Mac, Windows, and ultrawide displays, with photographer credits and EXIF metadata.'
-      : orientation === 'portrait'
-        ? 'Crisp vertical photography tailored for iPhone and Android lock and home screens, shared free forever with EXIF metadata.'
-        : 'Full-resolution landscape and portrait wallpapers captured on cameras and smartphones, shared with photographer credits and automatic EXIF metadata.';
+  const { heading, subheading: subtitle } = getGallerySeoCopy({
+    orientation,
+    selectedTag,
+  });
 
   return (
     <section className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-5 sm:pt-10 sm:pb-7">

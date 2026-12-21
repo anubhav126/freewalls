@@ -33,6 +33,8 @@ import { Header } from './components/Header';
 import { HeroMasthead } from './components/HeroMasthead';
 import { FilterToolbar } from './components/FilterToolbar';
 import { WallpaperGrid } from './components/WallpaperGrid';
+import { EditorialSection } from './components/EditorialSection';
+import { CANONICAL_ORIGIN } from './data/seoContent';
 import type { LegalDocKind } from './data/legalContent';
 
 const LegalPage = lazy(() =>
@@ -775,6 +777,32 @@ function FreeWallsApp() {
               onOpenUpload={handleOpenUpload}
               onSwitchToExplore={handleSwitchToExplore}
             />
+
+            {filters.tab === 'explore' && (
+              <EditorialSection
+                onSelectOrientation={(orientation) =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    tab: 'explore',
+                    orientation,
+                    selectedTag: null,
+                  }))
+                }
+                onCopySiteLink={() => {
+                  if (
+                    typeof navigator !== 'undefined' &&
+                    typeof navigator.clipboard?.writeText === 'function'
+                  ) {
+                    void navigator.clipboard
+                      .writeText(`${CANONICAL_ORIGIN}/`)
+                      .then(() => showNotice('Gallery link copied to clipboard'))
+                      .catch(() => showNotice(`${CANONICAL_ORIGIN}/`));
+                  } else {
+                    showNotice(`${CANONICAL_ORIGIN}/`);
+                  }
+                }}
+              />
+            )}
           </>
         )}
       </main>

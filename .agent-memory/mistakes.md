@@ -1,0 +1,52 @@
+# Mistake & Engineering Memory Log
+
+Logged automatically by the Memory Agent whenever verification, eval judging, or human review catches an error or missed edge case.
+Every agent reads matching entries before starting new work.
+## M-0001: Omitted .js extensions on relative TypeScript imports in api/*.ts
+- **Date:** 2026-12-21T20:16:19.656Z
+- **Domain:** api-esm | **Caught by:** verifier
+- **Files:** `api/render.ts`, `api/sitemap.ts`
+- **Root Cause:** Vercel NodeNext ESM runtime fails module resolution without explicit .js import specifiers even when Vite passes.
+- **Prevention Rule:** Always suffix relative local imports inside api/*.ts with .js and verify with NodeNext tsc.
+- **Verify Check:** npx.cmd tsc --ignoreConfig --noEmit --module nodenext --moduleResolution nodenext --target es2022 --types node --skipLibCheck api/render.ts api/sitemap.ts
+
+## M-0002: Meta description above 155 characters exceeded 1000px SERP limit
+- **Date:** 2026-12-21T20:16:19.778Z
+- **Domain:** seo | **Caught by:** evals
+- **Files:** `src/data/seoContent.ts`, `index.html`, `api/render.ts`
+- **Root Cause:** 158-char home meta description measured 1006px in SEO checker against 1000px cap.
+- **Prevention Rule:** Keep all gallery meta descriptions <= 145 chars and enforce bounds in unit tests.
+- **Verify Check:** npx.cmd tsx --test src/utils/*.test.ts
+
+## M-0003: Verify stamp invalidated itself after git commit due to HEAD+status hashing
+- **Date:** 2026-12-21T21:22:45.336Z
+- **Domain:** hooks | **Caught by:** verifier
+- **Files:** `scripts/verify_gate.mjs`
+- **Root Cause:** Hashing git HEAD and status changed on commit even when file contents matched the verified state.
+- **Prevention Rule:** Hash working tree content via temporary GIT_INDEX_FILE write-tree so stamps survive clean commits while changing on any edit.
+- **Verify Check:** node C:/Users/aadhi/.gemini/config/plugins/dev-orchestrator/scripts/eval_runner.mjs
+
+## M-0004: Double decodeURIComponent in api/render.ts tag route crashes on percent signs and bypasses normalizeTag
+- **Date:** 2026-12-21T21:26:36.355Z
+- **Domain:** ssr-seo | **Caught by:** verifier
+- **Files:** `api/render.ts`, `src/data/seoContent.ts`
+- **Root Cause:** URL.searchParams.get() already percent-decodes once; calling decodeURIComponent again throws URIError on '%' and lacks normalizeTag cleanup.
+- **Prevention Rule:** Never double-decode searchParams; normalize tag params cleanly with normalizeTag before rendering SSR metadata or headings.
+- **Verify Check:** npx.cmd tsx --test src/utils/*.test.ts
+
+## M-0005: Unbounded tag/wallpaper truncation breached 145-char limit and risked lone UTF-16 surrogates
+- **Date:** 2026-12-21T21:26:36.482Z
+- **Domain:** seo | **Caught by:** verifier
+- **Files:** `src/data/seoContent.ts`, `src/utils/seo.ts`
+- **Root Cause:** Tag templates added unclipped user tags into meta descriptions and slice(0,145) cut across UTF-16 surrogate pairs.
+- **Prevention Rule:** Use code-point-safe truncation (Array.from / surrogate check), sanitize empty/whitespace inputs, and clamp all tag/wallpaper descriptions <= 145 chars.
+- **Verify Check:** npx.cmd tsx --test src/utils/*.test.ts
+
+## M-0006: git add :(exclude) exited 1 when .verify-stamp.json existed and was already in .gitignore
+- **Date:** 2026-12-21T21:38:06.528Z
+- **Domain:** hooks | **Caught by:** verifier
+- **Files:** `scripts/verify_gate.mjs`
+- **Root Cause:** Git refuses explicit pathspecs referencing gitignored files during git add -A, causing computeWorkspaceSignature to fall back to non-git-workspace.
+- **Prevention Rule:** Run git add -A followed by git rm -f --cached --ignore-unmatch on the stamp path inside GIT_INDEX_FILE, and run approve before the shell command that executes git push.
+- **Verify Check:** node C:/Users/aadhi/.gemini/config/plugins/dev-orchestrator/scripts/eval_runner.mjs
+
