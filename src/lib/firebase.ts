@@ -11,11 +11,13 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocFromServer,
   getDocs,
   getFirestore,
   increment,
+  initializeFirestore,
   limit,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   query,
   serverTimestamp,
   setDoc,
@@ -24,6 +26,7 @@ import {
   where,
   writeBatch,
   type DocumentData,
+  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { DeviceType, Orientation, WallpaperItem } from '../types/wallpaper';
@@ -33,7 +36,24 @@ import { buildCaptureSettingsSummary } from '../utils/exifParser';
 import { deleteVercelBlobImage } from './blobUpload';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createWebFirestore(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId,
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createWebFirestore();
 export const auth = getAuth(app);
 
 const googleProvider = new GoogleAuthProvider();
@@ -91,24 +111,55 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection(): Promise<void> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
-void testConnection();
-
+const PROFILE_SYNC_STORAGE_KEY = 'freewalls-profile-sync-v1';
+const PROFILE_SYNC_TTL_MS = 24 * 60 * 60 * 1000;
 const syncedProfileUids = new Set<string>();
 const pendingProfileSync = new Map<string, Promise<void>>();
 
-export async function ensureUserProfile(user: User): Promise<void> {
-  if (syncedProfileUids.has(user.uid)) {
-    return;
+function readStoredProfileSync(uid: string, signature: string): boolean {
+  try {
+    const raw = localStorage.getItem(PROFILE_SYNC_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { uid?: string; sig?: string; ts?: number };
+    return (
+      parsed.uid === uid &&
+      parsed.sig === signature &&
+      typeof parsed.ts === 'number' &&
+      Date.now() - parsed.ts < PROFILE_SYNC_TTL_MS
+    );
+  } catch {
+    return false;
+  }
+}
+
+function writeStoredProfileSync(uid: string, signature: string): void {
+  try {
+    localStorage.setItem(
+      PROFILE_SYNC_STORAGE_KEY,
+      JSON.stringify({ uid, sig: signature, ts: Date.now() }),
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export async function ensureUserProfile(user: User, forceRefresh = false): Promise<void> {
+  const safeDisplayName =
+    (user.displayName || 'Photographer')
+      .trim()
+      .slice(0, WALLPAPER_CONSTRAINTS.uploaderNameMax) || 'Photographer';
+  const safePhotoUrl =
+    user.photoURL && user.photoURL.startsWith('https://')
+      ? user.photoURL.slice(0, 500)
+      : '';
+  const signature = `${safeDisplayName}|${safePhotoUrl}`;
+
+  if (!forceRefresh) {
+    if (syncedProfileUids.has(user.uid)) return;
+    if (readStoredProfileSync(user.uid, signature)) {
+      syncedProfileUids.add(user.uid);
+      return;
+    }
   }
 
   const inflight = pendingProfileSync.get(user.uid);
@@ -119,14 +170,6 @@ export async function ensureUserProfile(user: User): Promise<void> {
   const task = (async () => {
     const path = `users/${user.uid}`;
     const userRef = doc(db, 'users', user.uid);
-    const safeDisplayName =
-      (user.displayName || 'Photographer')
-        .trim()
-        .slice(0, WALLPAPER_CONSTRAINTS.uploaderNameMax) || 'Photographer';
-    const safePhotoUrl =
-      user.photoURL && user.photoURL.startsWith('https://')
-        ? user.photoURL.slice(0, 500)
-        : '';
 
     try {
       const existing = await getDoc(userRef);
@@ -168,6 +211,7 @@ export async function ensureUserProfile(user: User): Promise<void> {
         }
       }
       syncedProfileUids.add(user.uid);
+      writeStoredProfileSync(user.uid, signature);
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
     } finally {
@@ -189,6 +233,11 @@ export async function signOutUser(): Promise<void> {
   const currentUid = auth.currentUser?.uid;
   if (currentUid) {
     syncedProfileUids.delete(currentUid);
+  }
+  try {
+    localStorage.removeItem(PROFILE_SYNC_STORAGE_KEY);
+  } catch {
+    // ignore
   }
   await signOut(auth);
 }
@@ -326,6 +375,22 @@ export async function fetchPublicWallpapers(): Promise<WallpaperItem[]> {
     return items;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchPublicWallpaperById(id: string): Promise<WallpaperItem | null> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return null;
+  const path = `wallpapers/${id}`;
+  try {
+    const snap = await getDoc(doc(db, 'wallpapers', id));
+    if (!snap.exists()) return null;
+    const parsed = docToWallpaper(snap.id, snap.data());
+    if (!parsed || parsed.visibility !== 'public' || parsed.status === 'processing' || parsed.status === 'failed') {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
   }
 }
 

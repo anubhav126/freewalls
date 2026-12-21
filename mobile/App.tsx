@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
@@ -302,8 +302,8 @@ function FreeWallsMobile() {
       };
     }
 
-    ensureUserProfile(user)
-      .then(() => Promise.all([fetchUserFavoriteIds(user.uid), fetchUserOwnWallpapers(user.uid)]))
+    void ensureUserProfile(user).catch(() => {});
+    Promise.all([fetchUserFavoriteIds(user.uid), fetchUserOwnWallpapers(user.uid)])
       .then(([ids, own]) => {
         if (active) {
           setFavoriteIds(new Set(ids));
@@ -326,10 +326,12 @@ function FreeWallsMobile() {
     filters.tab === 'explore' ||
     (filters.tab === 'favorites' && favoritedWallpapersCount >= 10);
 
-  const effectiveFilters = useMemo(
-    () => (showFilterControls ? filters : { ...DEFAULT_FILTERS, tab: filters.tab }),
-    [filters, showFilterControls],
-  );
+  const deferredSearchQuery = useDeferredValue(filters.searchQuery);
+
+  const effectiveFilters = useMemo(() => {
+    const base = showFilterControls ? filters : { ...DEFAULT_FILTERS, tab: filters.tab };
+    return { ...base, searchQuery: deferredSearchQuery };
+  }, [filters, showFilterControls, deferredSearchQuery]);
 
   const popularTags = useMemo(() => extractPopularTags(wallpapers, 12), [wallpapers]);
 
@@ -391,6 +393,18 @@ function FreeWallsMobile() {
     () => (selectedWallpaperId ? visibleWallpapers.findIndex((w) => w.id === selectedWallpaperId) : -1),
     [visibleWallpapers, selectedWallpaperId],
   );
+
+  // Prefetch adjacent Prev/Next images when inspecting a wallpaper
+  useEffect(() => {
+    if (selectedIndex < 0) return;
+    const adjacent = [
+      selectedIndex > 0 ? visibleWallpapers[selectedIndex - 1] : null,
+      selectedIndex < visibleWallpapers.length - 1 ? visibleWallpapers[selectedIndex + 1] : null,
+    ].filter((item): item is WallpaperItem => Boolean(item));
+    if (adjacent.length > 0) {
+      prefetchTopPreviews(adjacent);
+    }
+  }, [selectedIndex, visibleWallpapers]);
 
   const handleFeedScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const y = event.nativeEvent.contentOffset.y;
@@ -1234,6 +1248,14 @@ function FreeWallsMobile() {
         onSelectTag={(tag) => {
           setNavHidden(false);
           setFilters((prev) => ({ ...prev, tab: 'explore', selectedTag: tag }));
+        }}
+        onSelectQuery={(queryText) => {
+          setNavHidden(false);
+          setFilters({
+            ...DEFAULT_FILTERS,
+            tab: 'explore',
+            searchQuery: queryText,
+          });
         }}
         onDelete={(w) => void handleDelete(w)}
         onReplacePhoto={(w) => void handleReplacePhoto(w)}

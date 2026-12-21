@@ -7,6 +7,8 @@ interface HeroMastheadProps {
   authError: string | null;
   isDark: boolean;
   totalCount: number;
+  orientation?: 'all' | 'landscape' | 'portrait';
+  selectedTag?: string | null;
   onSignIn: () => void;
   onSignOut: () => void;
   onToggleTheme: () => void;
@@ -18,10 +20,28 @@ export function HeroMasthead({
   authError,
   isDark,
   totalCount,
+  orientation = 'all',
+  selectedTag = null,
   onSignIn,
   onSignOut,
   onToggleTheme,
 }: HeroMastheadProps) {
+  const heading = selectedTag
+    ? `${selectedTag.replace(/-/g, ' ')} wallpapers, free forever.`
+    : orientation === 'landscape'
+      ? 'Full-resolution desktop wallpapers, free forever.'
+      : orientation === 'portrait'
+        ? 'Full-resolution phone wallpapers, free forever.'
+        : 'Original photography for every screen, free forever.';
+
+  const subtitle = selectedTag
+    ? `Full-resolution ${selectedTag.replace(/-/g, ' ')} photography captured on cameras and smartphones, with automatic EXIF metadata and zero watermarks.`
+    : orientation === 'landscape'
+      ? 'Landscape and widescreen wallpapers ready for Mac, Windows, and ultrawide displays, with photographer credits and EXIF metadata.'
+      : orientation === 'portrait'
+        ? 'Crisp vertical photography tailored for iPhone and Android lock and home screens, shared free forever with EXIF metadata.'
+        : 'Full-resolution landscape and portrait wallpapers captured on cameras and smartphones, shared with photographer credits and automatic EXIF metadata.';
+
   return (
     <section className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-5 sm:pt-10 sm:pb-7">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 sm:gap-6 pb-5 sm:pb-7 border-b border-zinc-200 dark:border-zinc-800">
@@ -29,12 +49,11 @@ export function HeroMasthead({
           <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400 tracking-wide">
             Community wallpaper archive · Free forever · Zero watermarks · Original quality
           </p>
-          <h1 className="font-display text-3xl sm:text-4xl lg:text-[44px] font-semibold tracking-tight leading-[1.1] text-zinc-950 dark:text-zinc-50 text-balance">
-            Original photography for every screen, free forever.
+          <h1 className="font-display text-3xl sm:text-4xl lg:text-[44px] font-semibold tracking-tight leading-[1.1] text-zinc-950 dark:text-zinc-50 text-balance capitalize">
+            {heading}
           </h1>
           <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-xl">
-            Full-resolution landscape and portrait wallpapers captured on cameras and smartphones,
-            shared with photographer credits and automatic EXIF metadata.
+            {subtitle}
           </p>
         </div>
 

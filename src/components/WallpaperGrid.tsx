@@ -136,15 +136,23 @@ export function WallpaperGrid({
         aria-label="Loading wallpapers"
         className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-16"
       >
-        <div className="columns-1 sm:columns-2 lg:columns-3 gap-6">
-          {[4 / 3, 3 / 4, 16 / 9, 9 / 16, 4 / 3, 3 / 4].map((ratio, idx) => (
-            <div key={idx} className="break-inside-avoid mb-7 space-y-3">
-              <div
-                className="rounded-xl bg-zinc-200/80 dark:bg-zinc-900 animate-pulse"
-                style={{ aspectRatio: String(ratio) }}
-              />
-              <div className="h-4 w-2/3 rounded bg-zinc-200/80 dark:bg-zinc-900 animate-pulse" />
-              <div className="h-3 w-1/2 rounded bg-zinc-200/60 dark:bg-zinc-900/70 animate-pulse" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 items-start">
+          {[
+            [4 / 3, 9 / 16],
+            [3 / 4, 4 / 3],
+            [16 / 9, 3 / 4],
+          ].map((colRatios, colIdx) => (
+            <div key={colIdx} className="space-y-7">
+              {colRatios.map((ratio, idx) => (
+                <div key={idx} className="space-y-3">
+                  <div
+                    className="rounded-xl bg-zinc-200/80 dark:bg-zinc-900 animate-pulse"
+                    style={{ aspectRatio: String(ratio) }}
+                  />
+                  <div className="h-4 w-2/3 rounded bg-zinc-200/80 dark:bg-zinc-900 animate-pulse" />
+                  <div className="h-3 w-1/2 rounded bg-zinc-200/60 dark:bg-zinc-900/70 animate-pulse" />
+                </div>
+              ))}
             </div>
           ))}
         </div>

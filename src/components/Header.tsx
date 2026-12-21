@@ -39,10 +39,15 @@ export function Header({
       <div className="max-w-[1360px] mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
         {/* Zone 1: Brand mark + wordmark */}
         <a
-          href="#explore"
+          href="/"
           onClick={(e) => {
-            e.preventDefault();
-            onSelectExplore();
+            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+              e.preventDefault();
+              onSelectExplore();
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }
           }}
           className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-zinc-950 dark:text-zinc-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 rounded-sm"
         >
@@ -55,30 +60,45 @@ export function Header({
           aria-label="Primary"
           className="hidden md:flex items-center gap-7"
         >
-          <button
-            type="button"
-            onClick={onSelectExplore}
+          <a
+            href="/"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                e.preventDefault();
+                onSelectExplore();
+              }
+            }}
             className={navLinkClass(isExploreAll)}
             aria-current={isExploreAll ? 'page' : undefined}
           >
             Explore
-          </button>
-          <button
-            type="button"
-            onClick={() => onSelectOrientation('landscape')}
+          </a>
+          <a
+            href="/desktop"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                e.preventDefault();
+                onSelectOrientation('landscape');
+              }
+            }}
             className={navLinkClass(isLandscape)}
             aria-current={isLandscape ? 'page' : undefined}
           >
             Desktop
-          </button>
-          <button
-            type="button"
-            onClick={() => onSelectOrientation('portrait')}
+          </a>
+          <a
+            href="/phone"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                e.preventDefault();
+                onSelectOrientation('portrait');
+              }
+            }}
             className={navLinkClass(isPortrait)}
             aria-current={isPortrait ? 'page' : undefined}
           >
             Phone
-          </button>
+          </a>
           <button
             type="button"
             onClick={onSelectFavorites}

@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Allow: /api/thumb
+Disallow: /api/blob-upload
+Disallow: /api/blob-delete
+Disallow: /api/process-upload
+Disallow: /api/cleanup-raw
+Disallow: /api/mobile-auth
+
+Sitemap: https://freewalls.vercel.app/sitemap.xml

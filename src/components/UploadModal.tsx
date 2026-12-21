@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   Camera,
-  Check,
   ChevronDown,
   ChevronUp,
   Loader2,
@@ -53,7 +52,7 @@ import {
   type WebImageAnalysisResult,
 } from '../lib/imageAnalysis';
 
-type UploadStage = 'idle' | 'uploading' | 'processing' | 'published' | 'failed';
+type UploadStage = 'idle' | 'uploading' | 'processing' | 'failed';
 
 interface UploadModalProps {
   open: boolean;
@@ -62,7 +61,6 @@ interface UploadModalProps {
   onClose: () => void;
   onSignIn: () => Promise<void>;
   onUploadSuccess: (wallpaper: WallpaperItem) => void;
-  onViewWallpaper: (wallpaper: WallpaperItem) => void;
   onOwnUploadsChanged?: () => void;
 }
 
@@ -73,7 +71,6 @@ export function UploadModal({
   onClose,
   onSignIn,
   onUploadSuccess,
-  onViewWallpaper,
   onOwnUploadsChanged,
 }: UploadModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -103,7 +100,6 @@ export function UploadModal({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [uploadStage, setUploadStage] = useState<UploadStage>('idle');
   const [uploadProgress, setUploadProgress] = useState<number>(0);
-  const [publishedWallpaper, setPublishedWallpaper] = useState<WallpaperItem | null>(null);
 
   const titleEditedRef = useRef(false);
   const tagsEditedRef = useRef(false);
@@ -143,13 +139,12 @@ export function UploadModal({
     setSubmitError(null);
     setUploadStage('idle');
     setUploadProgress(0);
-    setPublishedWallpaper(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleAttemptClose = () => {
     if (isBusy || submittingRef.current) return;
-    if (uploadStage === 'published' || !selectedFile) {
+    if (!selectedFile) {
       resetForm();
       onClose();
       return;
@@ -231,7 +226,6 @@ export function UploadModal({
     setDiscardConfirmOpen(false);
     setUploadStage('idle');
     setUploadProgress(0);
-    setPublishedWallpaper(null);
     setErrors((prev) => ({ ...prev, file: undefined }));
     setSubmitError(null);
 
@@ -479,10 +473,10 @@ export function UploadModal({
         fileSizeBytes: uploaded.fileSizeBytes,
       });
 
-      setPublishedWallpaper(created);
-      setUploadStage('published');
       onUploadSuccess(created);
       onOwnUploadsChanged?.();
+      resetForm();
+      onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Upload failed. Please try again.';
       if (processingIdRef.current) {
@@ -594,35 +588,6 @@ export function UploadModal({
               </span>
             </button>
           </div>
-        ) : uploadStage === 'published' && publishedWallpaper ? (
-          /* Published State */
-          <>
-            <div className="p-8 sm:p-12 flex-1 flex flex-col items-center justify-center text-center gap-3">
-              <span className="w-14 h-14 rounded-full bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
-                <Check className="w-7 h-7" aria-hidden="true" />
-              </span>
-              <h3 className="font-display text-xl font-semibold text-zinc-950 dark:text-zinc-50">
-                Wallpaper published
-              </h3>
-              <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                “{publishedWallpaper.title}” is clean and live in Explore.
-              </p>
-            </div>
-            <div className="px-6 py-4 bg-zinc-50 dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  const target = publishedWallpaper;
-                  resetForm();
-                  onClose();
-                  onViewWallpaper(target);
-                }}
-                className="w-full h-11 rounded-xl bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 text-sm font-semibold transition-colors"
-              >
-                View wallpaper
-              </button>
-            </div>
-          </>
         ) : (
           /* Step 2: Review and publish */
           <form onSubmit={handleSubmit} noValidate className="flex-1 flex flex-col overflow-hidden">

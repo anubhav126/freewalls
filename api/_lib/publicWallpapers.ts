@@ -1,0 +1,285 @@
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0290408139';
+const FIRESTORE_DATABASE_ID =
+  process.env.FIREBASE_FIRESTORE_DATABASE_ID || 'ai-studio-f3941efd-d52a-40fd-8176-31f02959906f';
+
+const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/${FIRESTORE_DATABASE_ID}/documents`;
+const CACHE_TTL_MS = 60_000;
+
+export interface SeoWallpaper {
+  id: string;
+  uploaderUid: string;
+  uploaderName: string;
+  uploaderPhotoUrl: string;
+  title: string;
+  description: string;
+  deviceType: 'camera' | 'phone';
+  deviceModel: string;
+  shutterSpeed: string;
+  iso: string;
+  aperture: string;
+  focalLength: string;
+  captureSettings: string;
+  tags: string[];
+  imageUrl: string;
+  thumbnailUrl?: string;
+  status?: 'processing' | 'published' | 'failed';
+  width: number;
+  height: number;
+  fileSizeBytes: number;
+  orientation: 'landscape' | 'portrait' | 'square';
+  visibility: 'public' | 'private';
+  favoritesCount: number;
+  downloadsCount: number;
+  createdAtMs: number;
+  updatedAtIso?: string;
+  source: 'firestore';
+}
+
+interface FirestoreFieldValue {
+  stringValue?: string;
+  integerValue?: string | number;
+  doubleValue?: number;
+  timestampValue?: string;
+  arrayValue?: { values?: FirestoreFieldValue[] };
+}
+
+interface FirestoreDocument {
+  name?: string;
+  fields?: Record<string, FirestoreFieldValue>;
+  updateTime?: string;
+}
+
+let cachedFeed: { items: SeoWallpaper[]; fetchedAt: number } | null = null;
+let inflightFeed: Promise<SeoWallpaper[]> | null = null;
+
+function readString(fields: Record<string, FirestoreFieldValue>, key: string): string {
+  const val = fields[key]?.stringValue;
+  return typeof val === 'string' ? val : '';
+}
+
+function readNumber(fields: Record<string, FirestoreFieldValue>, key: string, fallback = 0): number {
+  const field = fields[key];
+  if (!field) return fallback;
+  if (typeof field.doubleValue === 'number' && Number.isFinite(field.doubleValue)) {
+    return field.doubleValue;
+  }
+  if (field.integerValue !== undefined) {
+    const parsed = Number(field.integerValue);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  return fallback;
+}
+
+function readTimestampMs(fields: Record<string, FirestoreFieldValue>, key: string): number {
+  const raw = fields[key]?.timestampValue;
+  if (typeof raw === 'string') {
+    const ms = Date.parse(raw);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return readNumber(fields, key, Date.now());
+}
+
+function readTags(fields: Record<string, FirestoreFieldValue>): string[] {
+  const values = fields.tags?.arrayValue?.values;
+  if (!Array.isArray(values)) return [];
+  return values
+    .map((v) => (typeof v?.stringValue === 'string' ? v.stringValue.trim() : ''))
+    .filter(Boolean);
+}
+
+function parseDoc(doc: FirestoreDocument): SeoWallpaper | null {
+  if (!doc.name || !doc.fields) return null;
+  const id = doc.name.split('/').pop() || '';
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return null;
+
+  const fields = doc.fields;
+  const title = readString(fields, 'title');
+  const imageUrl = readString(fields, 'imageUrl');
+  const uploaderName = readString(fields, 'uploaderName');
+  const deviceModel = readString(fields, 'deviceModel');
+  if (!title || !imageUrl || !uploaderName || !deviceModel) return null;
+
+  const visibility = readString(fields, 'visibility') === 'private' ? 'private' : 'public';
+  const rawStatus = readString(fields, 'status');
+  const status =
+    rawStatus === 'processing' || rawStatus === 'failed' || rawStatus === 'published'
+      ? rawStatus
+      : undefined;
+
+  if (visibility !== 'public' || status === 'processing' || status === 'failed') {
+    return null;
+  }
+
+  const rawThumb = readString(fields, 'thumbnailUrl');
+  const rawOrientation = readString(fields, 'orientation');
+  const orientation =
+    rawOrientation === 'portrait' || rawOrientation === 'square' ? rawOrientation : 'landscape';
+
+  const shutterSpeed = readString(fields, 'shutterSpeed');
+  const iso = readString(fields, 'iso');
+  const aperture = readString(fields, 'aperture');
+  const focalLength = readString(fields, 'focalLength');
+  const captureSettings =
+    readString(fields, 'captureSettings') ||
+    [focalLength, aperture, shutterSpeed, iso].filter(Boolean).join(' · ');
+
+  return {
+    id,
+    uploaderUid: readString(fields, 'uploaderUid'),
+    uploaderName,
+    uploaderPhotoUrl: readString(fields, 'uploaderPhotoUrl'),
+    title,
+    description: readString(fields, 'description'),
+    deviceType: readString(fields, 'deviceType') === 'phone' ? 'phone' : 'camera',
+    deviceModel,
+    shutterSpeed,
+    iso,
+    aperture,
+    focalLength,
+    captureSettings,
+    tags: readTags(fields),
+    imageUrl,
+    thumbnailUrl: rawThumb || undefined,
+    status,
+    width: readNumber(fields, 'width', 1920),
+    height: readNumber(fields, 'height', 1080),
+    fileSizeBytes: readNumber(fields, 'fileSizeBytes', 0),
+    orientation,
+    visibility,
+    favoritesCount: readNumber(fields, 'favoritesCount', 0),
+    downloadsCount: readNumber(fields, 'downloadsCount', 0),
+    createdAtMs: readTimestampMs(fields, 'createdAt'),
+    updatedAtIso: fields.updatedAt?.timestampValue || doc.updateTime,
+    source: 'firestore',
+  };
+}
+
+export async function fetchPublicWallpapersForSeo(): Promise<SeoWallpaper[]> {
+  if (cachedFeed && Date.now() - cachedFeed.fetchedAt < CACHE_TTL_MS) {
+    return cachedFeed.items;
+  }
+  if (inflightFeed) return inflightFeed;
+
+  inflightFeed = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(`${FIRESTORE_BASE}:runQuery`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'wallpapers' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'visibility' },
+                op: 'EQUAL',
+                value: { stringValue: 'public' },
+              },
+            },
+            limit: 120,
+          },
+        }),
+      });
+      if (!res.ok) return cachedFeed?.items ?? [];
+
+      const rows = (await res.json()) as { document?: FirestoreDocument }[];
+      const items: SeoWallpaper[] = [];
+      for (const row of rows) {
+        if (!row.document) continue;
+        const parsed = parseDoc(row.document);
+        if (parsed) items.push(parsed);
+      }
+      items.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      cachedFeed = { items, fetchedAt: Date.now() };
+      return items;
+    } catch {
+      return cachedFeed?.items ?? [];
+    } finally {
+      clearTimeout(timer);
+      inflightFeed = null;
+    }
+  })();
+
+  return inflightFeed;
+}
+
+export async function fetchPublicWallpaperByIdForSeo(id: string): Promise<SeoWallpaper | null> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return null;
+
+  if (cachedFeed && Date.now() - cachedFeed.fetchedAt < CACHE_TTL_MS) {
+    const hit = cachedFeed.items.find((item) => item.id === id);
+    if (hit) return hit;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const res = await fetch(`${FIRESTORE_BASE}/wallpapers/${encodeURIComponent(id)}`, {
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const doc = (await res.json()) as FirestoreDocument;
+    return parseDoc(doc);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function getPreviewUrlForSeo(
+  wallpaper: Pick<SeoWallpaper, 'thumbnailUrl' | 'imageUrl'>,
+  origin: string,
+  width = 720,
+): string {
+  if (wallpaper.thumbnailUrl) {
+    return wallpaper.thumbnailUrl;
+  }
+  if (
+    wallpaper.imageUrl &&
+    /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\/wallpapers\//i.test(
+      wallpaper.imageUrl,
+    )
+  ) {
+    return `${origin}/api/thumb?url=${encodeURIComponent(wallpaper.imageUrl)}&w=${width}`;
+  }
+  return wallpaper.imageUrl;
+}
+
+export function getResolutionTierLabel(width: number, height: number): string {
+  const longEdge = Math.max(width, height);
+  if (longEdge >= 5000) return '5K+';
+  if (longEdge >= 3600) return '4K';
+  if (longEdge >= 2400) return 'QHD';
+  if (longEdge >= 1600) return 'Full HD';
+  return 'HD';
+}
+
+export function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function escapeXml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+export function safeJsonForScript(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}

@@ -3,13 +3,17 @@ import {
   Aperture,
   ArrowDown,
   Camera,
+  ChevronLeft,
+  ChevronRight,
   Gauge,
   Heart,
   ImageOff,
   LayoutGrid,
+  Loader2,
   Lock,
   Maximize2,
   RefreshCw,
+  Share2,
   Smartphone,
   Timer,
   Trash2,
@@ -32,10 +36,16 @@ interface WallpaperDetailModalProps {
   canDelete: boolean;
   deleting: boolean;
   replacing?: boolean;
+  hasPrev?: boolean;
+  hasNext?: boolean;
   onClose: () => void;
+  onPrev?: () => void;
+  onNext?: () => void;
+  onNotify?: (message: string) => void;
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
   onTrackDownload: (wallpaper: WallpaperItem) => void;
   onSelectTag: (tag: string) => void;
+  onSelectQuery?: (query: string) => void;
   onDelete: (wallpaper: WallpaperItem) => void;
   onReplacePhoto?: (wallpaper: WallpaperItem, file: File) => void;
 }
@@ -46,15 +56,22 @@ export function WallpaperDetailModal({
   canDelete,
   deleting,
   replacing = false,
+  hasPrev = false,
+  hasNext = false,
   onClose,
+  onPrev,
+  onNext,
+  onNotify,
   onToggleFavorite,
   onTrackDownload,
   onSelectTag,
+  onSelectQuery,
   onDelete,
   onReplacePhoto,
 }: WallpaperDetailModalProps) {
   const [useFallback, setUseFallback] = useState(false);
   const [imgError, setImgError] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewMode, setPreviewMode] = useState<'lock' | 'home'>('lock');
@@ -64,6 +81,7 @@ export function WallpaperDetailModal({
   useEffect(() => {
     setUseFallback(false);
     setImgError(false);
+    setDownloading(false);
     setConfirmDelete(false);
     setPreviewOpen(false);
     setPreviewMode('lock');
@@ -79,11 +97,17 @@ export function WallpaperDetailModal({
         } else {
           onClose();
         }
+      } else if (e.key === 'ArrowLeft' && hasPrev && onPrev) {
+        e.preventDefault();
+        onPrev();
+      } else if (e.key === 'ArrowRight' && hasNext && onNext) {
+        e.preventDefault();
+        onNext();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [wallpaper, previewOpen, onClose]);
+  }, [wallpaper, previewOpen, hasPrev, hasNext, onPrev, onNext, onClose]);
 
   if (!wallpaper) return null;
 
@@ -97,6 +121,39 @@ export function WallpaperDetailModal({
     }
     setImgError(true);
   };
+  const handleShareWallpaper = async () => {
+    const shareUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/wallpaper/${encodeURIComponent(wallpaper.id)}`
+        : wallpaper.imageUrl;
+    const meta = [wallpaper.deviceModel, wallpaper.captureSettings].filter(Boolean).join(' · ');
+    const shareText = `${wallpaper.title} by ${wallpaper.uploaderName}${meta ? ` (${meta})` : ''}`;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: wallpaper.title,
+          text: shareText,
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        onNotify?.('Link copied to clipboard');
+        return;
+      } catch {
+        // Fall through
+      }
+    }
+    onNotify?.('Could not share link');
+  };
+
   const now = new Date();
   const lockDate = new Intl.DateTimeFormat('en-US', {
     weekday: 'long',
@@ -133,15 +190,25 @@ export function WallpaperDetailModal({
       }}
     >
       <div className="relative w-full max-w-6xl max-h-[92vh] overflow-y-auto lg:overflow-hidden rounded-2xl bg-white dark:bg-[#111114] border border-zinc-200 dark:border-zinc-800 shadow-2xl grid grid-cols-1 lg:grid-cols-[1fr_390px]">
-        {/* Close button */}
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close wallpaper details"
-          className="absolute top-3 right-3 z-20 w-11 h-11 rounded-xl flex items-center justify-center bg-black/60 text-white hover:bg-black/80 lg:bg-zinc-100 lg:text-zinc-700 lg:hover:bg-zinc-200 lg:dark:bg-zinc-800 lg:dark:text-zinc-200 lg:dark:hover:bg-zinc-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-        >
-          <X className="w-4 h-4" aria-hidden="true" />
-        </button>
+        {/* Share & Close buttons */}
+        <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleShareWallpaper()}
+            aria-label="Share wallpaper"
+            className="w-11 h-11 rounded-xl flex items-center justify-center bg-black/60 text-white hover:bg-black/80 lg:bg-zinc-100 lg:text-zinc-700 lg:hover:bg-zinc-200 lg:dark:bg-zinc-800 lg:dark:text-zinc-200 lg:dark:hover:bg-zinc-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <Share2 className="w-4 h-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close wallpaper details"
+            className="w-11 h-11 rounded-xl flex items-center justify-center bg-black/60 text-white hover:bg-black/80 lg:bg-zinc-100 lg:text-zinc-700 lg:hover:bg-zinc-200 lg:dark:bg-zinc-800 lg:dark:text-zinc-200 lg:dark:hover:bg-zinc-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
 
         {/* Left / Top: Compressed thumbnail preview stage (original fetched only on Download) */}
         <div className="relative bg-[#0B0B0D] flex items-center justify-center p-4 sm:p-8 min-h-[300px] lg:min-h-[600px] lg:max-h-[92vh]">
@@ -172,13 +239,35 @@ export function WallpaperDetailModal({
               </button>
             </>
           )}
+
+          {hasPrev && onPrev && (
+            <button
+              type="button"
+              onClick={onPrev}
+              aria-label="Previous wallpaper"
+              className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full flex items-center justify-center bg-black/60 hover:bg-black/80 text-white backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <ChevronLeft className="w-5 h-5" aria-hidden="true" />
+            </button>
+          )}
+
+          {hasNext && onNext && (
+            <button
+              type="button"
+              onClick={onNext}
+              aria-label="Next wallpaper"
+              className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full flex items-center justify-center bg-black/60 hover:bg-black/80 text-white backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <ChevronRight className="w-5 h-5" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         {/* Right / Bottom: Photographer, EXIF details & Download panel */}
         <div className="flex flex-col justify-between p-6 lg:p-7 lg:max-h-[92vh] lg:overflow-y-auto border-t lg:border-t-0 lg:border-l border-zinc-200 dark:border-zinc-800 space-y-6">
           <div className="space-y-6">
             {/* Title & Description */}
-            <div className="pr-10 space-y-2">
+            <div className="pr-24 space-y-2">
               <p className="text-xs text-zinc-500 dark:text-zinc-400 capitalize">
                 {wallpaper.orientation} wallpaper · {qualityTier} · Free forever
               </p>
@@ -210,9 +299,22 @@ export function WallpaperDetailModal({
                 </span>
               )}
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-zinc-950 dark:text-zinc-100 truncate">
-                  {wallpaper.uploaderName}
-                </p>
+                {onSelectQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectQuery(wallpaper.uploaderName);
+                      onClose();
+                    }}
+                    className="text-sm font-semibold text-zinc-950 dark:text-zinc-100 truncate hover:underline text-left block max-w-full"
+                  >
+                    {wallpaper.uploaderName}
+                  </button>
+                ) : (
+                  <p className="text-sm font-semibold text-zinc-950 dark:text-zinc-100 truncate">
+                    {wallpaper.uploaderName}
+                  </p>
+                )}
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
                   Uploaded {formattedDate}
                 </p>
@@ -247,7 +349,20 @@ export function WallpaperDetailModal({
                     data-testid="detail-device-model"
                     className="font-medium text-zinc-950 dark:text-zinc-100 mt-0.5"
                   >
-                    {wallpaper.deviceModel}
+                    {onSelectQuery ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectQuery(wallpaper.deviceModel);
+                          onClose();
+                        }}
+                        className="hover:underline text-left"
+                      >
+                        {wallpaper.deviceModel}
+                      </button>
+                    ) : (
+                      wallpaper.deviceModel
+                    )}
                   </dd>
                 </div>
 
@@ -320,17 +435,20 @@ export function WallpaperDetailModal({
               </h3>
               <div className="flex flex-wrap items-center gap-2">
                 {wallpaper.tags.map((tag) => (
-                  <button
+                  <a
                     key={tag}
-                    type="button"
-                    onClick={() => {
-                      onSelectTag(tag);
-                      onClose();
+                    href={`/tag/${encodeURIComponent(tag)}`}
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                        e.preventDefault();
+                        onSelectTag(tag);
+                        onClose();
+                      }
                     }}
                     className="px-2.5 py-1 text-xs font-medium rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors"
                   >
                     {tag}
-                  </button>
+                  </a>
                 ))}
               </div>
             </div>
@@ -342,17 +460,31 @@ export function WallpaperDetailModal({
               <a
                 href={downloadUrl}
                 download={downloadFilename}
+                aria-disabled={downloading}
                 onClick={(e) => {
+                  if (downloading) {
+                    e.preventDefault();
+                    return;
+                  }
                   onTrackDownload(wallpaper);
                   if (!wallpaper.imageUrl.startsWith('/api/uploads/')) {
                     e.preventDefault();
-                    void downloadWallpaperFile(wallpaper);
+                    setDownloading(true);
+                    void downloadWallpaperFile(wallpaper).finally(() => {
+                      setDownloading(false);
+                    });
                   }
                 }}
-                className="flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors whitespace-nowrap"
+                className={`flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors whitespace-nowrap ${
+                  downloading ? 'opacity-75 pointer-events-none' : ''
+                }`}
               >
-                <ArrowDown className="w-4 h-4" aria-hidden="true" />
-                <span>Download</span>
+                {downloading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <ArrowDown className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span>{downloading ? 'Downloading…' : 'Download'}</span>
               </a>
 
               <button

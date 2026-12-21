@@ -3,25 +3,67 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Free Walls — Original Wallpapers, Free Forever</title>
+    <meta name="theme-color" content="#09090B" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <!--SEO_HEAD_START-->
+    <title>Free Walls — Original Full-Resolution Wallpapers, Free Forever</title>
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <meta
       name="description"
-      content="Free Walls is a free-forever community gallery for full-quality landscape and portrait wallpapers with automatic EXIF camera and phone metadata, tag search, and favorites."
+      content="Free Walls is a free-forever community gallery for full-quality desktop and phone wallpapers captured on cameras and smartphones, complete with EXIF metadata."
     />
-    <meta property="og:title" content="Free Walls — Original Wallpapers, Free Forever" />
+    <link rel="canonical" href="https://freewalls.vercel.app/" />
+    <meta property="og:site_name" content="Free Walls" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://freewalls.vercel.app/" />
+    <meta property="og:title" content="Free Walls — Original Full-Resolution Wallpapers, Free Forever" />
     <meta
       property="og:description"
       content="Full-quality landscape and portrait wallpapers shared by photographers — free forever, with zero paywalls or watermarks."
     />
-    <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://freewalls.vercel.app/og-default.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Free Walls — Original Full-Resolution Wallpapers" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Free Walls — Original Full-Resolution Wallpapers, Free Forever" />
+    <meta
+      name="twitter:description"
+      content="Full-quality desktop and phone wallpapers shared by photographers — free forever, zero watermarks."
+    />
+    <meta name="twitter:image" content="https://freewalls.vercel.app/og-default.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "Free Walls",
+        "url": "https://freewalls.vercel.app/",
+        "description": "Free-forever community gallery for full-resolution desktop and phone wallpapers with EXIF camera metadata.",
+        "potentialAction": {
+          "@type": "SearchAction",
+          "target": "https://freewalls.vercel.app/?q={search_term_string}",
+          "query-input": "required name=search_term_string"
+        }
+      }
+    </script>
+    <!--SEO_HEAD_END-->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,400&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,400&family=JetBrains+Mono:wght@400;500&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
     <script>
       (function () {
         try {
@@ -37,7 +79,8 @@
     </script>
   </head>
   <body class="bg-[#FAFAFA] text-[#111113] dark:bg-[#09090B] dark:text-[#F4F4F5] antialiased selection:bg-[#18181B] selection:text-white dark:selection:bg-[#F4F4F5] dark:selection:text-[#09090B]">
-    <div id="root"></div>
+    <div id="root"><!--SEO_SSR--></div>
+    <!--SEO_DATA-->
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -28,6 +28,19 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'react-vendor', test: /node_modules[\\/]react/ },
+              { name: 'firebase-vendor', test: /node_modules[\\/](?:firebase|@firebase)/ },
+              { name: 'icons-vendor', test: /node_modules[\\/]lucide-react/ },
+            ],
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

@@ -36,6 +36,7 @@ interface WallpaperDetailModalProps {
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
   onSaveToPhotos: (wallpaper: WallpaperItem) => Promise<boolean> | boolean | void;
   onSelectTag: (tag: string) => void;
+  onSelectQuery?: (query: string) => void;
   onDelete: (wallpaper: WallpaperItem) => void;
   onReplacePhoto?: (wallpaper: WallpaperItem) => void;
 }
@@ -56,6 +57,7 @@ export function WallpaperDetailModal({
   onToggleFavorite,
   onSaveToPhotos,
   onSelectTag,
+  onSelectQuery,
   onDelete,
   onReplacePhoto,
 }: WallpaperDetailModalProps) {
@@ -270,9 +272,23 @@ export function WallpaperDetailModal({
                 </View>
               )}
               <View style={styles.authorInfo}>
-                <Text style={[styles.authorName, { color: theme.text }]}>
-                  {wallpaper.uploaderName}
-                </Text>
+                {onSelectQuery ? (
+                  <Pressable
+                    onPress={() => {
+                      hapticSelection();
+                      onSelectQuery(wallpaper.uploaderName);
+                      onClose();
+                    }}
+                  >
+                    <Text style={[styles.authorName, { color: theme.text }]}>
+                      {wallpaper.uploaderName}
+                    </Text>
+                  </Pressable>
+                ) : (
+                  <Text style={[styles.authorName, { color: theme.text }]}>
+                    {wallpaper.uploaderName}
+                  </Text>
+                )}
                 <Text style={[styles.uploadDate, { color: theme.textSubtle }]}>
                   Uploaded {formattedDate}
                 </Text>
@@ -340,9 +356,23 @@ export function WallpaperDetailModal({
               >
                 <View style={[styles.exifFullRow, { borderBottomColor: theme.border }]}>
                   <Text style={[styles.exifLabel, { color: theme.textSubtle }]}>Device</Text>
-                  <Text style={[styles.exifDeviceValue, { color: theme.text }]}>
-                    {wallpaper.deviceModel}
-                  </Text>
+                  {onSelectQuery ? (
+                    <Pressable
+                      onPress={() => {
+                        hapticSelection();
+                        onSelectQuery(wallpaper.deviceModel);
+                        onClose();
+                      }}
+                    >
+                      <Text style={[styles.exifDeviceValue, { color: theme.text }]}>
+                        {wallpaper.deviceModel}
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <Text style={[styles.exifDeviceValue, { color: theme.text }]}>
+                      {wallpaper.deviceModel}
+                    </Text>
+                  )}
                 </View>
 
                 <View style={styles.exifGrid}>

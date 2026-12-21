@@ -198,6 +198,18 @@ function extractDescriptiveFilenameTitle(fileName?: string | null): string | nul
     .slice(0, WALLPAPER_CONSTRAINTS.titleMax);
 }
 
+function parseShutterSeconds(raw?: string | null): number | null {
+  if (!raw) return null;
+  const clean = raw.trim().replace(/s$/i, '');
+  if (clean.includes('/')) {
+    const [num, den] = clean.split('/').map(Number);
+    if (Number.isFinite(num) && Number.isFinite(den) && den > 0) return num / den;
+    return null;
+  }
+  const val = Number(clean);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
 export function buildSmartWebFallback(input: {
   fileName?: string | null;
   width: number;
@@ -212,7 +224,15 @@ export function buildSmartWebFallback(input: {
   const isoNum = input.parsedExif.iso
     ? Number(input.parsedExif.iso.replace(/[^0-9]/g, ''))
     : null;
-  if (isoNum && isoNum >= 1200) {
+  const isLowLight = Boolean(isoNum && isoNum >= 1200);
+  const shutterSeconds = parseShutterSeconds(input.parsedExif.shutterSpeed);
+
+  if (shutterSeconds !== null && shutterSeconds >= 0.4) {
+    tags.push('long-exposure');
+    if (!title) title = isLowLight ? 'Night Long Exposure' : 'Motion Light Study';
+  }
+
+  if (isLowLight) {
     tags.push('night');
     if (!title) title = 'Night Ambient Study';
   }

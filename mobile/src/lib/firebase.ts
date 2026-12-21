@@ -70,24 +70,48 @@ function createMobileAuth(): Auth {
 
 export const auth = createMobileAuth();
 
+const PROFILE_SYNC_STORAGE_KEY = 'freewalls-mobile-profile-sync-v1';
+const PROFILE_SYNC_TTL_MS = 24 * 60 * 60 * 1000;
 const syncedProfileUids = new Set<string>();
 const pendingProfileSync = new Map<string, Promise<void>>();
 
-export async function ensureUserProfile(user: User): Promise<void> {
-  if (syncedProfileUids.has(user.uid)) return;
+export async function ensureUserProfile(user: User, forceRefresh = false): Promise<void> {
+  const safeDisplayName =
+    (user.displayName || 'Photographer')
+      .trim()
+      .slice(0, WALLPAPER_CONSTRAINTS.uploaderNameMax) || 'Photographer';
+  const safePhotoUrl =
+    user.photoURL && user.photoURL.startsWith('https://')
+      ? user.photoURL.slice(0, 500)
+      : '';
+  const signature = `${safeDisplayName}|${safePhotoUrl}`;
+
+  if (!forceRefresh) {
+    if (syncedProfileUids.has(user.uid)) return;
+    try {
+      const raw = await AsyncStorage.getItem(PROFILE_SYNC_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { uid?: string; sig?: string; ts?: number };
+        if (
+          parsed.uid === user.uid &&
+          parsed.sig === signature &&
+          typeof parsed.ts === 'number' &&
+          Date.now() - parsed.ts < PROFILE_SYNC_TTL_MS
+        ) {
+          syncedProfileUids.add(user.uid);
+          return;
+        }
+      }
+    } catch {
+      // ignore cache read error
+    }
+  }
+
   const inflight = pendingProfileSync.get(user.uid);
   if (inflight) return inflight;
 
   const task = (async () => {
     const userRef = doc(db, 'users', user.uid);
-    const safeDisplayName =
-      (user.displayName || 'Photographer')
-        .trim()
-        .slice(0, WALLPAPER_CONSTRAINTS.uploaderNameMax) || 'Photographer';
-    const safePhotoUrl =
-      user.photoURL && user.photoURL.startsWith('https://')
-        ? user.photoURL.slice(0, 500)
-        : '';
 
     try {
       const existing = await getDoc(userRef);
@@ -126,6 +150,10 @@ export async function ensureUserProfile(user: User): Promise<void> {
         }
       }
       syncedProfileUids.add(user.uid);
+      void AsyncStorage.setItem(
+        PROFILE_SYNC_STORAGE_KEY,
+        JSON.stringify({ uid: user.uid, sig: signature, ts: Date.now() }),
+      ).catch(() => {});
     } finally {
       pendingProfileSync.delete(user.uid);
     }
@@ -164,6 +192,7 @@ export async function signInWithAppleCredential(
 export async function signOutUser(): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (uid) syncedProfileUids.delete(uid);
+  void AsyncStorage.removeItem(PROFILE_SYNC_STORAGE_KEY).catch(() => {});
   await signOut(auth);
 }
 
