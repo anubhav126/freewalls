@@ -136,8 +136,6 @@ test('only the top layer handles Escape; unmounting the trigger restores the gal
   const zoom = new Item(detail);
   const lightbox = new Item(root);
   const exit = new Item(lightbox);
-  detail.setAttribute('debug', 'detail');
-  lightbox.setAttribute('debug', 'lightbox');
   const release = open(detail, close, trigger);
   zoom.focus();
   const releaseZoom = open(lightbox);
@@ -161,8 +159,6 @@ test('closing a nested dialog restores the outer dialog isolation and focus', t 
   const zoom = new Item(detail);
   const lightbox = new Item(root);
   const exit = new Item(lightbox);
-  detail.setAttribute('debug', 'detail');
-  lightbox.setAttribute('debug', 'lightbox');
   trigger.focus();
   const releaseDetail = open(detail, zoom);
   zoom.focus();
