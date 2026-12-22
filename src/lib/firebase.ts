@@ -301,6 +301,7 @@ function docToWallpaper(id: string, data: DocumentData): WallpaperItem | null {
       : [],
     imageUrl: data.imageUrl,
     thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
+    previewUrl: typeof data.previewUrl === 'string' ? data.previewUrl : undefined,
     status,
     processingError: typeof data.processingError === 'string' ? data.processingError : undefined,
     width: typeof data.width === 'number' ? data.width : 1920,
@@ -341,7 +342,7 @@ export async function fetchUserOwnWallpapers(uid: string): Promise<WallpaperItem
   }
 }
 
-export async function fetchPublicWallpapers(): Promise<WallpaperItem[]> {
+export async function fetchPublicWallpapers(initialFeed: WallpaperItem[] = []): Promise<WallpaperItem[]> {
   const path = 'wallpapers';
   try {
     const q = query(
@@ -350,6 +351,8 @@ export async function fetchPublicWallpapers(): Promise<WallpaperItem[]> {
       limit(80),
     );
     const snapshot = await getDocs(q);
+    // An empty offline cache is not an authoritative deletion of the server-rendered gallery.
+    if (snapshot.metadata.fromCache && snapshot.empty) return initialFeed;
     const items: WallpaperItem[] = [];
     snapshot.forEach((docSnap) => {
       const parsed = docToWallpaper(docSnap.id, docSnap.data());
@@ -408,6 +411,7 @@ export interface CreateWallpaperPayload {
   tags: string[];
   imageUrl: string;
   thumbnailUrl?: string;
+  previewUrl?: string;
   width: number;
   height: number;
   fileSizeBytes: number;
@@ -416,7 +420,7 @@ export interface CreateWallpaperPayload {
 
 export async function createProcessingWallpaperRecord(
   user: User,
-  payload: Omit<CreateWallpaperPayload, 'imageUrl' | 'thumbnailUrl'>,
+  payload: Omit<CreateWallpaperPayload, 'imageUrl' | 'thumbnailUrl' | 'previewUrl'>,
 ): Promise<string> {
   const wallpaperRef = doc(collection(db, 'wallpapers'));
   const path = `wallpapers/${wallpaperRef.id}`;
@@ -535,6 +539,7 @@ export async function finalizePublishedWallpaperRecord(
     await updateDoc(doc(db, 'wallpapers', wallpaperId), {
       imageUrl: payload.imageUrl.slice(0, 500),
       thumbnailUrl: (payload.thumbnailUrl || '').slice(0, 500),
+      previewUrl: (payload.previewUrl || '').slice(0, 500),
       fileSizeBytes,
       width,
       height,
@@ -565,6 +570,7 @@ export async function finalizePublishedWallpaperRecord(
     tags: cleanTags,
     imageUrl: payload.imageUrl.slice(0, 500),
     thumbnailUrl: (payload.thumbnailUrl || '').slice(0, 500) || undefined,
+    previewUrl: (payload.previewUrl || '').slice(0, 500) || undefined,
     status: 'published',
     width,
     height,
@@ -608,6 +614,7 @@ export async function replaceWallpaperImageRecord(
   update: {
     imageUrl: string;
     thumbnailUrl?: string;
+    previewUrl?: string;
     width: number;
     height: number;
     fileSizeBytes: number;
@@ -619,6 +626,7 @@ export async function replaceWallpaperImageRecord(
     await updateDoc(doc(db, 'wallpapers', wallpaperId), {
       imageUrl: update.imageUrl.slice(0, 500),
       thumbnailUrl: (update.thumbnailUrl || '').slice(0, 500),
+      previewUrl: (update.previewUrl || '').slice(0, 500),
       width: Math.max(
         WALLPAPER_CONSTRAINTS.minDimension,
         Math.min(WALLPAPER_CONSTRAINTS.maxDimension, Math.round(update.width)),
@@ -719,6 +727,7 @@ export async function deleteWallpaperInFirestore(
   wallpaperId: string,
   imageUrl?: string,
   thumbnailUrl?: string,
+  previewUrl?: string,
 ): Promise<void> {
   const path = `wallpapers/${wallpaperId}`;
   try {
@@ -727,5 +736,5 @@ export async function deleteWallpaperInFirestore(
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 
-  await deleteVercelBlobImage(auth.currentUser, imageUrl, thumbnailUrl);
+  await deleteVercelBlobImage(auth.currentUser, imageUrl, thumbnailUrl, previewUrl);
 }

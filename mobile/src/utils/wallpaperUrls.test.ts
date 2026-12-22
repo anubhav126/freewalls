@@ -68,3 +68,16 @@ test('mobile getWallpaperDetailUrl returns full-res imageUrl and falls back on e
     '',
   );
 });
+
+test('mobile uses the stored HEIC preview without replacing the original for JPEG', () => {
+  const item = {
+    imageUrl: 'https://example.com/image.HEIF?version=2',
+    thumbnailUrl: 'https://example.com/thumb.webp',
+    previewUrl: 'https://example.com/preview.webp',
+  };
+  assert.equal(getWallpaperPreviewUrl(item), item.thumbnailUrl);
+  assert.equal(getWallpaperPreviewUrl({ ...item, thumbnailUrl: '' }), item.previewUrl);
+  assert.equal(getWallpaperDetailUrl(item), item.previewUrl);
+  assert.equal(getWallpaperDetailUrl({ ...item, previewUrl: '  ' }), item.imageUrl);
+  assert.equal(getWallpaperDetailUrl({ ...item, imageUrl: '/clean.jpg' }), '/clean.jpg');
+});

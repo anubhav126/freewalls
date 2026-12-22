@@ -1,8 +1,9 @@
+import { MediaDecodeHttpError } from './_lib/heicDecoder.js';
 import crypto from 'node:crypto';
 import { del, get, put } from '@vercel/blob';
 import { updateWallpaperProcessingState, verifyFirebaseUser } from './_lib/firebaseServer.js';
 import { sanitizeAndVerifyImage } from './_lib/locationSanitizer.js';
-import { generateCleanThumbnail } from './_lib/thumbnailer.js';
+import { generateCleanDerivatives } from './_lib/thumbnailer.js';
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
@@ -78,6 +79,7 @@ export async function POST(request: Request): Promise<Response> {
   let wallpaperId = (request.headers.get('x-wallpaper-id') || '').trim();
   let previousImageUrl = '';
   let previousThumbnailUrl = '';
+  let previousPreviewUrl = '';
 
   try {
     if (contentType.includes('application/json')) {
@@ -86,12 +88,16 @@ export async function POST(request: Request): Promise<Response> {
         wallpaperId?: unknown;
         previousImageUrl?: unknown;
         previousThumbnailUrl?: unknown;
+        previousPreviewUrl?: unknown;
       };
       const rawUrlStr = typeof body.rawBlobUrl === 'string' ? body.rawBlobUrl.trim() : '';
       if (typeof body.wallpaperId === 'string') wallpaperId = body.wallpaperId.trim();
       if (typeof body.previousImageUrl === 'string') previousImageUrl = body.previousImageUrl.trim();
       if (typeof body.previousThumbnailUrl === 'string') {
         previousThumbnailUrl = body.previousThumbnailUrl.trim();
+      }
+      if (typeof body.previousPreviewUrl === 'string') {
+        previousPreviewUrl = body.previousPreviewUrl.trim();
       }
 
       const privateUrl = privateToken ? isOwnedBlobUrl(rawUrlStr, uid, 'raw') : null;
@@ -135,9 +141,11 @@ export async function POST(request: Request): Promise<Response> {
         const wid = form.get('wallpaperId');
         const prevImg = form.get('previousImageUrl');
         const prevThumb = form.get('previousThumbnailUrl');
+        const prevPreview = form.get('previousPreviewUrl');
         if (typeof wid === 'string') wallpaperId = wid.trim();
         if (typeof prevImg === 'string') previousImageUrl = prevImg.trim();
         if (typeof prevThumb === 'string') previousThumbnailUrl = prevThumb.trim();
+        if (typeof prevPreview === 'string') previousPreviewUrl = prevPreview.trim();
 
         if (!(file instanceof File)) {
           return Response.json({ error: 'Missing image file.' }, { status: 400 });
@@ -162,31 +170,30 @@ export async function POST(request: Request): Promise<Response> {
     // Step 2 & 3: Losslessly strip GPS/XMP/IPTC location tags & re-read to verify
     const sanitized = sanitizeAndVerifyImage(rawBytes);
 
-    // Step 4: Generate compressed metadata-free thumbnail from the clean buffer
-    const thumbnail = await generateCleanThumbnail(sanitized.buffer);
+    // Step 4: Generate compressed metadata-free WebP thumbnail and larger preview derivatives
+    const { thumbnail, preview } = await generateCleanDerivatives(sanitized.buffer);
 
     const id = crypto.randomUUID();
-    const cleanPathname = `wallpapers/${uid}/clean-${id}.${sanitized.ext}`;
-    const cleanBlob = await put(cleanPathname, Buffer.from(sanitized.buffer), {
-      access: 'public',
-      token: publicToken,
-      contentType: sanitized.mime,
-      addRandomSuffix: true,
-      cacheControlMaxAge: 31536000,
-    });
-
-    let thumbnailUrl = '';
-    if (thumbnail) {
-      const thumbPathname = `wallpapers/${uid}/thumb-${id}.${thumbnail.ext}`;
-      const thumbBlob = await put(thumbPathname, Buffer.from(thumbnail.buffer), {
+    const save = (prefix: string, image: { buffer: Uint8Array; ext: string; mime: string }) =>
+      put(`wallpapers/${uid}/${prefix}-${id}.${image.ext}`, Buffer.from(image.buffer), {
         access: 'public',
         token: publicToken,
-        contentType: thumbnail.mime,
-        addRandomSuffix: true,
+        contentType: image.mime,
+        addRandomSuffix: false,
         cacheControlMaxAge: 31536000,
       });
-      thumbnailUrl = thumbBlob.url;
+    const uploads = await Promise.allSettled([
+      save('clean', sanitized), save('thumb', thumbnail), save('preview', preview),
+    ]);
+    const [original, small, large] = uploads;
+    if (original.status !== 'fulfilled' || small.status !== 'fulfilled' || large.status !== 'fulfilled') {
+      const partial = uploads.flatMap(upload => upload.status === 'fulfilled' ? [upload.value.url] : []);
+      if (partial.length) await del(partial, { token: publicToken }).catch(() => {});
+      throw new MediaDecodeHttpError(500, 'Could not save the wallpaper and previews.');
     }
+    const cleanBlob = original.value;
+    const thumbnailUrl = small.value.url;
+    const previewUrl = large.value.url;
 
     if (wallpaperId) {
       await updateWallpaperProcessingState(wallpaperId, uid, {
@@ -194,13 +201,14 @@ export async function POST(request: Request): Promise<Response> {
         visibility: 'public',
         imageUrl: cleanBlob.url,
         thumbnailUrl,
+        previewUrl,
         fileSizeBytes: sanitized.buffer.length,
         processingError: '',
       }).catch(() => {});
     }
 
     // Best-effort cleanup of replaced public blobs after clean replacement succeeded
-    const oldUrls = [previousImageUrl, previousThumbnailUrl]
+    const oldUrls = [previousImageUrl, previousThumbnailUrl, previousPreviewUrl]
       .map((u) => (u ? isOwnedBlobUrl(u, uid, 'wallpapers') : null))
       .filter((u): u is URL => Boolean(u))
       .map((u) => u.toString());
@@ -211,6 +219,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({
       imageUrl: cleanBlob.url,
       thumbnailUrl,
+      previewUrl,
       fileSizeBytes: sanitized.buffer.length,
       mimeType: sanitized.mime,
       status: 'published',
@@ -226,7 +235,7 @@ export async function POST(request: Request): Promise<Response> {
         processingError: message,
       }).catch(() => {});
     }
-    return Response.json({ error: message, status: 'failed' }, { status: 422 });
+    return Response.json({ error: message, status: 'failed' }, { status: err instanceof MediaDecodeHttpError ? err.status : 422 });
   } finally {
     // Step 5: Always delete the raw/staging upload immediately
     if (rawBlobUrlToDelete) {

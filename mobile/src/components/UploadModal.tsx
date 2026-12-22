@@ -490,6 +490,7 @@ export function UploadModal({
         ...basePayload,
         imageUrl: uploaded.imageUrl,
         thumbnailUrl: uploaded.thumbnailUrl,
+        previewUrl: uploaded.previewUrl,
         fileSizeBytes: uploaded.fileSizeBytes,
       });
 

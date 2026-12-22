@@ -21,6 +21,7 @@ import {
   validateAnalyzeImageInput,
 } from '../../api/_lib/imageVision';
 import { POST as analyzeImagePost, handleAnalyzeImageRequest } from '../../api/analyze-image';
+import { getPreviewUrlForSeo } from '../../api/_lib/publicWallpapers.js';
 import { GET as thumbGet, parseThumbRequest } from '../../api/thumb';
 import {
   getWallpaperDetailUrl,
@@ -1231,8 +1232,9 @@ test('getWallpaperDetailUrl and getWallpaperPreviewUrl handle HEIC proxying, mal
   );
   assert.equal(
     getWallpaperDetailUrl({ imageUrl: externalHeic, thumbnailUrl: '/thumb.webp' }),
-    externalHeic,
+    '/thumb.webp',
   );
+  assert.equal(getWallpaperDetailUrl({ imageUrl: externalHeic }), '');
   assert.equal(
     getWallpaperDetailUrl({ imageUrl: '   ', thumbnailUrl: ' /thumb.webp ' }),
     '/thumb.webp',
@@ -1242,4 +1244,18 @@ test('getWallpaperDetailUrl and getWallpaperPreviewUrl handle HEIC proxying, mal
     getWallpaperPreviewUrl({ imageUrl: jpgBlob, thumbnailUrl: '' }),
     `/api/thumb?url=${encodeURIComponent(jpgBlob)}&w=720`,
   );
+});
+
+test('SSR uses the stored size for each surface and never advertises raw HEIC as the preview', () => {
+  const origin = 'https://freewalls.vercel.app';
+  const imageUrl = 'https://demo.public.blob.vercel-storage.com/wallpapers/midnight.heic';
+  const thumb = '/api/uploads/thumb-id.webp';
+  const preview = '/api/uploads/preview-id.webp';
+  const record = { imageUrl, thumbnailUrl: thumb, previewUrl: preview };
+  assert.equal(getPreviewUrlForSeo(record, origin), thumb);
+  assert.equal(getPreviewUrlForSeo(record, origin, 960), preview);
+  assert.equal(getPreviewUrlForSeo({ ...record, thumbnailUrl: imageUrl }, origin), preview);
+  assert.equal(getPreviewUrlForSeo({ imageUrl, thumbnailUrl: imageUrl }, origin),
+    origin + '/api/thumb?url=' + encodeURIComponent(imageUrl) + '&w=720');
+  assert.equal(getPreviewUrlForSeo({ imageUrl: '/api/uploads/missing.heic' }, origin), '');
 });

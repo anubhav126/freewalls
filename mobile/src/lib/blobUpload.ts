@@ -93,6 +93,7 @@ export interface UploadProgressInfo {
 export interface SanitizedMobileUploadResult {
   imageUrl: string;
   thumbnailUrl: string;
+  previewUrl: string;
   fileSizeBytes: number;
 }
 
@@ -111,6 +112,7 @@ export async function uploadWallpaperToVercelBlob(
     wallpaperId?: string;
     previousImageUrl?: string;
     previousThumbnailUrl?: string;
+    previousPreviewUrl?: string;
     onProgress?: (progress: UploadProgressInfo) => void;
   },
 ): Promise<SanitizedMobileUploadResult> {
@@ -175,6 +177,7 @@ export async function uploadWallpaperToVercelBlob(
     const parsed = JSON.parse(processRes.body || '{}') as {
       imageUrl?: string;
       thumbnailUrl?: string;
+      previewUrl?: string;
       fileSizeBytes?: number;
       error?: string;
     };
@@ -187,6 +190,7 @@ export async function uploadWallpaperToVercelBlob(
     return {
       imageUrl: parsed.imageUrl,
       thumbnailUrl: parsed.thumbnailUrl || '',
+      previewUrl: parsed.previewUrl || '',
       fileSizeBytes: parsed.fileSizeBytes ?? fileSizeBytes,
     };
   }
@@ -294,6 +298,7 @@ export async function uploadWallpaperToVercelBlob(
         wallpaperId: options?.wallpaperId,
         previousImageUrl: options?.previousImageUrl,
         previousThumbnailUrl: options?.previousThumbnailUrl,
+        previousPreviewUrl: options?.previousPreviewUrl,
       }),
     });
 
@@ -306,6 +311,7 @@ export async function uploadWallpaperToVercelBlob(
     const processBody = (await processRes.json().catch(() => ({}))) as {
       imageUrl?: string;
       thumbnailUrl?: string;
+      previewUrl?: string;
       fileSizeBytes?: number;
       error?: string;
     };
@@ -319,6 +325,7 @@ export async function uploadWallpaperToVercelBlob(
     return {
       imageUrl: processBody.imageUrl,
       thumbnailUrl: processBody.thumbnailUrl || '',
+      previewUrl: processBody.previewUrl || '',
       fileSizeBytes: processBody.fileSizeBytes ?? fileSizeBytes,
     };
   } finally {
@@ -332,6 +339,7 @@ export async function deleteVercelBlobImage(
   user: User | null,
   imageUrl?: string,
   thumbnailUrl?: string,
+  previewUrl?: string,
 ): Promise<void> {
   if (!user || !imageUrl) return;
   try {
@@ -350,7 +358,7 @@ export async function deleteVercelBlobImage(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify({ url: imageUrl, thumbnailUrl: thumbnailUrl || undefined }),
+      body: JSON.stringify({ url: imageUrl, thumbnailUrl, previewUrl }),
     });
   } catch {
     // Best-effort cleanup; Firestore record is already deleted.

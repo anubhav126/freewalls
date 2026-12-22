@@ -1,37 +1,22 @@
-export interface GeneratedThumbnail {
-  buffer: Uint8Array;
-  mime: 'image/webp';
-  ext: 'webp';
-  width: number;
-  height: number;
-}
+import { decodeToSharpPipeline, encodeWebp } from './heicDecoder.js';
 
-/**
- * Generates a metadata-free compressed WebP thumbnail from an already-cleaned
- * image buffer. Sharp strips all EXIF/XMP/IPTC metadata by default.
- */
-export async function generateCleanThumbnail(
-  cleanBuffer: Uint8Array,
-): Promise<GeneratedThumbnail | null> {
+export type GeneratedThumbnail = Awaited<ReturnType<typeof encodeWebp>>;
+
+/** Backwards-compatible single-size API for older clients. */
+export async function generateCleanThumbnail(cleanBuffer: Uint8Array): Promise<GeneratedThumbnail | null> {
   try {
-    const sharpMod = await import('sharp').catch(() => null);
-    if (!sharpMod) return null;
-    const sharp = sharpMod.default;
-
-    const { data, info } = await sharp(Buffer.from(cleanBuffer))
-      .rotate()
-      .resize(720, 720, { fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 80 })
-      .toBuffer({ resolveWithObject: true });
-
-    return {
-      buffer: new Uint8Array(data),
-      mime: 'image/webp',
-      ext: 'webp',
-      width: info.width,
-      height: info.height,
-    };
+    return await encodeWebp(await decodeToSharpPipeline(cleanBuffer), 720, 80);
   } catch {
     return null;
   }
+}
+
+/** Fail closed rather than publishing an unrenderable original without its previews. */
+export async function generateCleanDerivatives(cleanBuffer: Uint8Array, contentType?: string) {
+  const image = await decodeToSharpPipeline(cleanBuffer, contentType);
+  const [thumbnail, preview] = await Promise.all([
+    encodeWebp(image, 720, 80),
+    encodeWebp(image, 2400, 92),
+  ]);
+  return { thumbnail, preview };
 }

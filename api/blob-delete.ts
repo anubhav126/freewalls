@@ -34,11 +34,11 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   let rawUrl = '';
-  let rawThumbUrl = '';
+  let derivatives: unknown[];
   try {
-    const body = (await request.json()) as { url?: unknown; thumbnailUrl?: unknown };
+    const body = (await request.json()) as { url?: unknown; thumbnailUrl?: unknown; previewUrl?: unknown };
     rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
-    rawThumbUrl = typeof body.thumbnailUrl === 'string' ? body.thumbnailUrl.trim() : '';
+    derivatives = [body.thumbnailUrl, body.previewUrl];
   } catch {
     return Response.json({ error: 'Invalid request body.' }, { status: 400 });
   }
@@ -49,9 +49,10 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const targets = [ownedPrimary];
-  if (rawThumbUrl) {
-    const ownedThumb = isOwnedWallpaperBlob(rawThumbUrl, uid);
-    if (ownedThumb) targets.push(ownedThumb);
+  for (const url of derivatives) {
+    if (typeof url !== 'string') continue;
+    const owned = isOwnedWallpaperBlob(url.trim(), uid);
+    if (owned && !targets.includes(owned)) targets.push(owned);
   }
 
   try {

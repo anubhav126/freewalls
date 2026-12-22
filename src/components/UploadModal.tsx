@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   Camera,
@@ -53,11 +53,14 @@ import {
   type WebImageAnalysisResult,
   type WebImageAnalysisSource,
 } from '../lib/imageAnalysis';
+import { useAccessibleDialog } from '../utils/modalFocus';
+import { prepareUploadPreview } from '../utils/uploadPreview';
 
 type UploadStage = 'idle' | 'uploading' | 'processing' | 'failed';
 
 interface UploadModalProps {
   open: boolean;
+  restoreFocusRef?: React.RefObject<HTMLElement | null>;
   user: User | null;
   authLoading: boolean;
   onClose: () => void;
@@ -68,6 +71,7 @@ interface UploadModalProps {
 
 export function UploadModal({
   open,
+  restoreFocusRef,
   user,
   authLoading,
   onClose,
@@ -75,6 +79,10 @@ export function UploadModal({
   onUploadSuccess,
   onOwnUploadsChanged,
 }: UploadModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const keepEditingBtnRef = useRef<HTMLButtonElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -138,7 +146,6 @@ export function UploadModal({
     visualStatsRef.current = null;
     lastAnalyzedUidRef.current = null;
     analysisSourceRef.current = null;
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
     setSelectedFile(null);
     setPreviewUrl(null);
     setDimensions({ width: 0, height: 0 });
@@ -174,20 +181,28 @@ export function UploadModal({
     setDiscardConfirmOpen(true);
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        handleAttemptClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+  useAccessibleDialog({
+    open,
+    onClose: handleAttemptClose,
+    containerRef: dialogRef,
+    initialFocusRef: closeBtnRef,
+    restoreFocusRef,
   });
+
+  useLayoutEffect(() => {
+    if (!open || !selectedFile) return;
+    if (discardConfirmOpen) {
+      keepEditingBtnRef.current?.focus({ preventScroll: true });
+    } else if (!dialogRef.current?.contains(document.activeElement)) {
+      // Choosing a photo removes the original button. Do not steal focus during re-selection.
+      titleInputRef.current?.focus();
+    }
+  }, [open, discardConfirmOpen, selectedFile]);
 
   useEffect(() => {
     return () => {
       analysisAbortRef.current?.abort();
+      analysisJobRef.current += 1;
     };
   }, []);
 
@@ -351,13 +366,12 @@ export function UploadModal({
   const handleFileSelected = async (file: File | null) => {
     if (!file || isBusy) return;
 
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    const objectUrl = URL.createObjectURL(file);
-
     analysisAbortRef.current?.abort();
     analysisAbortRef.current = null;
     analysisJobRef.current += 1;
     const jobId = analysisJobRef.current;
+    analysisPromiseRef.current = null;
+    setAnalyzingImage(false);
     titleEditedRef.current = false;
     tagsEditedRef.current = false;
     processingIdRef.current = null;
@@ -366,7 +380,9 @@ export function UploadModal({
     analysisSourceRef.current = null;
 
     setSelectedFile(file);
-    setPreviewUrl(objectUrl);
+    setPreviewUrl(null);
+    setDimensions({ width: 0, height: 0 });
+    parsedExifRef.current = null;
     setTitle('');
     setTags([]);
     setDeviceType('camera');
@@ -385,21 +401,26 @@ export function UploadModal({
     setErrors((prev) => ({ ...prev, file: undefined }));
     setSubmitError(null);
 
-    const dims = await new Promise<{ width: number; height: number }>((resolve) => {
-      const img = new Image();
-      img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
-      img.onerror = () => resolve({ width: 0, height: 0 });
-      img.src = objectUrl;
-    });
-    if (analysisJobRef.current !== jobId) return;
-    setDimensions(dims);
-
-    if (dims.width === 0 || dims.height === 0) {
+    let dims: Awaited<ReturnType<typeof prepareUploadPreview>>;
+    try {
+      dims = await prepareUploadPreview(file);
+    } catch {
+      if (analysisJobRef.current !== jobId) return;
       setErrors((prev) => ({
         ...prev,
-        file: 'Unable to read image dimensions. Choose a valid JPEG, HEIC, PNG, or WebP photo.',
+        file: !file.size || file.size > WALLPAPER_CONSTRAINTS.maxFileSizeBytes
+          ? 'Choose a non-empty photo up to 25 MB.'
+          : 'Could not preview this photo. Try again or choose a valid JPEG, HEIC, PNG, or WebP photo.',
       }));
+      return;
     }
+    const objectUrl = dims.url;
+    if (analysisJobRef.current !== jobId) {
+      URL.revokeObjectURL(objectUrl);
+      return;
+    }
+    setPreviewUrl(objectUrl);
+    setDimensions({ width: dims.width, height: dims.height });
 
     let parsedExif: ParsedExifMetadata = {
       make: null,
@@ -505,7 +526,7 @@ export function UploadModal({
       return;
     }
 
-    if (!selectedFile) return;
+    if (!selectedFile || !previewUrl || !analysisReady) return;
 
     submittingRef.current = true;
     setUploadStage('uploading');
@@ -649,6 +670,7 @@ export function UploadModal({
         ...basePayload,
         imageUrl: uploaded.imageUrl,
         thumbnailUrl: uploaded.thumbnailUrl,
+        previewUrl: uploaded.previewUrl,
         fileSizeBytes: uploaded.fileSizeBytes,
       });
 
@@ -694,10 +716,12 @@ export function UploadModal({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="upload-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/70 backdrop-blur-sm"
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/70 backdrop-blur-sm focus:outline-none"
       onClick={(e) => {
         if (e.target === e.currentTarget) handleAttemptClose();
       }}
@@ -712,11 +736,12 @@ export function UploadModal({
             Upload Wallpaper
           </h2>
           <button
+            ref={closeBtnRef}
             type="button"
             disabled={isBusy}
             onClick={handleAttemptClose}
             aria-label="Close upload dialog"
-            className="w-11 h-11 rounded-xl flex items-center justify-center text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-45 transition-colors"
+            className="w-11 h-11 rounded-xl flex items-center justify-center text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-45 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -727,20 +752,32 @@ export function UploadModal({
           id="wallpaper-file-input"
           type="file"
           accept="image/jpeg,image/heic,image/heif,image/png,image/webp,.heic,.heif"
-          onChange={(e) => void handleFileSelected(e.target.files?.[0] ?? null)}
-          className="sr-only"
+          onChange={(e) => {
+            const file = e.target.files?.[0] ?? null;
+            e.target.value = ''; // Allow retrying the same file after a failed read.
+            void handleFileSelected(file);
+          }}
+          hidden
         />
 
         {discardConfirmOpen && (
-          <div className="px-6 py-3.5 bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div
+            role="region"
+            aria-label="Discard confirmation"
+            className="px-6 py-3.5 bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3 shrink-0"
+          >
             <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
               Discard your selected photo and edits?
             </p>
             <div className="flex items-center gap-2">
               <button
+                ref={keepEditingBtnRef}
                 type="button"
-                onClick={() => setDiscardConfirmOpen(false)}
-                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-800"
+                onClick={() => {
+                  setDiscardConfirmOpen(false);
+                  closeBtnRef.current?.focus({ preventScroll: true });
+                }}
+                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
               >
                 Keep editing
               </button>
@@ -750,7 +787,7 @@ export function UploadModal({
                   resetForm();
                   onClose();
                 }}
-                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600 text-white hover:bg-red-700"
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600 text-white hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-red-500 dark:focus-visible:ring-offset-zinc-900"
               >
                 Discard
               </button>
@@ -770,7 +807,7 @@ export function UploadModal({
                 const dropped = e.dataTransfer.files?.[0] ?? null;
                 void handleFileSelected(dropped);
               }}
-              className="w-full py-14 px-6 rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-900/40 hover:bg-zinc-100/80 dark:hover:bg-zinc-900 transition-colors flex flex-col items-center justify-center gap-3 text-center"
+              className="w-full py-14 px-6 rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-900/40 hover:bg-zinc-100/80 dark:hover:bg-zinc-900 transition-colors flex flex-col items-center justify-center gap-3 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
             >
               <span className="w-14 h-14 rounded-2xl bg-zinc-200/70 dark:bg-zinc-800 flex items-center justify-center text-zinc-800 dark:text-zinc-100">
                 <Upload className="w-6 h-6" aria-hidden="true" />
@@ -800,14 +837,14 @@ export function UploadModal({
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-zinc-600 dark:text-zinc-400 border-t border-zinc-200 dark:border-zinc-800">
                   <span className="font-mono tabular-nums truncate">
-                    {dimensions.width > 0 ? `${dimensions.width} × ${dimensions.height}` : 'Reading...'} ·{' '}
+                    {dimensions.width > 0 ? `${dimensions.width} × ${dimensions.height}` : errors.file ? 'Unavailable' : 'Reading...'} ·{' '}
                     {formatFileSize(selectedFile.size)}
                   </span>
                   <button
                     type="button"
                     disabled={isBusy}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-200/70 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium hover:bg-zinc-300/70 dark:hover:bg-zinc-700 disabled:opacity-50 transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-200/70 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium hover:bg-zinc-300/70 dark:hover:bg-zinc-700 disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                   >
                     <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Change photo</span>
@@ -844,10 +881,10 @@ export function UploadModal({
                   </label>
                   <button
                     type="button"
-                    disabled={isBusy || analyzingImage}
+                    disabled={isBusy || analyzingImage || !analysisReady}
                     onClick={handleRedetect}
                     title="Re-detect title and tags from image"
-                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 hover:text-zinc-950 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 transition-colors"
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 hover:text-zinc-950 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                   >
                     {analyzingImage ? (
                       <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
@@ -858,6 +895,7 @@ export function UploadModal({
                   </button>
                 </div>
                 <input
+                  ref={titleInputRef}
                   id="upload-title"
                   type="text"
                   disabled={isBusy}
@@ -923,7 +961,7 @@ export function UploadModal({
                           setTags(tags.filter((t) => t !== tag));
                         }}
                         aria-label={`Remove tag ${tag}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                       >
                         <span>{tag}</span>
                         <X className="w-3 h-3" aria-hidden="true" />
@@ -952,7 +990,7 @@ export function UploadModal({
                     type="button"
                     disabled={isBusy}
                     onClick={commitTagDraft}
-                    className="inline-flex items-center gap-1 h-10 px-3.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 h-10 px-3.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                   >
                     <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Add</span>
@@ -968,7 +1006,7 @@ export function UploadModal({
                         type="button"
                         disabled={isBusy}
                         onClick={() => handleToggleSuggestedTag(tag)}
-                        className="px-2.5 py-1 text-xs rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 transition-colors"
+                        className="px-2.5 py-1 text-xs rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                       >
                         + {tag}
                       </button>
@@ -986,8 +1024,9 @@ export function UploadModal({
               <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-zinc-50/50 dark:bg-zinc-950/60">
                 <button
                   type="button"
+                  aria-expanded={cameraExpanded}
                   onClick={() => setCameraExpanded((prev) => !prev)}
-                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-zinc-100/70 dark:hover:bg-zinc-900/70 transition-colors"
+                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-zinc-100/70 dark:hover:bg-zinc-900/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                 >
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
@@ -1011,7 +1050,7 @@ export function UploadModal({
                         type="button"
                         disabled={isBusy}
                         onClick={() => setDeviceType('camera')}
-                        className={`inline-flex items-center justify-center gap-1.5 h-8 text-xs font-medium rounded-md transition-colors ${
+                        className={`inline-flex items-center justify-center gap-1.5 h-8 text-xs font-medium rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
                           deviceType === 'camera'
                             ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 shadow-xs'
                             : 'text-zinc-600 dark:text-zinc-400'
@@ -1024,7 +1063,7 @@ export function UploadModal({
                         type="button"
                         disabled={isBusy}
                         onClick={() => setDeviceType('phone')}
-                        className={`inline-flex items-center justify-center gap-1.5 h-8 text-xs font-medium rounded-md transition-colors ${
+                        className={`inline-flex items-center justify-center gap-1.5 h-8 text-xs font-medium rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
                           deviceType === 'phone'
                             ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 shadow-xs'
                             : 'text-zinc-600 dark:text-zinc-400'
@@ -1189,7 +1228,7 @@ export function UploadModal({
                     <button
                       type="button"
                       onClick={() => void runPublish()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600 text-white hover:bg-red-700"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600 text-white hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-red-500"
                     >
                       <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Retry</span>
@@ -1204,8 +1243,8 @@ export function UploadModal({
               {user ? (
                 <button
                   type="submit"
-                  disabled={isBusy}
-                  className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 disabled:opacity-60 text-sm font-semibold transition-colors"
+                  disabled={isBusy || !analysisReady}
+                  className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 disabled:opacity-60 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-zinc-950"
                 >
                   {isBusy ? (
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -1227,7 +1266,7 @@ export function UploadModal({
                   type="button"
                   disabled={authLoading}
                   onClick={() => void onSignIn()}
-                  className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 disabled:opacity-60 text-sm font-semibold transition-colors"
+                  className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 disabled:opacity-60 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-zinc-950"
                 >
                   {authLoading ? (
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

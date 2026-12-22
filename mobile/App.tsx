@@ -634,7 +634,7 @@ function FreeWallsMobile() {
     if (!user || wallpaper.uploaderUid !== user.uid) return;
     setDeletingId(wallpaper.id);
     try {
-      await deleteWallpaperInFirestore(wallpaper.id, wallpaper.imageUrl, wallpaper.thumbnailUrl);
+      await deleteWallpaperInFirestore(wallpaper.id, wallpaper.imageUrl, wallpaper.thumbnailUrl, wallpaper.previewUrl);
       setWallpapers((prev) => prev.filter((w) => w.id !== wallpaper.id));
       setOwnWallpapers((prev) => prev.filter((w) => w.id !== wallpaper.id));
       setSelectedWallpaperId(null);
@@ -701,6 +701,7 @@ function FreeWallsMobile() {
           wallpaperId: wallpaper.id,
           previousImageUrl: wallpaper.imageUrl,
           previousThumbnailUrl: wallpaper.thumbnailUrl,
+          previousPreviewUrl: wallpaper.previewUrl,
         },
       );
       const width = asset.width || wallpaper.width;
@@ -709,6 +710,7 @@ function FreeWallsMobile() {
       await replaceWallpaperImageRecord(wallpaper.id, {
         imageUrl: uploaded.imageUrl,
         thumbnailUrl: uploaded.thumbnailUrl,
+        previewUrl: uploaded.previewUrl,
         width,
         height,
         fileSizeBytes: uploaded.fileSizeBytes,
@@ -721,6 +723,7 @@ function FreeWallsMobile() {
                 ...w,
                 imageUrl: uploaded.imageUrl,
                 thumbnailUrl: uploaded.thumbnailUrl || undefined,
+                previewUrl: uploaded.previewUrl || undefined,
                 width,
                 height,
                 fileSizeBytes: uploaded.fileSizeBytes,

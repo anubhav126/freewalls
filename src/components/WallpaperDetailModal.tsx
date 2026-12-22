@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from 'react';
 import {
   Aperture,
   ArrowDown,
@@ -20,7 +27,8 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { WallpaperItem } from '../types/wallpaper';
-import { getWallpaperDetailUrl, getWallpaperPreviewUrl } from '../lib/firebase';
+import { useViewerMedia } from '../utils/viewerMedia';
+import { isEditableElement, useAccessibleDialog } from '../utils/modalFocus';
 import {
   buildDownloadFilename,
   buildDownloadUrl,
@@ -38,6 +46,7 @@ interface WallpaperDetailModalProps {
   replacing?: boolean;
   hasPrev?: boolean;
   hasNext?: boolean;
+  restoreFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
   onPrev?: () => void;
   onNext?: () => void;
@@ -56,6 +65,63 @@ const MIN_LIGHTBOX_ZOOM = 1;
 const MAX_LIGHTBOX_ZOOM = 3;
 const LIGHTBOX_ZOOM_STEP = 0.5;
 const DRAG_ACTIVATION_THRESHOLD_PX = 5;
+
+export type ViewerShortcutAction =
+  | { type: 'prev' }
+  | { type: 'next' }
+  | { type: 'zoom-in' }
+  | { type: 'zoom-out' }
+  | { type: 'zoom-reset' };
+
+export interface ViewerShortcutEventLike {
+  key: string;
+  target: EventTarget | null;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+  defaultPrevented?: boolean;
+}
+
+/**
+ * Resolves non-Escape viewer keyboard shortcuts while skipping editable elements and
+ * modified navigation keystrokes.
+ */
+export function resolveViewerKeyShortcut(
+  event: ViewerShortcutEventLike,
+  options: {
+    lightboxOpen: boolean;
+    hasPrev: boolean;
+    hasNext: boolean;
+  },
+): ViewerShortcutAction | null {
+  if (event.defaultPrevented) return null;
+  if (isEditableElement(event.target)) return null;
+  if (event.metaKey || event.ctrlKey || event.altKey) return null;
+
+  if (event.key === 'ArrowLeft') {
+    if (event.shiftKey || !options.hasPrev) return null;
+    return { type: 'prev' };
+  }
+  if (event.key === 'ArrowRight') {
+    if (event.shiftKey || !options.hasNext) return null;
+    return { type: 'next' };
+  }
+
+  if (!options.lightboxOpen) return null;
+
+  if (event.key === '+' || event.key === '=') {
+    return { type: 'zoom-in' };
+  }
+  if (event.key === '-' || event.key === '_') {
+    return { type: 'zoom-out' };
+  }
+  if (event.key === '0') {
+    return { type: 'zoom-reset' };
+  }
+
+  return null;
+}
 
 function clampZoom(value: number): number {
   const clamped = Math.max(MIN_LIGHTBOX_ZOOM, Math.min(MAX_LIGHTBOX_ZOOM, value));
@@ -83,10 +149,6 @@ function clampPan(
   };
 }
 
-function isHeic2400ProxyUrl(url: string): boolean {
-  return url.startsWith('/api/thumb?') && /[?&]w=2400(?:&|$)/.test(url);
-}
-
 function formatUploadDate(createdAtMs: number): string {
   if (!Number.isFinite(createdAtMs) || createdAtMs <= 0) {
     return 'Recently';
@@ -96,39 +158,6 @@ function formatUploadDate(createdAtMs: number): string {
     day: 'numeric',
     year: 'numeric',
   }).format(new Date(createdAtMs));
-}
-
-function buildQualityIndicator(options: {
-  detailStatus: DetailLoadStatus;
-  needsUpgrade: boolean;
-  previewError: boolean;
-  isHeicProxy: boolean;
-  qualityTier: string;
-  hasDimensions: boolean;
-}): { tone: DetailLoadStatus; label: string } {
-  const { detailStatus, needsUpgrade, previewError, isHeicProxy, qualityTier, hasDimensions } =
-    options;
-
-  if (detailStatus === 'fallback') {
-    return { tone: 'fallback', label: 'Preview (720px)' };
-  }
-
-  if (detailStatus === 'loading') {
-    const target = isHeicProxy ? '2400px WebP' : 'full resolution';
-    return {
-      tone: 'loading',
-      label:
-        needsUpgrade && !previewError
-          ? `Preview · Loading ${target}…`
-          : `Loading ${target}…`,
-    };
-  }
-
-  const base = isHeicProxy ? '2400px WebP' : 'Full Resolution';
-  return {
-    tone: 'ready',
-    label: hasDimensions ? `${base} · ${qualityTier}` : base,
-  };
 }
 
 function QualityBadge({
@@ -168,6 +197,7 @@ export function WallpaperDetailModal({
   replacing = false,
   hasPrev = false,
   hasNext = false,
+  restoreFocusRef,
   onClose,
   onPrev,
   onNext,
@@ -180,36 +210,9 @@ export function WallpaperDetailModal({
   onReplacePhoto,
 }: WallpaperDetailModalProps) {
   const wallpaperId = wallpaper?.id ?? null;
-  const [loadState, setLoadState] = useState<{
-    id: string | null;
-    status: DetailLoadStatus;
-    previewError: boolean;
-    detailError: boolean;
-    originalFallbackError: boolean;
-  }>({
-    id: wallpaperId,
-    status: 'loading',
-    previewError: false,
-    detailError: false,
-    originalFallbackError: false,
-  });
-
-  const isSameLoadTarget = loadState.id === wallpaperId;
-  const detailStatus: DetailLoadStatus = isSameLoadTarget ? loadState.status : 'loading';
-  const previewError = isSameLoadTarget ? loadState.previewError : false;
-  const detailError = isSameLoadTarget ? loadState.detailError : false;
-  const originalFallbackError = isSameLoadTarget ? loadState.originalFallbackError : false;
-
-  const setDetailStatus = (status: DetailLoadStatus, targetId: string | null = wallpaperId) => {
-    setLoadState((prev) => ({
-      ...(prev.id === targetId
-        ? prev
-        : { previewError: false, detailError: false, originalFallbackError: false }),
-      id: targetId,
-      status,
-    }));
-  };
-
+  const media = useViewerMedia(wallpaper, 'detail');
+  const { displaySrc } = media;
+  const hasFatalImageError = !displaySrc;
   const [downloading, setDownloading] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -217,12 +220,14 @@ export function WallpaperDetailModal({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
 
+  const detailDialogRef = useRef<HTMLDivElement | null>(null);
+  const detailCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const zoomTriggerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const lightboxDialogRef = useRef<HTMLDivElement | null>(null);
+  const lightboxCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
-  const visibleImgRef = useRef<HTMLImageElement | null>(null);
-  const preloaderImgRef = useRef<HTMLImageElement | null>(null);
   const lightboxStageRef = useRef<HTMLDivElement | null>(null);
   const lightboxImgRef = useRef<HTMLImageElement | null>(null);
-  const activeLoadIdRef = useRef<string | null>(wallpaper?.id ?? null);
   const dragRef = useRef<{
     active: boolean;
     pointerId: number | null;
@@ -243,54 +248,42 @@ export function WallpaperDetailModal({
     lastDragAt: 0,
   });
 
-  const previewUrl = wallpaper ? getWallpaperPreviewUrl(wallpaper).trim() : '';
-  const detailUrl = wallpaper ? getWallpaperDetailUrl(wallpaper).trim() : '';
-  const originalUrl = wallpaper ? (wallpaper.imageUrl || '').trim() : '';
-  const needsUpgrade = Boolean(previewUrl && detailUrl && previewUrl !== detailUrl);
+  const closeLightbox = useCallback(() => {
+    setLightboxOpen(false);
+    setZoom(MIN_LIGHTBOX_ZOOM);
+    setPan({ x: 0, y: 0 });
+    setIsDragging(false);
+  }, []);
 
-  const canTryOriginalFallback =
-    detailError && Boolean(originalUrl) && originalUrl !== detailUrl && !originalFallbackError;
-  const targetDetailUrl = canTryOriginalFallback ? originalUrl : detailUrl || previewUrl;
-  const allDetailFailed =
-    detailError && (originalUrl === detailUrl || !originalUrl || originalFallbackError);
+  const isLightboxActive = Boolean(wallpaper && lightboxOpen && !hasFatalImageError);
 
-  const displaySrc = (() => {
-    if (!wallpaper) return '';
-    if (needsUpgrade) {
-      if (detailStatus === 'ready' && !allDetailFailed) return targetDetailUrl;
-      if (!previewError) return previewUrl;
-      return allDetailFailed ? '' : targetDetailUrl;
-    }
-    return allDetailFailed ? '' : targetDetailUrl;
-  })();
+  useAccessibleDialog({
+    open: Boolean(wallpaper),
+    onClose,
+    containerRef: detailDialogRef,
+    initialFocusRef: detailCloseBtnRef,
+    restoreFocusRef,
+    fallbackFocusSelector: '#gallery-results',
+    trapFocus: !isLightboxActive,
+    closeOnEscape: !isLightboxActive,
+  });
 
-  const shouldMountPreloader = Boolean(
-    wallpaper &&
-      needsUpgrade &&
-      !previewError &&
-      detailStatus === 'loading' &&
-      !allDetailFailed &&
-      targetDetailUrl,
-  );
-
-  const hasFatalImageError =
-    !wallpaper || !displaySrc || (allDetailFailed && (!needsUpgrade || previewError));
+  useAccessibleDialog({
+    open: isLightboxActive,
+    onClose: closeLightbox,
+    containerRef: lightboxDialogRef,
+    initialFocusRef: lightboxCloseBtnRef,
+    restoreFocusRef: zoomTriggerBtnRef,
+    fallbackFocusSelector: '#gallery-results',
+  });
 
   // Sync active wallpaper ID and reset transient state cleanly when switching or closing
   useEffect(() => {
-    activeLoadIdRef.current = wallpaperId;
     dragRef.current.active = false;
     dragRef.current.pointerId = null;
     dragRef.current.moved = false;
     dragRef.current.lastDragAt = 0;
 
-    setLoadState({
-      id: wallpaperId,
-      status: 'loading',
-      previewError: false,
-      detailError: false,
-      originalFallbackError: false,
-    });
     setDownloading(false);
     setConfirmDelete(false);
     setZoom(MIN_LIGHTBOX_ZOOM);
@@ -302,30 +295,19 @@ export function WallpaperDetailModal({
     }
   }, [wallpaperId]);
 
-  // Handle already-cached preloader or direct detail images on mount/update
   useEffect(() => {
-    if (!wallpaper || detailStatus !== 'loading' || allDetailFailed) return;
-    const imgEl = shouldMountPreloader ? preloaderImgRef.current : visibleImgRef.current;
-    const expectedSrc = shouldMountPreloader ? targetDetailUrl : displaySrc;
-    if (!imgEl || !expectedSrc || expectedSrc !== targetDetailUrl) return;
-    if (!imgEl.complete || imgEl.naturalWidth <= 0) return;
-
-    const loadedId = wallpaper.id;
-    const completeUpgrade = () => {
-      if (activeLoadIdRef.current === loadedId) {
-        setDetailStatus('ready', loadedId);
-      }
-    };
-    if (typeof imgEl.decode === 'function') {
-      void imgEl.decode().then(completeUpgrade, completeUpgrade);
-    } else {
-      completeUpgrade();
+    if (hasFatalImageError && lightboxOpen) {
+      closeLightbox();
     }
-  }, [wallpaper, detailStatus, allDetailFailed, shouldMountPreloader, targetDetailUrl, displaySrc]);
+    // Navigation and failed upgrades can remove the control that held focus.
+    if (wallpaperId && document.activeElement === document.body) {
+      (isLightboxActive ? lightboxCloseBtnRef : detailCloseBtnRef).current?.focus({ preventScroll: true });
+    }
+  }, [wallpaperId, hasFatalImageError, lightboxOpen, isLightboxActive, closeLightbox]);
 
   // Keep pan clamped on viewport resize when zoomed inside lightbox
   useEffect(() => {
-    if (!lightboxOpen || zoom <= MIN_LIGHTBOX_ZOOM) return;
+    if (!isLightboxActive || zoom <= MIN_LIGHTBOX_ZOOM) return;
     const handleResize = () => {
       setPan((prev) =>
         clampPan(lightboxStageRef.current, lightboxImgRef.current, prev.x, prev.y, zoom),
@@ -333,132 +315,59 @@ export function WallpaperDetailModal({
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [lightboxOpen, zoom]);
+  }, [isLightboxActive, zoom]);
 
-  // Keyboard navigation for modal & lightbox
+  // Keyboard navigation for Prev/Next and Lightbox zoom (Escape handled by useAccessibleDialog)
   useEffect(() => {
     if (!wallpaper) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (lightboxOpen) {
-          setLightboxOpen(false);
-          setZoom(MIN_LIGHTBOX_ZOOM);
-          setPan({ x: 0, y: 0 });
-        } else {
-          onClose();
-        }
+      const activeDialog = isLightboxActive ? lightboxDialogRef.current : detailDialogRef.current;
+      if (e.isComposing || !(e.target instanceof Node) || !activeDialog?.contains(e.target)) return;
+      const action = resolveViewerKeyShortcut(e, {
+        lightboxOpen: isLightboxActive,
+        hasPrev: Boolean(hasPrev && onPrev),
+        hasNext: Boolean(hasNext && onNext),
+      });
+      if (!action) return;
+
+      e.preventDefault();
+      if (action.type === 'prev') {
+        onPrev?.();
         return;
       }
-
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-
-      if (e.key === 'ArrowLeft' && hasPrev && onPrev) {
-        e.preventDefault();
-        onPrev();
-      } else if (e.key === 'ArrowRight' && hasNext && onNext) {
-        e.preventDefault();
-        onNext();
-      } else if (lightboxOpen && (e.key === '+' || e.key === '=')) {
-        e.preventDefault();
-        const nextZoom = clampZoom(zoom + LIGHTBOX_ZOOM_STEP);
-        const ratio = nextZoom / zoom;
-        setZoom(nextZoom);
-        setPan((prev) =>
-          clampPan(
-            lightboxStageRef.current,
-            lightboxImgRef.current,
-            prev.x * ratio,
-            prev.y * ratio,
-            nextZoom,
-          ),
-        );
-      } else if (lightboxOpen && (e.key === '-' || e.key === '_')) {
-        e.preventDefault();
-        const nextZoom = clampZoom(zoom - LIGHTBOX_ZOOM_STEP);
-        const ratio = nextZoom / zoom;
-        setZoom(nextZoom);
-        setPan((prev) =>
-          clampPan(
-            lightboxStageRef.current,
-            lightboxImgRef.current,
-            prev.x * ratio,
-            prev.y * ratio,
-            nextZoom,
-          ),
-        );
-      } else if (lightboxOpen && e.key === '0') {
-        e.preventDefault();
-        setZoom(MIN_LIGHTBOX_ZOOM);
-        setPan({ x: 0, y: 0 });
+      if (action.type === 'next') {
+        onNext?.();
+        return;
       }
+      if (action.type === 'zoom-in' || action.type === 'zoom-out') {
+        const delta = action.type === 'zoom-in' ? LIGHTBOX_ZOOM_STEP : -LIGHTBOX_ZOOM_STEP;
+        const nextZoom = clampZoom(zoom + delta);
+        const ratio = nextZoom / zoom;
+        setZoom(nextZoom);
+        setPan((prev) =>
+          clampPan(
+            lightboxStageRef.current,
+            lightboxImgRef.current,
+            prev.x * ratio,
+            prev.y * ratio,
+            nextZoom,
+          ),
+        );
+        return;
+      }
+      setZoom(MIN_LIGHTBOX_ZOOM);
+      setPan({ x: 0, y: 0 });
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [wallpaper, lightboxOpen, zoom, hasPrev, hasNext, onPrev, onNext, onClose]);
+  }, [wallpaper, isLightboxActive, zoom, hasPrev, hasNext, onPrev, onNext]);
 
   if (!wallpaper) return null;
 
-  const markReadyAfterDecode = (imgEl: HTMLImageElement, loadedWallpaperId: string) => {
-    const finish = () => {
-      if (activeLoadIdRef.current === loadedWallpaperId) {
-        setDetailStatus('ready', loadedWallpaperId);
-      }
-    };
-    if (typeof imgEl.decode === 'function') {
-      void imgEl.decode().then(finish, finish);
-    } else {
-      finish();
-    }
-  };
-
-  const handleDetailTargetFailure = () => {
-    if (!detailError && targetDetailUrl === detailUrl) {
-      const nextStatus: DetailLoadStatus =
-        !originalUrl || originalUrl === detailUrl
-          ? needsUpgrade && !previewError
-            ? 'fallback'
-            : 'loading'
-          : detailStatus;
-      setLoadState((prev) => ({
-        ...(prev.id === wallpaperId
-          ? prev
-          : { previewError: false, originalFallbackError: false }),
-        id: wallpaperId,
-        detailError: true,
-        status: nextStatus,
-      }));
-      return;
-    }
-    setLoadState((prev) => ({
-      ...(prev.id === wallpaperId ? prev : { previewError: false, detailError: true }),
-      id: wallpaperId,
-      originalFallbackError: true,
-      status: needsUpgrade && !previewError ? 'fallback' : prev.id === wallpaperId ? prev.status : 'loading',
-    }));
-  };
-
-  const handleVisibleImgLoad = (e: SyntheticEvent<HTMLImageElement>) => {
-    if (displaySrc === targetDetailUrl && !allDetailFailed && detailStatus !== 'ready') {
-      markReadyAfterDecode(e.currentTarget, wallpaper.id);
-    }
-  };
-
-  const handleVisibleImgError = () => {
-    if (needsUpgrade && !previewError && displaySrc === previewUrl) {
-      setLoadState((prev) => ({
-        ...(prev.id === wallpaperId
-          ? prev
-          : { status: 'loading', detailError: false, originalFallbackError: false }),
-        id: wallpaperId,
-        previewError: true,
-      }));
-      return;
-    }
-    handleDetailTargetFailure();
-  };
-
-  const handlePreloaderLoad = (e: SyntheticEvent<HTMLImageElement>) => {
-    markReadyAfterDecode(e.currentTarget, wallpaper.id);
+  const handleRetry = () => {
+    const closeButton = isLightboxActive ? lightboxCloseBtnRef : detailCloseBtnRef;
+    closeButton.current?.focus({ preventScroll: true });
+    media.retry();
   };
 
   const applyLightboxZoom = (
@@ -494,13 +403,6 @@ export function WallpaperDetailModal({
     setZoom(MIN_LIGHTBOX_ZOOM);
     setPan({ x: 0, y: 0 });
     setLightboxOpen(true);
-  };
-
-  const closeLightbox = () => {
-    setLightboxOpen(false);
-    setZoom(MIN_LIGHTBOX_ZOOM);
-    setPan({ x: 0, y: 0 });
-    setIsDragging(false);
   };
 
   const handleLightboxPointerDown = (e: ReactPointerEvent<HTMLImageElement>) => {
@@ -603,111 +505,132 @@ export function WallpaperDetailModal({
     wallpaper.deviceModel,
     wallpaper.imageUrl,
   );
-  const hasDimensions = wallpaper.width > 0 && wallpaper.height > 0;
   const qualityTier = getResolutionTier(wallpaper.width, wallpaper.height);
-  const isHeicProxy = isHeic2400ProxyUrl(targetDetailUrl);
-  const qualityIndicator = buildQualityIndicator({
-    detailStatus,
-    needsUpgrade,
-    previewError,
-    isHeicProxy,
-    qualityTier,
-    hasDimensions,
-  });
+  const detailStatus = media.fallback ? 'fallback' : media.loading ? 'loading' : 'ready';
+  const qualityLabel = media.fallback
+    ? 'Preview only'
+    : media.loading
+      ? 'Loading image...'
+      : media.target === wallpaper.imageUrl ? 'Full resolution' : 'High-quality preview';
   const formattedDate = formatUploadDate(wallpaper.createdAtMs);
   const uploaderLabel = wallpaper.uploaderName.trim() || 'Photographer';
   const zoomPercent = Math.round(zoom * 100);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="detail-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-sm"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="relative w-full max-w-6xl max-h-[92vh] overflow-y-auto lg:overflow-hidden rounded-2xl bg-white dark:bg-[#111114] border border-zinc-200 dark:border-zinc-800 shadow-2xl grid grid-cols-1 lg:grid-cols-[1fr_390px]">
-        {/* Share & Close buttons */}
-        <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleShareWallpaper()}
-            aria-label="Share wallpaper"
-            className="w-11 h-11 rounded-xl flex items-center justify-center bg-black/60 text-white hover:bg-black/80 lg:bg-zinc-100 lg:text-zinc-700 lg:hover:bg-zinc-200 lg:dark:bg-zinc-800 lg:dark:text-zinc-200 lg:dark:hover:bg-zinc-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-          >
-            <Share2 className="w-4 h-4" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close wallpaper details"
-            className="w-11 h-11 rounded-xl flex items-center justify-center bg-black/60 text-white hover:bg-black/80 lg:bg-zinc-100 lg:text-zinc-700 lg:hover:bg-zinc-200 lg:dark:bg-zinc-800 lg:dark:text-zinc-200 lg:dark:hover:bg-zinc-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
+    <>
+      <div
+        ref={detailDialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="detail-modal-title"
+        tabIndex={-1}
+        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-sm focus-visible:outline-none"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div className="relative w-full max-w-6xl max-h-[92vh] overflow-y-auto lg:overflow-hidden rounded-2xl bg-white dark:bg-[#111114] border border-zinc-200 dark:border-zinc-800 shadow-2xl grid grid-cols-1 lg:grid-cols-[1fr_390px]">
+          {/* Share & Close buttons */}
+          <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleShareWallpaper()}
+              aria-label="Share wallpaper"
+              className="w-11 h-11 rounded-xl flex items-center justify-center bg-black/60 text-white hover:bg-black/80 lg:bg-zinc-100 lg:text-zinc-700 lg:hover:bg-zinc-200 lg:dark:bg-zinc-800 lg:dark:text-zinc-200 lg:dark:hover:bg-zinc-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            >
+              <Share2 className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <button
+              ref={detailCloseBtnRef}
+              type="button"
+              onClick={onClose}
+              aria-label="Close wallpaper details"
+              className="w-11 h-11 rounded-xl flex items-center justify-center bg-black/60 text-white hover:bg-black/80 lg:bg-zinc-100 lg:text-zinc-700 lg:hover:bg-zinc-200 lg:dark:bg-zinc-800 lg:dark:text-zinc-200 lg:dark:hover:bg-zinc-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
 
-        {/* Left / Top: Progressive high-resolution preview stage */}
-        <div className="relative bg-[#0B0B0D] flex items-center justify-center p-4 pb-14 sm:p-8 sm:pb-14 min-h-[300px] lg:min-h-[600px] lg:max-h-[92vh]">
-          {hasFatalImageError ? (
-            <div className="flex flex-col items-center justify-center gap-3 text-zinc-400 py-16">
-              <ImageOff className="w-8 h-8" aria-hidden="true" />
-              <p className="text-sm">{wallpaper.title}</p>
-            </div>
-          ) : (
-            <>
-              <img
-                key={wallpaper.id}
-                ref={visibleImgRef}
-                src={displaySrc}
-                alt={`${wallpaper.title} — shot on ${wallpaper.deviceModel} by ${uploaderLabel}`}
-                decoding="async"
-                fetchPriority="high"
-                referrerPolicy="no-referrer"
-                onLoad={handleVisibleImgLoad}
-                onError={handleVisibleImgError}
-                onClick={openLightbox}
-                className="max-w-full max-h-[62vh] lg:max-h-[80vh] w-auto h-auto object-contain rounded-lg cursor-zoom-in transition-opacity duration-200"
-              />
-
-              {shouldMountPreloader && (
-                <img
-                  key={`${wallpaper.id}:${targetDetailUrl}`}
-                  ref={preloaderImgRef}
-                  src={targetDetailUrl}
-                  alt=""
-                  aria-hidden="true"
-                  decoding="async"
-                  fetchPriority="high"
-                  referrerPolicy="no-referrer"
-                  onLoad={handlePreloaderLoad}
-                  onError={handleDetailTargetFailure}
-                  className="absolute w-0 h-0 opacity-0 pointer-events-none"
-                />
-              )}
-
-              <div className="absolute inset-x-3 sm:inset-x-4 bottom-3 sm:bottom-4 flex items-center justify-between gap-2 pointer-events-none">
-                <div className="pointer-events-auto min-w-0">
-                  <QualityBadge
-                    tone={qualityIndicator.tone}
-                    label={qualityIndicator.label}
-                    testId="detail-quality-indicator"
-                  />
+          {/* Left / Top: Progressive high-resolution preview stage */}
+          <div className="relative bg-[#0B0B0D] flex items-center justify-center p-4 pb-14 sm:p-8 sm:pb-14 min-w-0 min-h-[300px] lg:min-h-[600px] lg:max-h-[92vh]">
+            {hasFatalImageError ? (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="detail-preview-error"
+                className="flex flex-col items-center justify-center gap-4 text-center max-w-md min-w-0 px-6 py-12 rounded-2xl bg-zinc-900/80 border border-white/10 text-zinc-200"
+              >
+                <div className="w-12 h-12 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-zinc-300">
+                  <ImageOff className="w-6 h-6" aria-hidden="true" />
                 </div>
-                <button
+                <div className="space-y-1.5">
+                  <p className="text-sm font-semibold text-white break-all">{wallpaper.title}</p>
+                  <p className="text-xs text-zinc-300 leading-relaxed">
+                    The preview could not load. You can still download the original file below.
+                  </p>
+                </div>
+                {media.canRetry && <button
                   type="button"
-                  onClick={openLightbox}
-                  aria-label="Open full-screen lightbox"
-                  className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/70 hover:bg-black/85 border border-white/15 text-white text-xs font-medium backdrop-blur-md transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  data-testid="retry-preview-button"
+                  onClick={handleRetry}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0B0D]"
                 >
-                  <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Zoom</span>
-                </button>
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Retry preview</span>
+                </button>}
               </div>
-            </>
-          )}
+            ) : (
+              <>
+                {[displaySrc, media.preload].filter(Boolean).map(src => (
+                  <img
+                    key={wallpaper.id + ':' + src}
+                    src={src}
+                    alt={src === displaySrc ? `${wallpaper.title} — shot on ${wallpaper.deviceModel} by ${uploaderLabel}` : ''}
+                    aria-hidden={src !== displaySrc}
+                    decoding="async"
+                    fetchPriority="high"
+                    referrerPolicy="no-referrer"
+                    onLoad={() => media.onLoad(src)}
+                    onError={() => media.onError(src)}
+                    onClick={openLightbox}
+                    className={src === displaySrc
+                      ? 'max-w-full max-h-[62vh] lg:max-h-[80vh] w-auto h-auto object-contain rounded-lg cursor-zoom-in'
+                      : 'absolute w-0 h-0 opacity-0 pointer-events-none'}
+                  />
+                ))}
+
+                <div className="absolute inset-x-3 sm:inset-x-4 bottom-3 sm:bottom-4 flex items-center justify-between gap-2 pointer-events-none">
+                  <div className="pointer-events-auto flex items-center gap-2 min-w-0">
+                    <QualityBadge
+                      tone={detailStatus}
+                      label={qualityLabel}
+                      testId="detail-quality-indicator"
+                    />
+                    {detailStatus === 'fallback' && (
+                      <button
+                        type="button"
+                        data-testid="retry-fullres-button"
+                        onClick={handleRetry}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 hover:bg-black/85 border border-white/15 text-white text-[11px] font-medium backdrop-blur-md transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                      >
+                        <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                        <span>Retry preview</span>
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    ref={zoomTriggerBtnRef}
+                    type="button"
+                    onClick={openLightbox}
+                    aria-label="Open full-screen lightbox"
+                    className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/70 hover:bg-black/85 border border-white/15 text-white text-xs font-medium backdrop-blur-md transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Zoom</span>
+                  </button>
+                </div>
+              </>
+            )}
 
           {hasPrev && onPrev && (
             <button
@@ -733,7 +656,7 @@ export function WallpaperDetailModal({
         </div>
 
         {/* Right / Bottom: Photographer, EXIF details & Download panel */}
-        <div className="flex flex-col justify-between p-6 lg:p-7 lg:max-h-[92vh] lg:overflow-y-auto border-t lg:border-t-0 lg:border-l border-zinc-200 dark:border-zinc-800 space-y-6">
+        <div className="min-w-0 flex flex-col justify-between p-6 lg:p-7 lg:max-h-[92vh] lg:overflow-y-auto border-t lg:border-t-0 lg:border-l border-zinc-200 dark:border-zinc-800 space-y-6">
           <div className="space-y-6">
             {/* Title & Description */}
             <div className="lg:pr-24 space-y-2">
@@ -742,7 +665,7 @@ export function WallpaperDetailModal({
               </p>
               <h2
                 id="detail-modal-title"
-                className="font-display text-2xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-snug"
+                className="font-display text-2xl font-semibold [overflow-wrap:anywhere] tracking-tight text-zinc-950 dark:text-zinc-50 leading-snug"
               >
                 {wallpaper.title}
               </h2>
@@ -775,7 +698,7 @@ export function WallpaperDetailModal({
                       onSelectQuery(uploaderLabel);
                       onClose();
                     }}
-                    className="text-sm font-semibold text-zinc-950 dark:text-zinc-100 truncate hover:underline text-left block max-w-full"
+                    className="text-sm font-semibold text-zinc-950 dark:text-zinc-100 truncate hover:underline text-left block max-w-full rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                   >
                     {uploaderLabel}
                   </button>
@@ -825,7 +748,7 @@ export function WallpaperDetailModal({
                           onSelectQuery(wallpaper.deviceModel);
                           onClose();
                         }}
-                        className="hover:underline text-left"
+                        className="hover:underline text-left rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                       >
                         {wallpaper.deviceModel}
                       </button>
@@ -921,7 +844,7 @@ export function WallpaperDetailModal({
                           onClose();
                         }
                       }}
-                      className="px-2.5 py-1 text-xs font-medium rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors"
+                      className="px-2.5 py-1 text-xs font-medium rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                     >
                       {tag}
                     </a>
@@ -952,7 +875,7 @@ export function WallpaperDetailModal({
                     });
                   }
                 }}
-                className={`flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors whitespace-nowrap ${
+                className={`flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#111114] ${
                   downloading ? 'opacity-75 pointer-events-none' : ''
                 }`}
               >
@@ -973,7 +896,7 @@ export function WallpaperDetailModal({
                     : `Favorite ${wallpaper.title}`
                 }
                 aria-pressed={isFavorited}
-                className={`inline-flex items-center justify-center gap-1.5 h-11 px-4 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-1.5 h-11 px-4 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                   isFavorited
                     ? 'border-rose-500/40 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
                     : 'border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'
@@ -1013,7 +936,7 @@ export function WallpaperDetailModal({
                         type="button"
                         disabled={replacing || deleting}
                         onClick={() => replaceInputRef.current?.click()}
-                        className="inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors disabled:opacity-50"
+                        className="inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors disabled:opacity-50 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                       >
                         <RefreshCw
                           className={`w-3.5 h-3.5 ${replacing ? 'animate-spin' : ''}`}
@@ -1029,14 +952,14 @@ export function WallpaperDetailModal({
                         type="button"
                         disabled={deleting}
                         onClick={() => onDelete(wallpaper)}
-                        className="font-medium text-red-600 dark:text-red-400 hover:underline disabled:opacity-50"
+                        className="font-medium text-red-600 dark:text-red-400 hover:underline disabled:opacity-50 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
                       >
                         {deleting ? 'Deleting...' : 'Confirm delete'}
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmDelete(false)}
-                        className="text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200"
+                        className="text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                       >
                         Cancel
                       </button>
@@ -1045,7 +968,7 @@ export function WallpaperDetailModal({
                     <button
                       type="button"
                       onClick={() => setConfirmDelete(true)}
-                      className="inline-flex items-center gap-1 text-zinc-500 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                      className="inline-flex items-center gap-1 text-zinc-500 hover:text-red-600 dark:hover:text-red-400 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Delete</span>
@@ -1057,26 +980,39 @@ export function WallpaperDetailModal({
           </div>
         </div>
       </div>
+      </div>
 
       {/* Distraction-Free Full-Screen Lightbox Zoom */}
-      {lightboxOpen && !hasFatalImageError && (
+      {isLightboxActive && (
         <div
+          ref={lightboxDialogRef}
           role="dialog"
           aria-modal="true"
           aria-label={`Full-screen view of ${wallpaper.title}`}
-          className="fixed inset-0 z-[60] bg-black/95 backdrop-blur-md flex flex-col overflow-hidden"
+          tabIndex={-1}
+          className="fixed inset-0 z-[60] bg-black/95 backdrop-blur-md flex flex-col overflow-hidden focus-visible:outline-none"
         >
           {/* Minimal Floating Header Controls */}
-          <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-3 p-3 sm:p-4">
+          <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-3 p-3 sm:p-4">
             <div className="pointer-events-auto flex items-center gap-2 min-w-0">
               <QualityBadge
-                tone={qualityIndicator.tone}
-                label={qualityIndicator.label}
+                tone={detailStatus}
+                label={qualityLabel}
                 testId="lightbox-quality-indicator"
               />
+              {detailStatus === 'fallback' && (
+                <button
+                  type="button"
+                  onClick={handleRetry}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 hover:bg-black/85 border border-white/15 text-white text-[11px] font-medium backdrop-blur-md transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                  <span>Retry preview</span>
+                </button>
+              )}
             </div>
 
-            <div className="pointer-events-auto inline-flex items-center gap-1 p-1 rounded-full bg-black/70 border border-white/15 backdrop-blur-md">
+            <div className="pointer-events-auto ml-auto inline-flex items-center gap-1 p-1 rounded-full bg-black/70 border border-white/15 backdrop-blur-md">
               <button
                 type="button"
                 disabled={zoom <= MIN_LIGHTBOX_ZOOM}
@@ -1107,6 +1043,7 @@ export function WallpaperDetailModal({
               </button>
               <span className="w-px h-5 bg-white/15 mx-0.5" aria-hidden="true" />
               <button
+                ref={lightboxCloseBtnRef}
                 type="button"
                 onClick={closeLightbox}
                 aria-label="Close full-screen view"
@@ -1141,8 +1078,8 @@ export function WallpaperDetailModal({
               draggable={false}
               decoding="async"
               referrerPolicy="no-referrer"
-              onLoad={handleVisibleImgLoad}
-              onError={handleVisibleImgError}
+              onLoad={() => media.onLoad(displaySrc)}
+              onError={() => media.onError(displaySrc)}
               onClick={handleLightboxImageClick}
               onPointerDown={handleLightboxPointerDown}
               onPointerMove={handleLightboxPointerMove}
@@ -1198,6 +1135,6 @@ export function WallpaperDetailModal({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

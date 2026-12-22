@@ -96,6 +96,7 @@ export async function updateWallpaperProcessingState(
     visibility?: 'public' | 'private';
     imageUrl?: string;
     thumbnailUrl?: string;
+    previewUrl?: string;
     fileSizeBytes?: number;
     processingError?: string;
   },
@@ -135,6 +136,10 @@ export async function updateWallpaperProcessingState(
   if (fields.thumbnailUrl !== undefined) {
     firestoreFields.thumbnailUrl = { stringValue: fields.thumbnailUrl.slice(0, 500) };
     maskParams.push('thumbnailUrl');
+  }
+  if (fields.previewUrl !== undefined) {
+    firestoreFields.previewUrl = { stringValue: fields.previewUrl.slice(0, 500) };
+    maskParams.push('previewUrl');
   }
   if (typeof fields.fileSizeBytes === 'number') {
     firestoreFields.fileSizeBytes = { integerValue: String(Math.round(fields.fileSizeBytes)) };

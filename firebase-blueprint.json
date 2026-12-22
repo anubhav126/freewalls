@@ -81,6 +81,11 @@
           "pattern": "^(|/api/uploads/[a-zA-Z0-9._\\-/]+|https://[a-zA-Z0-9-]+\\.public\\.blob\\.vercel-storage\\.com/wallpapers/[a-zA-Z0-9._\\-/]+|https://firebasestorage\\.googleapis\\.com/v0/b/gen-lang-client-0290408139\\.(firebasestorage\\.app|appspot\\.com)/o/wallpapers%2F[a-zA-Z0-9._%\\-]+(\\?[a-zA-Z0-9._=&%\\-]+)?)$",
           "description": "Location-stripped full-resolution wallpaper image URL stored in public storage."
         },
+        "previewUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional browser-compatible metadata-free viewer preview."
+        },
         "thumbnailUrl": {
           "type": "string",
           "maxLength": 500,

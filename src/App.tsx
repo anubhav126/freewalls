@@ -26,6 +26,7 @@ import {
   signOutUser,
   toggleFavoriteInFirestore,
 } from './lib/firebase';
+import { prepareUploadPreview } from './utils/uploadPreview';
 import { uploadWallpaperImage } from './lib/blobUpload';
 import { deriveOrientation } from './utils/wallpaperFilters';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -188,6 +189,8 @@ function FreeWallsApp() {
   const skipHistoryPushRef = useRef(true);
   const selectedWallpaperIdRef = useRef<string | null>(selectedWallpaperId);
   selectedWallpaperIdRef.current = selectedWallpaperId;
+  const uploadTrigger = useRef<HTMLElement | null>(null);
+  const detailTrigger = useRef<HTMLElement | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [replacingId, setReplacingId] = useState<string | null>(null);
@@ -236,13 +239,11 @@ function FreeWallsApp() {
   // Load community wallpapers from Firestore on mount (while keeping cached feed visible immediately)
   useEffect(() => {
     let active = true;
-    if (firestoreWallpapers.length > 0) {
-      prefetchTopPreviews(firestoreWallpapers);
-    } else {
+    if (!firestoreWallpapers.length) {
       setLoadingWallpapers(true);
     }
 
-    fetchPublicWallpapers()
+    fetchPublicWallpapers(firestoreWallpapers)
       .then(async (items) => {
         if (!active) return;
         const activeId = selectedWallpaperIdRef.current;
@@ -256,7 +257,6 @@ function FreeWallsApp() {
         }
         if (!active) return;
         setFirestoreWallpapers(nextItems);
-        prefetchTopPreviews(items);
         writeCachedFeed(items);
       })
       .catch((err) => {
@@ -359,6 +359,7 @@ function FreeWallsApp() {
     const handlePopState = () => {
       skipHistoryPushRef.current = true;
       const parsed = parseLocationToRouteState(window.location.pathname, window.location.search);
+      if (parsed.wallpaperId) detailTrigger.current = null;
       setSelectedWallpaperId(parsed.wallpaperId);
       setLegalDoc(parsed.legalDoc);
       setFilters((prev) => ({
@@ -378,7 +379,7 @@ function FreeWallsApp() {
       selectedWallpaper,
       filters,
       legalDoc,
-      leadWallpaper: visibleWallpapers[0] ?? allWallpapers[0] ?? null,
+      leadWallpaper: visibleWallpapers[0] ?? null,
     });
 
     if (typeof window === 'undefined') return;
@@ -399,6 +400,11 @@ function FreeWallsApp() {
       window.history.pushState(null, '', targetPath);
     }
   }, [selectedWallpaper, selectedWallpaperId, legalDoc, filters, visibleWallpapers, allWallpapers]);
+
+  // Only warm the gallery that actually passed the active orientation/search filters.
+  useEffect(() => {
+    if (!legalDoc && !selectedWallpaperId) prefetchTopPreviews(visibleWallpapers);
+  }, [legalDoc, selectedWallpaperId, visibleWallpapers]);
 
   // Prefetch adjacent prev/next thumbnails when inspecting a wallpaper
   useEffect(() => {
@@ -548,7 +554,7 @@ function FreeWallsApp() {
       }
       setDeletingId(wallpaper.id);
       try {
-        await deleteWallpaperInFirestore(wallpaper.id, wallpaper.imageUrl, wallpaper.thumbnailUrl);
+        await deleteWallpaperInFirestore(wallpaper.id, wallpaper.imageUrl, wallpaper.thumbnailUrl, wallpaper.previewUrl);
         setFirestoreWallpapers((prev) => {
           const next = prev.filter((item) => item.id !== wallpaper.id);
           writeCachedFeed(next);
@@ -577,6 +583,7 @@ function FreeWallsApp() {
         showNotice(item.processingError || 'Processing failed for this upload.');
         return;
       }
+      detailTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setSelectedWallpaperId(item.id);
     },
     [showNotice],
@@ -588,28 +595,19 @@ function FreeWallsApp() {
     }
     setReplacingId(wallpaper.id);
     try {
-      const dims = await new Promise<{ width: number; height: number }>((resolve) => {
-        const objUrl = URL.createObjectURL(file);
-        const img = new Image();
-        img.onload = () => {
-          URL.revokeObjectURL(objUrl);
-          resolve({ width: img.naturalWidth || wallpaper.width, height: img.naturalHeight || wallpaper.height });
-        };
-        img.onerror = () => {
-          URL.revokeObjectURL(objUrl);
-          resolve({ width: wallpaper.width, height: wallpaper.height });
-        };
-        img.src = objUrl;
-      });
+      const dims = await prepareUploadPreview(file);
+      URL.revokeObjectURL(dims.url);
       const uploaded = await uploadWallpaperImage(user, file, undefined, {
         wallpaperId: wallpaper.id,
         previousImageUrl: wallpaper.imageUrl,
         previousThumbnailUrl: wallpaper.thumbnailUrl,
+        previousPreviewUrl: wallpaper.previewUrl,
       });
       const orientation = deriveOrientation(dims.width, dims.height);
       await replaceWallpaperImageRecord(wallpaper.id, {
         imageUrl: uploaded.imageUrl,
         thumbnailUrl: uploaded.thumbnailUrl,
+        previewUrl: uploaded.previewUrl,
         width: dims.width,
         height: dims.height,
         fileSizeBytes: uploaded.fileSizeBytes,
@@ -622,6 +620,7 @@ function FreeWallsApp() {
                 ...item,
                 imageUrl: uploaded.imageUrl,
                 thumbnailUrl: uploaded.thumbnailUrl || undefined,
+                previewUrl: uploaded.previewUrl || undefined,
                 width: dims.width,
                 height: dims.height,
                 fileSizeBytes: uploaded.fileSizeBytes,
@@ -647,7 +646,6 @@ function FreeWallsApp() {
   const handleUploadSuccess = (newWallpaper: WallpaperItem) => {
     setFirestoreWallpapers((prev) => {
       const next = [newWallpaper, ...prev.filter((w) => w.id !== newWallpaper.id)];
-      prefetchTopPreviews(next);
       writeCachedFeed(next);
       return next;
     });
@@ -670,7 +668,10 @@ function FreeWallsApp() {
     }));
   }, []);
 
-  const handleOpenUpload = useCallback(() => setUploadOpen(true), []);
+  const handleOpenUpload = useCallback((event?: React.MouseEvent<HTMLElement>) => {
+    uploadTrigger.current = event?.currentTarget ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setUploadOpen(true);
+  }, []);
   const handleSwitchToExplore = useCallback(() => setFilters(DEFAULT_FILTERS), []);
   const handleToggleFavoriteSync = useCallback(
     (item: WallpaperItem) => {
@@ -717,7 +718,7 @@ function FreeWallsApp() {
           setLegalDoc(null);
           setFilters((prev) => ({ ...prev, tab: 'uploads' }));
         }}
-        onOpenUpload={() => setUploadOpen(true)}
+        onOpenUpload={handleOpenUpload}
       />
 
       <main className="flex-1">
@@ -853,6 +854,7 @@ function FreeWallsApp() {
       {selectedWallpaper && (
         <Suspense fallback={null}>
           <WallpaperDetailModal
+            restoreFocusRef={detailTrigger}
             wallpaper={selectedWallpaper}
             isFavorited={favoriteIds.has(selectedWallpaper.id)}
             canDelete={Boolean(
@@ -897,6 +899,7 @@ function FreeWallsApp() {
       {uploadOpen && (
         <Suspense fallback={null}>
           <UploadModal
+            restoreFocusRef={uploadTrigger}
             open={uploadOpen}
             user={user}
             authLoading={authLoading}

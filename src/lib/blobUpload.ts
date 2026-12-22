@@ -47,6 +47,7 @@ interface UploadCapabilityResponse {
 export interface SanitizedUploadResult {
   imageUrl: string;
   thumbnailUrl: string;
+  previewUrl: string;
   fileSizeBytes: number;
 }
 
@@ -82,6 +83,7 @@ export async function uploadWallpaperImage(
     wallpaperId?: string;
     previousImageUrl?: string;
     previousThumbnailUrl?: string;
+    previousPreviewUrl?: string;
   },
 ): Promise<SanitizedUploadResult> {
   const resolved = resolveCleanableMimeAndExt(file);
@@ -111,6 +113,7 @@ export async function uploadWallpaperImage(
     const uploadBody = (await uploadRes.json()) as {
       imageUrl?: string;
       thumbnailUrl?: string;
+      previewUrl?: string;
       fileSizeBytes?: number;
       error?: string;
     };
@@ -123,6 +126,7 @@ export async function uploadWallpaperImage(
     return {
       imageUrl: uploadBody.imageUrl,
       thumbnailUrl: uploadBody.thumbnailUrl || '',
+      previewUrl: uploadBody.previewUrl || '',
       fileSizeBytes: uploadBody.fileSizeBytes ?? file.size,
     };
   }
@@ -144,6 +148,8 @@ export async function uploadWallpaperImage(
       formData.append('previousThumbnailUrl', options.previousThumbnailUrl);
     }
 
+    if (options?.previousPreviewUrl) formData.append('previousPreviewUrl', options.previousPreviewUrl);
+
     onProgress?.(55);
     const processRes = await fetch('/api/process-upload', {
       method: 'POST',
@@ -155,6 +161,7 @@ export async function uploadWallpaperImage(
     const processBody = (await processRes.json().catch(() => ({}))) as {
       imageUrl?: string;
       thumbnailUrl?: string;
+      previewUrl?: string;
       fileSizeBytes?: number;
       error?: string;
     };
@@ -168,6 +175,7 @@ export async function uploadWallpaperImage(
     return {
       imageUrl: processBody.imageUrl,
       thumbnailUrl: processBody.thumbnailUrl || '',
+      previewUrl: processBody.previewUrl || '',
       fileSizeBytes: processBody.fileSizeBytes ?? file.size,
     };
   }
@@ -210,12 +218,14 @@ export async function uploadWallpaperImage(
       wallpaperId: options?.wallpaperId,
       previousImageUrl: options?.previousImageUrl,
       previousThumbnailUrl: options?.previousThumbnailUrl,
+      previousPreviewUrl: options?.previousPreviewUrl,
     }),
   });
 
   const processBody = (await processRes.json().catch(() => ({}))) as {
     imageUrl?: string;
     thumbnailUrl?: string;
+    previewUrl?: string;
     fileSizeBytes?: number;
     error?: string;
   };
@@ -229,6 +239,7 @@ export async function uploadWallpaperImage(
   return {
     imageUrl: processBody.imageUrl,
     thumbnailUrl: processBody.thumbnailUrl || '',
+    previewUrl: processBody.previewUrl || '',
     fileSizeBytes: processBody.fileSizeBytes ?? fileToStage.size,
   };
 }
@@ -237,6 +248,7 @@ export async function deleteVercelBlobImage(
   user: User | null,
   imageUrl?: string,
   thumbnailUrl?: string,
+  previewUrl?: string,
 ): Promise<void> {
   if (!user || !imageUrl) return;
   try {
@@ -255,7 +267,7 @@ export async function deleteVercelBlobImage(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify({ url: imageUrl, thumbnailUrl: thumbnailUrl || undefined }),
+      body: JSON.stringify({ url: imageUrl, thumbnailUrl, previewUrl }),
     });
   } catch {
     // Best-effort cleanup; Firestore record is already deleted.

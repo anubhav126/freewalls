@@ -1,7 +1,7 @@
-import { memo, useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowDown, Heart, ImageOff, Loader2, Trash2 } from 'lucide-react';
+import { memo, useRef } from 'react';
+import { AlertCircle, ArrowDown, Heart, ImageOff, Loader2, RefreshCw, Trash2 } from 'lucide-react';
 import type { WallpaperItem } from '../types/wallpaper';
-import { getWallpaperPreviewUrl } from '../lib/firebase';
+import { useViewerMedia } from '../utils/viewerMedia';
 import { buildDownloadFilename, buildDownloadUrl } from '../utils/wallpaperFilters';
 import { downloadWallpaperFile } from '../utils/wallpaperDownload';
 
@@ -24,37 +24,10 @@ export const WallpaperCard = memo(function WallpaperCard({
   onTrackDownload,
   onDeleteFailed,
 }: WallpaperCardProps) {
-  const [useFallback, setUseFallback] = useState(false);
-  const [imgError, setImgError] = useState(false);
-  const [imgLoaded, setImgLoaded] = useState(false);
-  const imgRef = useRef<HTMLImageElement | null>(null);
-
+  const media = useViewerMedia(wallpaper, 'card');
+  const openerRef = useRef<HTMLAnchorElement | null>(null);
   const isProcessing = wallpaper.status === 'processing';
   const isFailed = wallpaper.status === 'failed';
-  const primarySrc = getWallpaperPreviewUrl(wallpaper);
-  const displaySrc = useFallback ? wallpaper.imageUrl : primarySrc;
-
-  useEffect(() => {
-    setUseFallback(false);
-    setImgError(false);
-    setImgLoaded(false);
-  }, [wallpaper.id, wallpaper.thumbnailUrl, wallpaper.imageUrl]);
-
-  useEffect(() => {
-    if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
-      setImgLoaded(true);
-    }
-  }, [displaySrc]);
-
-  const handleImageError = () => {
-    if (!useFallback && wallpaper.imageUrl && primarySrc !== wallpaper.imageUrl) {
-      setUseFallback(true);
-      setImgLoaded(false);
-      return;
-    }
-    setImgError(true);
-  };
-
   const downloadUrl = buildDownloadUrl(wallpaper);
   const downloadFilename = buildDownloadFilename(
     wallpaper.title,
@@ -87,31 +60,36 @@ export const WallpaperCard = memo(function WallpaperCard({
             </span>
           )}
         </div>
-      ) : imgError || !displaySrc ? (
-        <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-zinc-100 to-zinc-200 dark:from-zinc-900 dark:to-zinc-800 text-zinc-500 dark:text-zinc-400 gap-2">
-          <ImageOff className="w-6 h-6" aria-hidden="true" />
-          <span className="text-xs font-medium">{wallpaper.title}</span>
+      ) : !media.displaySrc ? (
+        <div className="w-full h-full flex flex-col items-center justify-center p-6 pb-14 text-center bg-gradient-to-br from-zinc-100 to-zinc-200 dark:from-zinc-900 dark:to-zinc-800 text-zinc-600 dark:text-zinc-300 gap-2">
+          <ImageOff className="w-6 h-6 text-zinc-500 dark:text-zinc-400" aria-hidden="true" />
+          <span className="text-xs font-medium line-clamp-2 max-w-[220px]">
+            {wallpaper.title}
+          </span>
+          <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            Preview unavailable
+          </span>
         </div>
       ) : (
         <>
-          {!imgLoaded && (
+          {media.loading && (
             <div
               aria-hidden="true"
               className="absolute inset-0 bg-zinc-200/80 dark:bg-zinc-800/80 animate-pulse"
             />
           )}
           <img
-            ref={imgRef}
-            src={displaySrc}
+            key={media.displaySrc}
+            src={media.displaySrc}
             alt={`${wallpaper.title} — ${wallpaper.orientation} ${wallpaper.deviceModel} wallpaper by ${wallpaper.uploaderName}`}
             loading={priority === 'high' ? 'eager' : 'lazy'}
             fetchPriority={priority === 'high' ? 'high' : 'auto'}
             decoding="async"
             referrerPolicy="no-referrer"
-            onLoad={() => setImgLoaded(true)}
-            onError={handleImageError}
+            onLoad={() => media.onLoad(media.displaySrc)}
+            onError={() => media.onError(media.displaySrc)}
             className={`w-full h-full object-cover transition-all duration-300 ease-out group-hover:scale-[1.02] ${
-              imgLoaded ? 'opacity-100' : 'opacity-0'
+              media.loading ? 'opacity-0' : 'opacity-100'
             }`}
           />
         </>
@@ -132,7 +110,7 @@ export const WallpaperCard = memo(function WallpaperCard({
         {isProcessing || isFailed ? (
           <button
             type="button"
-            onClick={() => onOpenDetail(wallpaper)}
+            onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); onOpenDetail(wallpaper); }}
             aria-label={`Inspect ${wallpaper.title} by ${wallpaper.uploaderName}`}
             className="block w-full h-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
           >
@@ -140,10 +118,12 @@ export const WallpaperCard = memo(function WallpaperCard({
           </button>
         ) : (
           <a
+            ref={openerRef}
             href={detailHref}
             onClick={(e) => {
               if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
                 e.preventDefault();
+                e.currentTarget.focus({ preventScroll: true });
                 onOpenDetail(wallpaper);
               }
             }}
@@ -154,13 +134,31 @@ export const WallpaperCard = memo(function WallpaperCard({
           </a>
         )}
 
+        {!isProcessing && !isFailed && !media.displaySrc && media.canRetry && (
+          <div className="pointer-events-none absolute inset-x-3 bottom-3 flex justify-center z-10">
+            <button
+              type="button"
+              data-testid="card-retry-preview"
+              onClick={() => {
+                openerRef.current?.focus({ preventScroll: true });
+                media.retry();
+              }}
+              aria-label={`Retry preview for ${wallpaper.title}`}
+              className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-950/90 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 text-xs font-medium shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 focus-visible:ring-offset-2"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Retry preview</span>
+            </button>
+          </div>
+        )}
+
         {isFailed && onDeleteFailed && (
           <div className="absolute top-3 right-3">
             <button
               type="button"
               onClick={() => onDeleteFailed(wallpaper)}
               aria-label={`Delete failed upload ${wallpaper.title}`}
-              className="w-11 h-11 rounded-lg flex items-center justify-center bg-red-600 text-white hover:bg-red-700 transition-colors"
+              className="w-11 h-11 rounded-lg flex items-center justify-center bg-red-600 text-white hover:bg-red-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-red-600"
             >
               <Trash2 className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -172,11 +170,11 @@ export const WallpaperCard = memo(function WallpaperCard({
             {/* Subtle scrim on hover for action legibility */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/45 via-black/15 to-transparent opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity duration-200"
+              className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/45 via-black/15 to-transparent opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-within:opacity-100 transition-opacity duration-200"
             />
 
             {/* Quick actions: Favorite + Full-Quality Download (44px tap targets) */}
-            <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity duration-200">
+            <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
               <button
                 type="button"
                 onClick={() => onToggleFavorite(wallpaper)}
@@ -186,7 +184,7 @@ export const WallpaperCard = memo(function WallpaperCard({
                     : `Favorite ${wallpaper.title}`
                 }
                 aria-pressed={isFavorited}
-                className={`w-11 h-11 rounded-xl flex items-center justify-center backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                className={`w-11 h-11 rounded-xl flex items-center justify-center backdrop-blur-md transition-colors focus:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-black/60 ${
                   isFavorited
                     ? 'bg-rose-600 text-white hover:bg-rose-700'
                     : 'bg-black/55 text-white hover:bg-black/75'
@@ -209,7 +207,7 @@ export const WallpaperCard = memo(function WallpaperCard({
                   }
                 }}
                 aria-label={`Download ${wallpaper.title} in full quality`}
-                className="w-11 h-11 rounded-xl flex items-center justify-center bg-black/55 text-white hover:bg-black/75 backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                className="w-11 h-11 rounded-xl flex items-center justify-center bg-black/55 text-white hover:bg-black/75 backdrop-blur-md transition-colors focus:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-black/60"
               >
                 <ArrowDown className="w-4 h-4" aria-hidden="true" />
               </a>
@@ -223,7 +221,7 @@ export const WallpaperCard = memo(function WallpaperCard({
         {isProcessing || isFailed ? (
           <button
             type="button"
-            onClick={() => onOpenDetail(wallpaper)}
+            onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); onOpenDetail(wallpaper); }}
             className="block w-full text-sm font-semibold text-zinc-950 dark:text-zinc-100 hover:underline text-left truncate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 rounded-xs"
           >
             {wallpaper.title}
@@ -234,6 +232,7 @@ export const WallpaperCard = memo(function WallpaperCard({
             onClick={(e) => {
               if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
                 e.preventDefault();
+                e.currentTarget.focus({ preventScroll: true });
                 onOpenDetail(wallpaper);
               }
             }}

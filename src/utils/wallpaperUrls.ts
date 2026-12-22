@@ -1,76 +1,80 @@
-import type { WallpaperItem } from '../types/wallpaper';
+import type { WallpaperItem } from '../types/wallpaper.js';
 
-const VERCEL_BLOB_HOST_RE =
-  /^[a-z0-9-]+(\.[a-z0-9-]+)*\.public\.blob\.vercel-storage\.com$/i;
-const VERCEL_BLOB_WALLPAPER_PATH_RE =
-  /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\/wallpapers\//i;
-const HEIC_EXTENSION_RE = /\.(heic|heif)$/i;
+type WallpaperUrls = Pick<WallpaperItem, 'thumbnailUrl' | 'imageUrl' | 'previewUrl'>;
 
-/**
- * Returns true if the URL points to a `.heic`/`.heif` original stored under `/wallpapers/`
- * on Vercel Blob storage, so detail and preview views can transcode it via `/api/thumb`.
- */
-export function isHeicVercelBlobUrl(rawUrl: string): boolean {
+function clean(url: unknown): string {
+  return typeof url === 'string' ? url.trim() : '';
+}
+
+function isWallpaperBlob(url: string): boolean {
+  return /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\/wallpapers\//i.test(url);
+}
+
+/** A proxy URL is WebP even when its query names a HEIC original. */
+export function isHeicUrl(url: string): boolean {
+  const value = clean(url);
+  if (/^data:image\/hei[cf][;,]/i.test(value)) return true;
+  const path = value.split(/[?#]/, 1)[0];
   try {
-    const parsed = new URL(rawUrl);
-    if (
-      parsed.protocol !== 'https:' ||
-      !VERCEL_BLOB_HOST_RE.test(parsed.hostname) ||
-      !parsed.pathname.startsWith('/wallpapers/')
-    ) {
-      return false;
-    }
-    let decodedPathname = parsed.pathname;
-    try {
-      decodedPathname = decodeURIComponent(parsed.pathname);
-    } catch {
-      // Fall back to raw pathname when percent-encoding is malformed
-    }
-    return HEIC_EXTENSION_RE.test(decodedPathname);
+    return /\.hei[cf]$/i.test(decodeURIComponent(path));
+  } catch {
+    return /\.hei[cf]$/i.test(path);
+  }
+}
+
+export function isHeicVercelBlobUrl(url: string): boolean {
+  return isWallpaperBlob(clean(url)) && isHeicUrl(url);
+}
+
+export function isBrowserRenderablePreviewUrl(url: string): boolean {
+  const value = clean(url);
+  if (!value || isHeicUrl(value)) return false;
+  if (/^data:/i.test(value)) return /^data:image\/(jpeg|jpg|png|webp|avif|gif)[;,]/i.test(value);
+  if (value.startsWith('blob:')) return value.length > 5;
+  if (value.startsWith('/')) return /^\/[^/\\]/.test(value);
+  try {
+    const parsed = new URL(value);
+    return !parsed.username && !parsed.password && (parsed.protocol === 'https:' ||
+      (parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname)));
   } catch {
     return false;
   }
 }
 
-/**
- * Returns a fast 720px WebP thumbnail URL for every wallpaper:
- * uses the stored `thumbnailUrl` when present, or routes legacy Vercel Blob originals
- * through the edge-cached `/api/thumb` endpoint so the gallery never stalls on large files.
- */
-export function getWallpaperPreviewUrl(
-  wallpaper: Pick<WallpaperItem, 'thumbnailUrl' | 'imageUrl'>,
-): string {
-  const thumbnailUrl =
-    typeof wallpaper?.thumbnailUrl === 'string' ? wallpaper.thumbnailUrl.trim() : '';
-  if (thumbnailUrl) {
-    return thumbnailUrl;
-  }
-  const imageUrl = typeof wallpaper?.imageUrl === 'string' ? wallpaper.imageUrl.trim() : '';
-  if (imageUrl && VERCEL_BLOB_WALLPAPER_PATH_RE.test(imageUrl)) {
-    return `/api/thumb?url=${encodeURIComponent(imageUrl)}&w=720`;
-  }
-  return imageUrl;
+function renderable(url?: string): string {
+  const value = clean(url);
+  return isBrowserRenderablePreviewUrl(value) ? value : '';
 }
 
-/**
- * Returns the highest-quality browser-renderable URL for detail and lightbox views:
- * converts `.heic`/`.heif` Vercel Blob originals to a 2400px WebP via `/api/thumb`,
- * and returns the full-resolution `imageUrl` directly for JPG, PNG, WebP, AVIF, and local uploads.
- */
-export function getWallpaperDetailUrl(
-  wallpaper: Pick<WallpaperItem, 'thumbnailUrl' | 'imageUrl'>,
-): string {
-  const imageUrl = typeof wallpaper?.imageUrl === 'string' ? wallpaper.imageUrl.trim() : '';
-  const thumbnailUrl =
-    typeof wallpaper?.thumbnailUrl === 'string' ? wallpaper.thumbnailUrl.trim() : '';
-
-  if (!imageUrl) {
-    return thumbnailUrl;
+export function appendRetryParam(url: string, attempt: number): string {
+  const value = clean(url);
+  if (!value || /^(?:blob|data):/i.test(value) || !Number.isFinite(attempt) || attempt < 1) return value;
+  try {
+    const parsed = new URL(value, 'https://freewalls.local');
+    parsed.searchParams.set('retry', String(Math.floor(attempt)));
+    return value.startsWith('/') ? parsed.pathname + parsed.search + parsed.hash : parsed.href;
+  } catch {
+    return value;
   }
+}
 
-  if (isHeicVercelBlobUrl(imageUrl)) {
-    return `/api/thumb?url=${encodeURIComponent(imageUrl)}&w=2400`;
-  }
+export function getWallpaperPreviewUrl(wallpaper: WallpaperUrls): string {
+  const stored = renderable(wallpaper?.thumbnailUrl) || renderable(wallpaper?.previewUrl);
+  if (stored) return stored;
+  const image = clean(wallpaper?.imageUrl);
+  return isWallpaperBlob(image) ? '/api/thumb?url=' + encodeURIComponent(image) + '&w=720' : renderable(image);
+}
 
-  return imageUrl;
+export function getWallpaperDetailUrl(wallpaper: WallpaperUrls): string {
+  const original = renderable(wallpaper?.imageUrl);
+  if (original) return original;
+  const preview = renderable(wallpaper?.previewUrl);
+  if (preview) return preview;
+  const image = clean(wallpaper?.imageUrl);
+  if (isHeicVercelBlobUrl(image)) return '/api/thumb?url=' + encodeURIComponent(image) + '&w=2400';
+  return renderable(wallpaper?.thumbnailUrl);
+}
+
+export function getFallbackOriginalViewerUrl(wallpaper: Pick<WallpaperItem, 'imageUrl'>): string {
+  return renderable(wallpaper?.imageUrl);
 }

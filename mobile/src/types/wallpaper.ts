@@ -22,6 +22,7 @@ export interface WallpaperItem {
   tags: string[];
   imageUrl: string;
   thumbnailUrl?: string;
+  previewUrl?: string;
   status?: WallpaperStatus;
   processingError?: string;
   width: number;

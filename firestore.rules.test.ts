@@ -85,3 +85,9 @@ test('Dirty Dozen protections are enforced in rules source', () => {
   assert.match(rules, /allow get: if isValidId\(userId\) && isOwner\(userId\);/);
   assert.match(rules, /allow list: if false;/);
 });
+
+test('previewUrl is optional, subject to the same storage restrictions as thumbnailUrl and owner-editable', () => {
+  assert.match(rules, /!\('previewUrl' in data\) \|\| isSafeOptionalThumbnailUrl\(data.previewUrl\)/);
+  assert.match(rules, /existing\(\).uploaderUid == request.auth.uid\s*&& incoming\(\).diff\(existing\(\)\).affectedKeys\(\).hasOnly\(\[[^\]]*'previewUrl'/);
+  assert.equal((rules.match(/'thumbnailUrl',\s*'previewUrl',/g) ?? []).length, 2);
+});

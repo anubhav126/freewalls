@@ -9,7 +9,8 @@ import {
   analyzeImagePayload,
 } from './api/_lib/imageVision.js';
 import { sanitizeAndVerifyImage } from './api/_lib/locationSanitizer.js';
-import { generateCleanThumbnail } from './api/_lib/thumbnailer.js';
+import { GET as getThumb } from './api/thumb.js';
+import { generateCleanDerivatives } from './api/_lib/thumbnailer.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -119,6 +120,16 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
+  app.get('/api/thumb', async (req, res, next) => {
+    try {
+      const result = await getThumb(new globalThis.Request(new URL(req.originalUrl, 'http://localhost')));
+      result.headers.forEach((value, name) => res.setHeader(name, value));
+      res.status(result.status).send(Buffer.from(await result.arrayBuffer()));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.get('/api/blob-upload', (_req: Request, res: Response) => {
     res.json({
       storage: 'local',
@@ -165,22 +176,15 @@ async function startServer(): Promise<void> {
           return;
         }
 
-        fs.writeFileSync(targetPath, Buffer.from(sanitized.buffer));
-
-        let thumbnailUrl = '';
-        const thumb = await generateCleanThumbnail(sanitized.buffer);
-        if (thumb) {
-          const thumbName = `thumb-${id}.${thumb.ext}`;
-          const thumbPath = path.resolve(UPLOADS_DIR, thumbName);
-          if (thumbPath.startsWith(UPLOADS_DIR + path.sep)) {
-            fs.writeFileSync(thumbPath, Buffer.from(thumb.buffer));
-            thumbnailUrl = `/api/uploads/${thumbName}`;
-          }
-        }
+        const { thumbnail, preview } = await generateCleanDerivatives(sanitized.buffer);
+        fs.writeFileSync(targetPath, sanitized.buffer);
+        fs.writeFileSync(path.join(UPLOADS_DIR, `thumb-${id}.webp`), thumbnail.buffer);
+        fs.writeFileSync(path.join(UPLOADS_DIR, `preview-${id}.webp`), preview.buffer);
 
         res.status(201).json({
           imageUrl: `/api/uploads/${filename}`,
-          thumbnailUrl,
+          thumbnailUrl: `/api/uploads/thumb-${id}.webp`,
+          previewUrl: `/api/uploads/preview-${id}.webp`,
           filename,
           fileSizeBytes: sanitized.buffer.length,
           mimeType: sanitized.mime,
@@ -200,7 +204,7 @@ async function startServer(): Promise<void> {
   // Serve full-quality clean image (supports ?download=1&name=... for original file download)
   app.get('/api/uploads/:filename', (req: Request, res: Response) => {
     const filename = String(req.params.filename || '');
-    if (!/^(?:(?:clean|thumb)-)?[a-f0-9-]{36}\.(jpg|jpeg|heic|png|webp)$/i.test(filename)) {
+    if (!/^(?:(?:clean|thumb|preview)-)?[a-f0-9-]{36}\.(jpg|jpeg|heic|png|webp)$/i.test(filename)) {
       res.status(400).json({ error: 'Invalid file identifier.' });
       return;
     }

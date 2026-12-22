@@ -268,6 +268,10 @@ function docToWallpaper(id: string, data: DocumentData): WallpaperItem | null {
       typeof data.thumbnailUrl === 'string' && data.thumbnailUrl
         ? resolveImageUrl(data.thumbnailUrl)
         : undefined,
+    previewUrl:
+      typeof data.previewUrl === 'string' && data.previewUrl
+        ? resolveImageUrl(data.previewUrl)
+        : undefined,
     status,
     processingError: typeof data.processingError === 'string' ? data.processingError : undefined,
     width: typeof data.width === 'number' ? data.width : 1920,
@@ -335,6 +339,7 @@ export interface CreateWallpaperPayload {
   tags: string[];
   imageUrl: string;
   thumbnailUrl?: string;
+  previewUrl?: string;
   width: number;
   height: number;
   fileSizeBytes: number;
@@ -343,7 +348,7 @@ export interface CreateWallpaperPayload {
 
 export async function createProcessingWallpaperRecord(
   user: User,
-  payload: Omit<CreateWallpaperPayload, 'imageUrl' | 'thumbnailUrl'>,
+  payload: Omit<CreateWallpaperPayload, 'imageUrl' | 'thumbnailUrl' | 'previewUrl'>,
 ): Promise<string> {
   const wallpaperRef = doc(collection(db, 'wallpapers'));
   const cleanTags = payload.tags
@@ -455,6 +460,7 @@ export async function finalizePublishedWallpaperRecord(
   await updateDoc(doc(db, 'wallpapers', wallpaperId), {
     imageUrl: payload.imageUrl.slice(0, 500),
     thumbnailUrl: (payload.thumbnailUrl || '').slice(0, 500),
+    previewUrl: (payload.previewUrl || '').slice(0, 500),
     width,
     height,
     fileSizeBytes,
@@ -482,6 +488,7 @@ export async function finalizePublishedWallpaperRecord(
     tags: cleanTags,
     imageUrl: payload.imageUrl.slice(0, 500),
     thumbnailUrl: (payload.thumbnailUrl || '').slice(0, 500) || undefined,
+    previewUrl: (payload.previewUrl || '').slice(0, 500) || undefined,
     status: 'published',
     width,
     height,
@@ -524,6 +531,7 @@ export async function replaceWallpaperImageRecord(
   update: {
     imageUrl: string;
     thumbnailUrl?: string;
+    previewUrl?: string;
     width: number;
     height: number;
     fileSizeBytes: number;
@@ -533,6 +541,7 @@ export async function replaceWallpaperImageRecord(
   await updateDoc(doc(db, 'wallpapers', wallpaperId), {
     imageUrl: update.imageUrl.slice(0, 500),
     thumbnailUrl: (update.thumbnailUrl || '').slice(0, 500),
+    previewUrl: (update.previewUrl || '').slice(0, 500),
     width: Math.max(
       WALLPAPER_CONSTRAINTS.minDimension,
       Math.min(WALLPAPER_CONSTRAINTS.maxDimension, Math.round(update.width)),
@@ -605,7 +614,8 @@ export async function deleteWallpaperInFirestore(
   wallpaperId: string,
   imageUrl?: string,
   thumbnailUrl?: string,
+  previewUrl?: string,
 ): Promise<void> {
   await deleteDoc(doc(db, 'wallpapers', wallpaperId));
-  await deleteVercelBlobImage(auth.currentUser, imageUrl, thumbnailUrl);
+  await deleteVercelBlobImage(auth.currentUser, imageUrl, thumbnailUrl, previewUrl);
 }

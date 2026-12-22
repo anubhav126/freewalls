@@ -20,6 +20,7 @@ import type {
   WallpaperItem,
 } from '../types/wallpaper';
 import { formatFileSize } from '../utils/wallpaperFilters';
+import { isEditableElement, useAccessibleDialog } from '../utils/modalFocus';
 
 interface FilterToolbarProps {
   filters: WallpaperFilterState;
@@ -51,20 +52,15 @@ export function FilterToolbar({
   onOpenUpload,
 }: FilterToolbarProps) {
   const [sheetOpen, setSheetOpen] = useState(false);
-  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const sheetDialogRef = useRef<HTMLDivElement | null>(null);
+  const filterTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const sheetCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const handleGlobalKey = (e: KeyboardEvent) => {
       if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
+      if (isEditableElement(e.target)) {
         return;
       }
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
@@ -127,20 +123,35 @@ export function FilterToolbar({
     hasSheetFilters;
 
   useEffect(() => {
+    if (!showFilterControls && sheetOpen) {
+      setSheetOpen(false);
+    }
+  }, [showFilterControls, sheetOpen]);
+
+  useAccessibleDialog({
+    open: sheetOpen && showFilterControls,
+    onClose: () => setSheetOpen(false),
+    containerRef: sheetDialogRef,
+    initialFocusRef: sheetCloseBtnRef,
+    restoreFocusRef: filterTriggerRef,
+  });
+
+  useEffect(() => {
     if (!sheetOpen) return;
     const handleOutside = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+      const target = e.target as Node | null;
+      if (
+        sheetDialogRef.current &&
+        target &&
+        !sheetDialogRef.current.contains(target) &&
+        !filterTriggerRef.current?.contains(target)
+      ) {
         setSheetOpen(false);
       }
     };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSheetOpen(false);
-    };
     window.addEventListener('mousedown', handleOutside);
-    window.addEventListener('keydown', handleKey);
     return () => {
       window.removeEventListener('mousedown', handleOutside);
-      window.removeEventListener('keydown', handleKey);
     };
   }, [sheetOpen]);
 
@@ -255,7 +266,7 @@ export function FilterToolbar({
       {showFilterControls && (
         <>
           {/* Search + Single Sort & Filter Trigger */}
-          <div className="relative flex items-center gap-2.5" ref={popoverRef}>
+          <div className="relative flex items-center gap-2.5">
             <div className="relative flex-1 min-w-0">
               <label htmlFor="wallpaper-search" className="sr-only">
                 Search wallpapers
@@ -293,9 +304,11 @@ export function FilterToolbar({
             </div>
 
             <button
+              ref={filterTriggerRef}
               type="button"
               onClick={() => setSheetOpen((prev) => !prev)}
               aria-expanded={sheetOpen}
+              aria-haspopup="dialog"
               aria-label="Sort and filter"
               className={`inline-flex items-center justify-center gap-2 min-w-[44px] h-11 px-3.5 text-xs font-medium rounded-xl border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
                 hasSheetFilters
@@ -310,9 +323,12 @@ export function FilterToolbar({
             {/* Sort & Filter Sheet / Popover */}
             {sheetOpen && (
               <div
+                ref={sheetDialogRef}
                 role="dialog"
+                aria-modal="true"
                 aria-label="Sort and filter options"
-                className="fixed inset-x-0 bottom-0 sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-13 z-40 sm:w-[360px] rounded-t-2xl sm:rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-2xl p-5 space-y-5"
+                tabIndex={-1}
+                className="fixed inset-x-0 bottom-0 max-h-[90dvh] overflow-y-auto overscroll-contain sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-13 z-40 sm:w-[360px] rounded-t-2xl sm:rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-2xl p-5 space-y-5 focus:outline-none"
               >
                 <div className="flex items-center justify-between pb-3 border-b border-zinc-200 dark:border-zinc-800">
                   <span className="font-display text-sm font-semibold text-zinc-950 dark:text-zinc-50">
@@ -329,16 +345,17 @@ export function FilterToolbar({
                             orientation: 'all',
                           })
                         }
-                        className="min-h-[36px] px-2.5 text-xs font-medium rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white"
+                        className="min-h-[36px] px-2.5 text-xs font-medium rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                       >
                         Reset
                       </button>
                     )}
                     <button
+                      ref={sheetCloseBtnRef}
                       type="button"
                       onClick={() => setSheetOpen(false)}
                       aria-label="Close sort and filter"
-                      className="w-9 h-9 rounded-lg flex items-center justify-center bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800"
+                      className="w-9 h-9 rounded-lg flex items-center justify-center bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                     >
                       <X className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -423,7 +440,7 @@ export function FilterToolbar({
                 <button
                   type="button"
                   onClick={() => setSheetOpen(false)}
-                  className="w-full h-11 text-sm font-semibold rounded-xl bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors"
+                  className="w-full h-11 text-sm font-semibold rounded-xl bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-[#111114]"
                 >
                   Show {resultCount} {resultCount === 1 ? 'wallpaper' : 'wallpapers'}
                 </button>

@@ -1,3 +1,5 @@
+import { isBrowserRenderablePreviewUrl } from '../../src/utils/wallpaperUrls.js';
+
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0290408139';
 const FIRESTORE_DATABASE_ID =
   process.env.FIREBASE_FIRESTORE_DATABASE_ID || 'ai-studio-f3941efd-d52a-40fd-8176-31f02959906f';
@@ -22,6 +24,7 @@ export interface SeoWallpaper {
   tags: string[];
   imageUrl: string;
   thumbnailUrl?: string;
+  previewUrl?: string;
   status?: 'processing' | 'published' | 'failed';
   width: number;
   height: number;
@@ -140,6 +143,7 @@ function parseDoc(doc: FirestoreDocument): SeoWallpaper | null {
     tags: readTags(fields),
     imageUrl,
     thumbnailUrl: rawThumb || undefined,
+    previewUrl: readString(fields, 'previewUrl') || undefined,
     status,
     width: readNumber(fields, 'width', 1920),
     height: readNumber(fields, 'height', 1080),
@@ -230,12 +234,15 @@ export async function fetchPublicWallpaperByIdForSeo(id: string): Promise<SeoWal
 }
 
 export function getPreviewUrlForSeo(
-  wallpaper: Pick<SeoWallpaper, 'thumbnailUrl' | 'imageUrl'>,
+  wallpaper: Pick<SeoWallpaper, 'thumbnailUrl' | 'imageUrl' | 'previewUrl'>,
   origin: string,
   width = 720,
 ): string {
-  if (wallpaper.thumbnailUrl) {
-    return wallpaper.thumbnailUrl;
+  const candidates = width > 720
+    ? [wallpaper.previewUrl, wallpaper.thumbnailUrl]
+    : [wallpaper.thumbnailUrl, wallpaper.previewUrl];
+  for (const url of candidates) {
+    if (url && isBrowserRenderablePreviewUrl(url)) return url.trim();
   }
   if (
     wallpaper.imageUrl &&
@@ -245,7 +252,7 @@ export function getPreviewUrlForSeo(
   ) {
     return `${origin}/api/thumb?url=${encodeURIComponent(wallpaper.imageUrl)}&w=${width}`;
   }
-  return wallpaper.imageUrl;
+  return isBrowserRenderablePreviewUrl(wallpaper.imageUrl) ? wallpaper.imageUrl : '';
 }
 
 export function getResolutionTierLabel(width: number, height: number): string {

@@ -74,3 +74,19 @@ Every agent reads matching entries before starting new work.
 - **Prevention Rule:** Match the entire protected subcommand and test similar read-only subcommands
 - **Verify Check:** node tools/dev-orchestrator/scripts/eval_runner.mjs
 
+## M-0010: Offline Firestore replaced a populated gallery with an empty cache during focus testing
+- **Date:** 2026-12-22T20:58:44.450Z
+- **Domain:** gallery | **Caught by:** verifier
+- **Files:** `src/lib/firebase.ts`, `src/App.tsx`
+- **Root Cause:** A cache-only empty query was treated as an authoritative empty server response
+- **Prevention Rule:** Keep the initial gallery when a Firestore snapshot is empty and fromCache; respect live empty results
+- **Verify Check:** Load cached /phone with Firestore offline and open the HEIC card after hydration
+
+## M-0011: HEIC upload selection failed on WebKit without OffscreenCanvas
+- **Date:** 2026-12-22T21:01:12.777Z
+- **Domain:** media | **Caught by:** verifier
+- **Files:** `src/utils/uploadPreview.ts`, `src/utils/heicPreview.worker.ts`
+- **Root Cause:** Preview encoding used a worker API unavailable in WebKit
+- **Prevention Rule:** Decode in a worker, transfer pixels to a bounded DOM canvas and preserve original dimensions
+- **Verify Check:** Test HEIC file selection on WebKit, Firefox and Chromium
+

@@ -133,8 +133,10 @@ export function WallpaperGrid({
   if (loading && wallpapers.length === 0) {
     return (
       <section
+        id="gallery-results"
+        tabIndex={-1}
         aria-label="Loading wallpapers"
-        className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-16"
+        className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-16 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 rounded-2xl"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 items-start">
           {[
@@ -164,7 +166,12 @@ export function WallpaperGrid({
     const isEmptyCatalog = activeTab === 'explore' && totalCount === 0;
 
     return (
-      <section className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-20">
+      <section
+        id="gallery-results"
+        tabIndex={-1}
+        aria-label="Wallpaper gallery"
+        className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 rounded-2xl"
+      >
         <div className="py-20 px-6 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-center max-w-xl mx-auto space-y-4">
           <div className="w-11 h-11 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 flex items-center justify-center mx-auto">
             {activeTab === 'favorites' ? (
@@ -188,7 +195,7 @@ export function WallpaperGrid({
               <button
                 type="button"
                 onClick={onSwitchToExplore}
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors"
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 focus-visible:ring-offset-2"
               >
                 Browse wallpapers
               </button>
@@ -205,7 +212,7 @@ export function WallpaperGrid({
               <button
                 type="button"
                 onClick={onOpenUpload}
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors"
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 focus-visible:ring-offset-2"
               >
                 Upload Your First Photo
               </button>
@@ -223,7 +230,7 @@ export function WallpaperGrid({
               <button
                 type="button"
                 onClick={onOpenUpload}
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors"
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 focus-visible:ring-offset-2"
               >
                 Upload First Photo
               </button>
@@ -239,7 +246,7 @@ export function WallpaperGrid({
               <button
                 type="button"
                 onClick={onClearFilters}
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors"
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 focus-visible:ring-offset-2"
               >
                 Reset Filters
               </button>
@@ -252,8 +259,10 @@ export function WallpaperGrid({
 
   return (
     <section
+      id="gallery-results"
+      tabIndex={-1}
       aria-label="Wallpaper gallery"
-      className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-16"
+      className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-16 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 rounded-2xl"
     >
       <div data-testid="wallpaper-grid" className="space-y-0">
         {masonryBlocks.map((block) => (
