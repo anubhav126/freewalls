@@ -1,6 +1,7 @@
 import { PRIVACY_POLICY, TERMS_OF_SERVICE, type LegalDocKind } from '../data/legalContent';
 import {
   buildWallpaperMetaDescription,
+  buildWallpaperPageTitle,
   CANONICAL_ORIGIN,
   getGallerySeoCopy,
 } from '../data/seoContent';
@@ -168,7 +169,11 @@ export function syncDocumentSeo(params: {
     imageUrl = `${CANONICAL_ORIGIN}/og-default.png`;
   } else if (selectedWallpaper) {
     const tier = getResolutionTier(selectedWallpaper.width, selectedWallpaper.height);
-    title = `${selectedWallpaper.title} — Free ${tier} ${selectedWallpaper.orientation} Wallpaper | Free Walls`;
+    title = buildWallpaperPageTitle({
+      title: selectedWallpaper.title,
+      tier,
+      orientation: selectedWallpaper.orientation,
+    });
     description = buildWallpaperMetaDescription({
       title: selectedWallpaper.title,
       width: selectedWallpaper.width,

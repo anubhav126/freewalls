@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -10,13 +12,14 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import type { WallpaperItem } from '../types/wallpaper';
 import type { AppTheme } from '../theme';
-import { getWallpaperPreviewUrl } from '../lib/firebase';
+import { getWallpaperDetailUrl, getWallpaperPreviewUrl } from '../lib/firebase';
 import { formatFileSize, formatResolution } from '../utils/wallpaperFilters';
 import { hapticLight, hapticMedium, hapticSelection, hapticWarning } from '../utils/haptics';
 
@@ -62,46 +65,255 @@ export function WallpaperDetailModal({
   onReplacePhoto,
 }: WallpaperDetailModalProps) {
   const insets = useSafeAreaInsets();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [useFallback, setUseFallback] = useState(false);
   const [imgError, setImgError] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewMode, setPreviewMode] = useState<'lock' | 'home'>('lock');
-  const [showOverlay, setShowOverlay] = useState(true);
+  const [loadedUri, setLoadedUri] = useState<string | null>(null);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [showChrome, setShowChrome] = useState(true);
+  const [isZoomed, setIsZoomed] = useState(false);
   const [showWallpaperGuide, setShowWallpaperGuide] = useState(false);
 
+  const scaleAnim = useRef(new Animated.Value(1)).current;
+  const panXAnim = useRef(new Animated.Value(0)).current;
+  const panYAnim = useRef(new Animated.Value(0)).current;
+  const currentScaleRef = useRef(1);
+  const isZoomedRef = useRef(false);
+  const currentPanRef = useRef({ x: 0, y: 0 });
+  const panBaseRef = useRef({ x: 0, y: 0 });
+  const screenSizeRef = useRef({ width: screenWidth, height: screenHeight });
+  const pinchRef = useRef<{ active: boolean; startDist: number; startScale: number }>({
+    active: false,
+    startDist: 1,
+    startScale: 1,
+  });
+  const lastTapRef = useRef(0);
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  screenSizeRef.current = { width: screenWidth, height: screenHeight };
+
+  const clearPendingSingleTap = () => {
+    if (singleTapTimerRef.current) {
+      clearTimeout(singleTapTimerRef.current);
+      singleTapTimerRef.current = null;
+    }
+  };
+
+  const clampPan = (x: number, y: number, scale: number) => {
+    const maxX = Math.max(0, (screenSizeRef.current.width * (scale - 1)) / 2);
+    const maxY = Math.max(0, (screenSizeRef.current.height * (scale - 1)) / 2);
+    return {
+      x: Math.max(-maxX, Math.min(maxX, x)),
+      y: Math.max(-maxY, Math.min(maxY, y)),
+    };
+  };
+
+  const syncZoomFlag = (scale: number) => {
+    const nextZoomed = scale > 1.05;
+    if (nextZoomed !== isZoomedRef.current) {
+      isZoomedRef.current = nextZoomed;
+      setIsZoomed(nextZoomed);
+    }
+  };
+
+  const applyTransform = (scale: number, panX: number, panY: number, animated: boolean) => {
+    currentScaleRef.current = scale;
+    currentPanRef.current = { x: panX, y: panY };
+    syncZoomFlag(scale);
+
+    if (animated) {
+      Animated.parallel([
+        Animated.spring(scaleAnim, {
+          toValue: scale,
+          useNativeDriver: true,
+          tension: 210,
+          friction: 22,
+        }),
+        Animated.spring(panXAnim, {
+          toValue: panX,
+          useNativeDriver: true,
+          tension: 210,
+          friction: 22,
+        }),
+        Animated.spring(panYAnim, {
+          toValue: panY,
+          useNativeDriver: true,
+          tension: 210,
+          friction: 22,
+        }),
+      ]).start();
+    } else {
+      scaleAnim.setValue(scale);
+      panXAnim.setValue(panX);
+      panYAnim.setValue(panY);
+    }
+  };
+
+  const resetZoom = (animated = false) => {
+    applyTransform(1, 0, 0, animated);
+  };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (evt) => {
+        const touches = evt.nativeEvent.touches;
+        if (touches.length >= 2) {
+          clearPendingSingleTap();
+          const dist = Math.hypot(
+            touches[0].pageX - touches[1].pageX,
+            touches[0].pageY - touches[1].pageY,
+          );
+          pinchRef.current = {
+            active: true,
+            startDist: Math.max(1, dist),
+            startScale: currentScaleRef.current,
+          };
+        } else {
+          pinchRef.current.active = false;
+          panBaseRef.current = { ...currentPanRef.current };
+        }
+      },
+      onPanResponderMove: (evt, gestureState) => {
+        const touches = evt.nativeEvent.touches;
+        if (touches.length >= 2) {
+          clearPendingSingleTap();
+          const dist = Math.hypot(
+            touches[0].pageX - touches[1].pageX,
+            touches[0].pageY - touches[1].pageY,
+          );
+          if (!pinchRef.current.active) {
+            pinchRef.current = {
+              active: true,
+              startDist: Math.max(1, dist),
+              startScale: currentScaleRef.current,
+            };
+            return;
+          }
+          const nextScale = Math.max(
+            1,
+            Math.min(4, pinchRef.current.startScale * (dist / pinchRef.current.startDist)),
+          );
+          const clamped = clampPan(
+            currentPanRef.current.x,
+            currentPanRef.current.y,
+            nextScale,
+          );
+          currentScaleRef.current = nextScale;
+          currentPanRef.current = clamped;
+          scaleAnim.setValue(nextScale);
+          panXAnim.setValue(clamped.x);
+          panYAnim.setValue(clamped.y);
+          syncZoomFlag(nextScale);
+          return;
+        }
+
+        if (!pinchRef.current.active && currentScaleRef.current > 1.05) {
+          const clamped = clampPan(
+            panBaseRef.current.x + gestureState.dx,
+            panBaseRef.current.y + gestureState.dy,
+            currentScaleRef.current,
+          );
+          currentPanRef.current = clamped;
+          panXAnim.setValue(clamped.x);
+          panYAnim.setValue(clamped.y);
+        }
+      },
+      onPanResponderRelease: (_, gestureState) => {
+        if (pinchRef.current.active) {
+          pinchRef.current.active = false;
+          if (currentScaleRef.current <= 1.05) {
+            resetZoom(true);
+          }
+          return;
+        }
+
+        if (
+          Math.hypot(gestureState.dx, gestureState.dy) < 6 &&
+          Math.hypot(gestureState.vx, gestureState.vy) < 0.5
+        ) {
+          const now = Date.now();
+          if (now - lastTapRef.current < 260) {
+            clearPendingSingleTap();
+            lastTapRef.current = 0;
+            hapticLight();
+            if (currentScaleRef.current > 1.05) {
+              resetZoom(true);
+            } else {
+              applyTransform(2.2, 0, 0, true);
+            }
+          } else {
+            lastTapRef.current = now;
+            clearPendingSingleTap();
+            singleTapTimerRef.current = setTimeout(() => {
+              setShowChrome((prev) => !prev);
+              singleTapTimerRef.current = null;
+            }, 260);
+          }
+        }
+      },
+      onPanResponderTerminate: () => {
+        pinchRef.current.active = false;
+      },
+    }),
+  ).current;
+
+  const wallpaperId = wallpaper?.id ?? null;
+  const wallpaperPreviewUri = wallpaper ? getWallpaperPreviewUrl(wallpaper) : '';
+  const wallpaperDetailUri = wallpaper ? getWallpaperDetailUrl(wallpaper) : '';
+  const hasHigherResDetail = Boolean(
+    wallpaperDetailUri && wallpaperPreviewUri && wallpaperDetailUri !== wallpaperPreviewUri,
+  );
+
   useEffect(() => {
+    clearPendingSingleTap();
     setUseFallback(false);
     setImgError(false);
-    setPreviewOpen(false);
+    setLightboxOpen(false);
     setShowWallpaperGuide(false);
-    setPreviewMode('lock');
-    setShowOverlay(true);
-  }, [wallpaper?.id]);
+    setShowChrome(true);
+    resetZoom(false);
+  }, [wallpaperId]);
+
+  useEffect(() => {
+    return () => {
+      clearPendingSingleTap();
+    };
+  }, []);
 
   if (!wallpaper) return null;
 
-  const primaryPreviewUri = getWallpaperPreviewUrl(wallpaper);
-  const previewUri = useFallback ? wallpaper.imageUrl : primaryPreviewUri;
+  const previewUri = wallpaperPreviewUri;
+  const detailUri = wallpaperDetailUri;
+  const activeImageUri = useFallback ? previewUri : detailUri;
+  const useProgressivePlaceholder = Boolean(
+    hasHigherResDetail && !useFallback && previewUri,
+  );
+  const detailLoaded = !useProgressivePlaceholder || loadedUri === activeImageUri;
 
   const handleImageError = () => {
-    if (!useFallback && wallpaper.imageUrl && primaryPreviewUri !== wallpaper.imageUrl) {
+    if (!useFallback && hasHigherResDetail && previewUri) {
       setUseFallback(true);
       return;
     }
     setImgError(true);
   };
 
-  const now = new Date();
-  const lockDate = new Intl.DateTimeFormat('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-  }).format(now);
-  const lockTime = new Intl.DateTimeFormat('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: false,
-  }).format(now);
+  const handleOpenLightbox = () => {
+    hapticLight();
+    resetZoom(false);
+    setShowChrome(true);
+    setLightboxOpen(true);
+  };
+
+  const handleCloseLightbox = () => {
+    clearPendingSingleTap();
+    hapticLight();
+    setLightboxOpen(false);
+    resetZoom(false);
+  };
 
   const formattedDate = new Intl.DateTimeFormat('en-US', {
     month: 'short',
@@ -197,26 +409,38 @@ export function WallpaperDetailModal({
               </View>
             ) : (
               <Pressable
-                onPress={() => {
-                  hapticLight();
-                  setPreviewOpen(true);
-                }}
+                onPress={handleOpenLightbox}
                 accessibilityRole="button"
-                accessibilityLabel="Open full-screen lock screen preview"
+                accessibilityLabel="Open full-screen zoom lightbox"
                 style={styles.stagePressable}
               >
                 <Image
-                  source={{ uri: previewUri }}
+                  key={wallpaper.id}
+                  source={{ uri: activeImageUri }}
+                  placeholder={useProgressivePlaceholder ? { uri: previewUri } : undefined}
+                  placeholderContentFit="contain"
                   style={styles.previewImage}
                   contentFit="contain"
                   cachePolicy="memory-disk"
                   priority="high"
-                  transition={140}
+                  transition={200}
+                  onLoad={() => setLoadedUri(activeImageUri)}
                   onError={handleImageError}
                 />
                 <View style={styles.previewPill}>
-                  <Ionicons name="phone-portrait-outline" size={12} color="#FFFFFF" />
-                  <Text style={styles.previewPillText}>Lock &amp; Home Preview</Text>
+                  {!detailLoaded && useProgressivePlaceholder ? (
+                    <>
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                      <Text style={styles.previewPillText}>Loading full-res…</Text>
+                    </>
+                  ) : (
+                    <>
+                      <Ionicons name="expand-outline" size={13} color="#FFFFFF" />
+                      <Text style={styles.previewPillText}>
+                        {formatResolution(wallpaper.width, wallpaper.height)} · Zoom
+                      </Text>
+                    </>
+                  )}
                 </View>
               </Pressable>
             )}
@@ -526,132 +750,88 @@ export function WallpaperDetailModal({
         </View>
       </SafeAreaView>
 
-      {/* Full-Screen Lock Screen & Home Screen Preview Modal */}
+      {/* Distraction-Free Full-Screen Zoom Lightbox */}
       <Modal
-        visible={previewOpen}
+        visible={lightboxOpen}
         animationType="fade"
         presentationStyle="overFullScreen"
-        onRequestClose={() => setPreviewOpen(false)}
+        onRequestClose={handleCloseLightbox}
       >
-        <View style={styles.fullPreviewRoot}>
-          <Pressable
-            onPress={() => {
-              hapticLight();
-              setShowOverlay((prev) => !prev);
-            }}
-            style={styles.fullPreviewTapArea}
-          >
-            <Image
-              source={{ uri: previewUri }}
-              style={styles.fullPreviewImage}
-              contentFit="cover"
-              cachePolicy="memory-disk"
-              priority="high"
-              onError={handleImageError}
-            />
-
-            {showOverlay && previewMode === 'lock' && (
-              <>
-                <SafeAreaView style={styles.lockOverlay} edges={['top']}>
-                  <Text style={styles.lockDate}>{lockDate}</Text>
-                  <Text style={styles.lockTime}>{lockTime}</Text>
-                </SafeAreaView>
-
-                <SafeAreaView pointerEvents="none" style={styles.lockBottomActions} edges={['bottom']}>
-                  <View style={styles.lockQuickIcon}>
-                    <Ionicons name="flashlight-outline" size={20} color="#FFFFFF" />
-                  </View>
-                  <View style={styles.lockQuickIcon}>
-                    <Ionicons name="camera-outline" size={20} color="#FFFFFF" />
-                  </View>
-                </SafeAreaView>
-              </>
-            )}
-
-            {showOverlay && previewMode === 'home' && (
-              <SafeAreaView pointerEvents="none" style={styles.homeOverlay} edges={['top', 'bottom']}>
-                <View style={styles.homeGridWrap}>
-                  <View style={styles.homeTopWidgets}>
-                    <View style={styles.homeWidgetCard} />
-                    <View style={styles.homeMiniGrid}>
-                      {Array.from({ length: 4 }).map((_, i) => (
-                        <View key={`hw-${i}`} style={styles.homeIconSlot}>
-                          <View style={styles.homeAppIcon} />
-                          <View style={styles.homeAppLabel} />
-                        </View>
-                      ))}
-                    </View>
-                  </View>
-
-                  <View style={styles.homeRows}>
-                    {Array.from({ length: 3 }).map((_, rowIdx) => (
-                      <View key={`hr-${rowIdx}`} style={styles.homeIconRow}>
-                        {Array.from({ length: 4 }).map((__, colIdx) => (
-                          <View key={`hc-${rowIdx}-${colIdx}`} style={styles.homeIconSlot}>
-                            <View style={styles.homeAppIcon} />
-                            <View style={styles.homeAppLabel} />
-                          </View>
-                        ))}
-                      </View>
-                    ))}
-                  </View>
-                </View>
-
-                <View style={styles.homeDock}>
-                  {Array.from({ length: 4 }).map((_, i) => (
-                    <View key={`hd-${i}`} style={styles.homeDockIcon} />
-                  ))}
-                </View>
-              </SafeAreaView>
-            )}
-          </Pressable>
-
-          <SafeAreaView style={styles.fullPreviewTopBar} edges={['top']}>
-            <View style={styles.modeSwitchPill}>
-              {(['lock', 'home'] as const).map((mode) => {
-                const active = previewMode === mode;
-                return (
-                  <Pressable
-                    key={mode}
-                    onPress={() => {
-                      hapticSelection();
-                      setPreviewMode(mode);
-                      setShowOverlay(true);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={mode === 'lock' ? 'Lock Screen overlay' : 'Home Screen overlay'}
-                    style={[styles.modeSwitchBtn, active && styles.modeSwitchBtnActive]}
-                  >
-                    <Ionicons
-                      name={mode === 'lock' ? 'lock-closed-outline' : 'apps-outline'}
-                      size={13}
-                      color={active ? '#09090B' : '#FFFFFF'}
-                    />
-                    <Text
-                      style={[
-                        styles.modeSwitchText,
-                        { color: active ? '#09090B' : '#FFFFFF' },
-                      ]}
-                    >
-                      {mode === 'lock' ? 'Lock Screen' : 'Home Screen'}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <Pressable
-              onPress={() => {
-                hapticLight();
-                setPreviewOpen(false);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Close full screen preview"
-              style={styles.fullPreviewClose}
+        <View style={styles.lightboxRoot}>
+          <View {...panResponder.panHandlers} style={styles.lightboxGestureArea}>
+            <Animated.View
+              style={[
+                styles.lightboxAnimatedFrame,
+                {
+                  transform: [
+                    { translateX: panXAnim },
+                    { translateY: panYAnim },
+                    { scale: scaleAnim },
+                  ],
+                },
+              ]}
             >
-              <Ionicons name="close" size={20} color="#FFFFFF" />
-            </Pressable>
-          </SafeAreaView>
+              <Image
+                source={{ uri: activeImageUri }}
+                placeholder={useProgressivePlaceholder ? { uri: previewUri } : undefined}
+                placeholderContentFit="contain"
+                style={styles.lightboxImage}
+                contentFit="contain"
+                cachePolicy="memory-disk"
+                priority="high"
+                transition={180}
+                onLoad={() => setLoadedUri(activeImageUri)}
+                onError={handleImageError}
+              />
+            </Animated.View>
+          </View>
+
+          {showChrome && (
+            <SafeAreaView pointerEvents="box-none" style={styles.lightboxTopBar} edges={['top']}>
+              <View style={styles.lightboxMetaPill}>
+                <Text numberOfLines={1} style={styles.lightboxTitle}>
+                  {wallpaper.title}
+                </Text>
+                <Text style={styles.lightboxResolution}>
+                  {!detailLoaded && useProgressivePlaceholder
+                    ? 'Loading full resolution…'
+                    : `${formatResolution(wallpaper.width, wallpaper.height)} · ${formatFileSize(wallpaper.fileSizeBytes)}`}
+                </Text>
+              </View>
+
+              <View style={styles.lightboxActions}>
+                <Pressable
+                  onPress={() => {
+                    hapticSelection();
+                    if (isZoomed) {
+                      resetZoom(true);
+                    } else {
+                      applyTransform(2.2, 0, 0, true);
+                    }
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={isZoomed ? 'Reset zoom to 1x' : 'Zoom in 2x'}
+                  style={styles.lightboxControlBtn}
+                >
+                  <Ionicons
+                    name={isZoomed ? 'contract-outline' : 'search-outline'}
+                    size={16}
+                    color="#FFFFFF"
+                  />
+                  <Text style={styles.lightboxControlText}>{isZoomed ? '1×' : '2×'}</Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={handleCloseLightbox}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close zoom lightbox"
+                  style={styles.lightboxClose}
+                >
+                  <Ionicons name="close" size={20} color="#FFFFFF" />
+                </Pressable>
+              </View>
+            </SafeAreaView>
+          )}
         </View>
       </Modal>
     </Modal>
@@ -691,9 +871,9 @@ const styles = StyleSheet.create({
   },
   scrollContent: { paddingBottom: 24 },
   stage: {
-    backgroundColor: '#0B0B0D',
+    backgroundColor: '#09090B',
     width: '100%',
-    height: 360,
+    height: 368,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 12,
@@ -708,7 +888,7 @@ const styles = StyleSheet.create({
   previewImage: {
     width: '100%',
     height: '100%',
-    borderRadius: 8,
+    borderRadius: 10,
   },
   previewPill: {
     position: 'absolute',
@@ -717,15 +897,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 99,
-    backgroundColor: 'rgba(9, 9, 11, 0.72)',
+    backgroundColor: 'rgba(9, 9, 11, 0.76)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
   },
   previewPillText: {
     color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   stageNavBtn: {
     position: 'absolute',
@@ -734,7 +917,9 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(9, 9, 11, 0.68)',
+    backgroundColor: 'rgba(9, 9, 11, 0.72)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -887,44 +1072,24 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   favCount: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  fullPreviewRoot: {
+  lightboxRoot: {
     flex: 1,
     backgroundColor: '#000000',
   },
-  fullPreviewTapArea: {
+  lightboxGestureArea: {
     flex: 1,
+    overflow: 'hidden',
   },
-  fullPreviewImage: {
+  lightboxAnimatedFrame: {
+    flex: 1,
     width: '100%',
     height: '100%',
   },
-  lockOverlay: {
-    position: 'absolute',
-    top: 56,
-    left: 0,
-    right: 0,
-    alignItems: 'center',
+  lightboxImage: {
+    width: '100%',
+    height: '100%',
   },
-  lockDate: {
-    color: 'rgba(255, 255, 255, 0.92)',
-    fontSize: 18,
-    fontWeight: '600',
-    textShadowColor: 'rgba(0, 0, 0, 0.35)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 6,
-  },
-  lockTime: {
-    color: 'rgba(255, 255, 255, 0.95)',
-    fontSize: 82,
-    fontWeight: '700',
-    letterSpacing: -2,
-    lineHeight: 88,
-    fontVariant: ['tabular-nums'],
-    textShadowColor: 'rgba(0, 0, 0, 0.35)',
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 10,
-  },
-  fullPreviewTopBar: {
+  lightboxTopBar: {
     position: 'absolute',
     top: 8,
     left: 16,
@@ -932,134 +1097,60 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 10,
   },
-  modeSwitchPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 3,
-    borderRadius: 99,
-    backgroundColor: 'rgba(9, 9, 11, 0.65)',
-    gap: 2,
+  lightboxMetaPill: {
+    flex: 1,
+    maxWidth: '68%',
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: 'rgba(9, 9, 11, 0.74)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    gap: 1,
   },
-  modeSwitchBtn: {
-    minHeight: 38,
-    paddingHorizontal: 12,
-    borderRadius: 99,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  modeSwitchBtnActive: {
-    backgroundColor: '#FFFFFF',
-  },
-  modeSwitchText: {
-    fontSize: 12,
+  lightboxTitle: {
+    color: '#FFFFFF',
+    fontSize: 13,
     fontWeight: '600',
   },
-  lockBottomActions: {
-    position: 'absolute',
-    left: 36,
-    right: 36,
-    bottom: 24,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  lightboxResolution: {
+    color: 'rgba(255, 255, 255, 0.76)',
+    fontSize: 11,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
   },
-  lockQuickIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: 'rgba(9, 9, 11, 0.45)',
+  lightboxActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  lightboxControlBtn: {
+    height: 44,
+    paddingHorizontal: 13,
+    borderRadius: 22,
+    backgroundColor: 'rgba(9, 9, 11, 0.74)',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.25)',
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 5,
   },
-  homeOverlay: {
-    position: 'absolute',
-    top: 64,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    paddingHorizontal: 22,
-    justifyContent: 'space-between',
+  lightboxControlText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
-  homeGridWrap: {
-    gap: 20,
-    marginTop: 12,
-  },
-  homeTopWidgets: {
-    flexDirection: 'row',
-    gap: 16,
-    alignItems: 'center',
-  },
-  homeWidgetCard: {
-    flex: 1,
-    aspectRatio: 1,
-    borderRadius: 22,
-    backgroundColor: 'rgba(255, 255, 255, 0.24)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.35)',
-  },
-  homeMiniGrid: {
-    flex: 1,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    rowGap: 14,
-  },
-  homeRows: {
-    gap: 18,
-  },
-  homeIconRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  homeIconSlot: {
-    width: 60,
-    alignItems: 'center',
-    gap: 6,
-  },
-  homeAppIcon: {
-    width: 54,
-    height: 54,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255, 255, 255, 0.28)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.36)',
-  },
-  homeAppLabel: {
-    width: 34,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: 'rgba(255, 255, 255, 0.72)',
-  },
-  homeDock: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 10,
-    marginBottom: 14,
-    borderRadius: 28,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.32)',
-  },
-  homeDockIcon: {
-    width: 54,
-    height: 54,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255, 255, 255, 0.32)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.4)',
-  },
-  fullPreviewClose: {
+  lightboxClose: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(9, 9, 11, 0.65)',
+    backgroundColor: 'rgba(9, 9, 11, 0.74)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },

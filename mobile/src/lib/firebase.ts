@@ -196,31 +196,13 @@ export async function signOutUser(): Promise<void> {
   await signOut(auth);
 }
 
-export const API_BASE_URL = (
-  process.env.EXPO_PUBLIC_API_BASE_URL || 'https://freewalls.vercel.app'
-).replace(/\/+$/, '');
+import {
+  API_BASE_URL,
+  getWallpaperDetailUrl,
+  getWallpaperPreviewUrl,
+} from '../utils/wallpaperUrls';
 
-/**
- * Returns a fast 720px WebP thumbnail URL for every wallpaper:
- * uses the stored `thumbnailUrl` when present, or routes legacy Vercel Blob originals
- * through the edge-cached `/api/thumb` endpoint so the home grid never stalls on 10 MB+ files.
- */
-export function getWallpaperPreviewUrl(
-  wallpaper: Pick<WallpaperItem, 'thumbnailUrl' | 'imageUrl'>,
-): string {
-  if (wallpaper.thumbnailUrl) {
-    return wallpaper.thumbnailUrl;
-  }
-  if (
-    wallpaper.imageUrl &&
-    /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\/wallpapers\//i.test(
-      wallpaper.imageUrl,
-    )
-  ) {
-    return `${API_BASE_URL}/api/thumb?url=${encodeURIComponent(wallpaper.imageUrl)}&w=720`;
-  }
-  return wallpaper.imageUrl;
-}
+export { API_BASE_URL, getWallpaperDetailUrl, getWallpaperPreviewUrl };
 
 function resolveImageUrl(rawUrl: string): string {
   if (rawUrl.startsWith('https://') || rawUrl.startsWith('http://')) {

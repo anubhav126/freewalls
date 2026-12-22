@@ -16,9 +16,18 @@ export type EditorialSegment =
   | { type: 'internal'; label: string; path: '/desktop' | '/phone' }
   | { type: 'external'; label: string; href: string };
 
+export type EditorialPillarIcon = 'download' | 'shield' | 'aperture';
+
+export type EditorialAction =
+  | { type: 'internal'; label: string; path: '/desktop' | '/phone' }
+  | { type: 'external'; label: string; href: string };
+
 export interface EditorialPillar {
+  id: 'full-resolution' | 'exif-privacy' | 'web-mobile';
+  icon: EditorialPillarIcon;
   heading: string;
   paragraphs: EditorialSegment[][];
+  actions: EditorialAction[];
 }
 
 export interface SocialShareLink {
@@ -37,11 +46,20 @@ export function normalizeSeoTagSlug(raw: unknown): string {
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '')
-    .slice(0, 32);
+    .slice(0, 32)
+    .replace(/-+$/g, '');
 }
 
-function clipUtf16Safe(text: string, maxUnits: number): string {
+function cleanSingleLine(raw: unknown, fallback = ''): string {
+  if (typeof raw !== 'string') return fallback;
+  const normalized = raw.replace(/\s+/g, ' ').trim();
+  return normalized || fallback;
+}
+
+export function clipUtf16Safe(text: string, maxUnits: number): string {
+  if (maxUnits <= 0) return '';
   if (text.length <= maxUnits) return text;
+  if (maxUnits === 1) return '…';
   const codePoints = Array.from(text);
   let out = '';
   for (const cp of codePoints) {
@@ -110,10 +128,10 @@ export function getGallerySeoCopy(
     return {
       title: 'Free Phone Wallpapers (iPhone & Android 4K) — Free Walls',
       description:
-        'Download original full-resolution vertical phone wallpapers for iPhone and Android lock screens — free forever with EXIF metadata.',
+        'Download original full-resolution vertical phone wallpapers for iPhone and Android displays — free forever with EXIF metadata.',
       heading: 'Full-resolution phone wallpapers, free forever.',
       subheading:
-        'Discover full-resolution phone wallpapers, free forever for iPhone and Android home and lock screens, captured on cameras and smartphones with photographer credits and EXIF metadata.',
+        'Discover full-resolution phone wallpapers, free forever for iPhone and Android OLED displays, captured on cameras and smartphones with photographer credits and EXIF metadata.',
       canonicalPath: '/phone',
     };
   }
@@ -129,6 +147,41 @@ export function getGallerySeoCopy(
   };
 }
 
+export function buildWallpaperPageTitle(
+  params: {
+    title?: string;
+    tier?: string;
+    orientation?: string;
+  } = {},
+): string {
+  const safe = params && typeof params === 'object' ? params : {};
+  const cleanTitle = cleanSingleLine(safe.title, 'Untitled Wallpaper');
+  const cleanTier = cleanSingleLine(safe.tier);
+  const cleanOrientation =
+    safe.orientation === 'portrait' ||
+    safe.orientation === 'landscape' ||
+    safe.orientation === 'square'
+      ? safe.orientation
+      : '';
+
+  const qualifiers = [cleanTier, cleanOrientation].filter(Boolean).join(' ');
+  const full = qualifiers
+    ? `${cleanTitle} — Free ${qualifiers} Wallpaper | Free Walls`
+    : `${cleanTitle} — Free Wallpaper | Free Walls`;
+  if (full.length <= 68) return full;
+
+  const compact = cleanTier
+    ? `${cleanTitle} — Free ${cleanTier} Wallpaper | Free Walls`
+    : `${cleanTitle} — Free Walls`;
+  if (compact.length <= 68) return compact;
+
+  const minimal = `${cleanTitle} — Free Walls`;
+  if (minimal.length <= 68) return minimal;
+
+  const suffix = ' — Free Walls';
+  return `${clipUtf16Safe(cleanTitle, 68 - suffix.length)}${suffix}`;
+}
+
 export function buildWallpaperMetaDescription(
   params: {
     title?: string;
@@ -141,11 +194,11 @@ export function buildWallpaperMetaDescription(
   } = {},
 ): string {
   const safe = params && typeof params === 'object' ? params : {};
-  const cleanTitle = (safe.title || '').trim() || 'Untitled';
-  const cleanUploader = (safe.uploaderName || '').trim() || 'Free Walls Contributor';
-  const cleanDevice = (safe.deviceModel || '').trim() || 'Camera';
-  const cleanTier = (safe.tier || '').trim();
-  const cleanExif = (safe.captureSettings || '').trim();
+  const cleanTitle = cleanSingleLine(safe.title, 'Untitled');
+  const cleanUploader = cleanSingleLine(safe.uploaderName, 'Free Walls Contributor');
+  const cleanDevice = cleanSingleLine(safe.deviceModel, 'Camera');
+  const cleanTier = cleanSingleLine(safe.tier);
+  const cleanExif = cleanSingleLine(safe.captureSettings);
   const hasDims =
     typeof safe.width === 'number' &&
     typeof safe.height === 'number' &&
@@ -154,7 +207,12 @@ export function buildWallpaperMetaDescription(
     safe.width > 0 &&
     safe.height > 0;
 
-  const specPart = [hasDims ? `${safe.width}×${safe.height}` : '', cleanTier].filter(Boolean).join(' ');
+  const specPart = [
+    hasDims ? `${Math.round(safe.width!)}×${Math.round(safe.height!)}` : '',
+    cleanTier,
+  ]
+    .filter(Boolean)
+    .join(' ');
   const specParens = specPart ? ` (${specPart})` : '';
   const base = `Download "${cleanTitle}"${specParens} shot on ${cleanDevice} by ${cleanUploader} — free forever on Free Walls.`;
   const full = cleanExif ? `${base} EXIF: ${cleanExif}.` : base;
@@ -178,120 +236,137 @@ export const EDITORIAL_CONTENT: {
     {
       type: 'text',
       value:
-        '. Photographers share landscape desktop images and portrait smartphone backgrounds straight from cameras and mobile phones without paywalls, artificial compression, or watermarks.',
+        '. Photographers share crisp landscape desktop scenes and vertical portrait smartphone backgrounds directly from mirrorless cameras, DSLRs, and mobile phones with zero paywalls, forced sign-ups, artificial re-compression, or distracting watermarks. Every image remains freely accessible for personal desktop, tablet, and smartphone setups.',
     },
   ],
   pillars: [
     {
+      id: 'full-resolution',
+      icon: 'download',
       heading: 'Full-Resolution Downloads Without Watermarks',
       paragraphs: [
         [
           {
             type: 'text',
-            value:
-              'Every published wallpaper keeps the contributor’s ',
+            value: 'Every published wallpaper keeps the contributor’s ',
           },
           { type: 'strong', value: 'full-resolution file' },
           {
             type: 'text',
             value:
-              ' intact so 4K monitors, Retina laptops, and high-density OLED displays stay razor-sharp. One-click downloads save original uncropped pixels rather than compressed social-media thumbnails.',
+              ' intact so 4K monitors, Retina laptops, ultrawide setups, and high-density OLED panels stay razor-sharp. One-click downloads save original uncropped pixels with full tonal detail rather than compressed social-media thumbnails.',
           },
         ],
         [
           {
             type: 'text',
-            value: 'Explore widescreen scenes in the ',
-          },
-          {
-            type: 'internal',
-            label: 'Desktop 4K Wallpaper Gallery',
-            path: '/desktop',
-          },
-          {
-            type: 'text',
-            value: ' or browse vertical compositions in the ',
-          },
-          {
-            type: 'internal',
-            label: 'Vertical Phone Wallpaper Collection',
-            path: '/phone',
-          },
-          {
-            type: 'text',
-            value: ' tailored for lock and home screens.',
+            value:
+              'Browse widescreen photography curated for desktop workspaces or vertical portrait compositions framed specifically for tall mobile displays. Lightweight edge previews keep browsing fast and smoothly upgrade to full quality when inspecting any wallpaper up close.',
           },
         ],
       ],
+      actions: [
+        {
+          type: 'internal',
+          label: 'Desktop 4K Wallpaper Gallery',
+          path: '/desktop',
+        },
+        {
+          type: 'internal',
+          label: 'Vertical Phone Wallpaper Collection',
+          path: '/phone',
+        },
+      ],
     },
     {
+      id: 'exif-privacy',
+      icon: 'shield',
       heading: 'Automatic EXIF Metadata & GPS Privacy Protection',
       paragraphs: [
         [
           {
             type: 'text',
             value:
-              'Uploads automatically extract technical camera settings structured around the ',
-          },
-          {
-            type: 'external',
-            label: 'EXIF photography standard',
-            href: EXIF_SPEC_URL,
-          },
-          {
-            type: 'text',
-            value:
-              ' — presenting camera or phone model, focal length, aperture, shutter speed, and ISO as ',
+              'Uploads automatically extract technical camera settings structured around the EXIF photography standard — presenting camera or phone model, focal length, aperture, shutter speed, and ISO as ',
           },
           { type: 'strong', value: 'automatic EXIF metadata' },
           {
             type: 'text',
-            value: ' on every detail page.',
+            value: ' on every detail view so enthusiasts can study how each shot was captured.',
           },
         ],
         [
           {
             type: 'text',
             value:
-              'Before any JPEG, HEIC, PNG, or WebP upload becomes public, a lossless sanitizer removes embedded GPS coordinates, XMP location tags, and IPTC location fields so contributors never expose private shooting locations.',
+              'Before any JPEG, HEIC, PNG, or WebP upload becomes public, a lossless server sanitizer strips embedded GPS coordinates, XMP location tags, and IPTC location fields, then re-verifies the clean output file so contributors never expose private shooting locations or sensitive geographic coordinates.',
           },
         ],
       ],
+      actions: [
+        {
+          type: 'external',
+          label: 'EXIF Photography Standard',
+          href: EXIF_SPEC_URL,
+        },
+      ],
     },
     {
+      id: 'web-mobile',
+      icon: 'aperture',
       heading: 'Built for Photographers Across Web & Mobile',
       paragraphs: [
         [
           {
             type: 'text',
             value:
-              'Visitors can discover curated photography, filter by lens, gear, or orientation, and download wallpapers instantly without registration. Signing in with Google or Apple unlocks cross-device favorites and direct full-quality uploads.',
+              'Visitors can discover curated photography, filter by camera gear, tags, or orientation, and save full-resolution wallpapers instantly without registration or tracking cookies. Signing in with Google or Apple unlocks cross-device favorites, personal collections, and direct full-quality uploads.',
           },
         ],
         [
           {
             type: 'text',
             value:
-              'Inspect how lossless GPS stripping, edge rendering, and native mobile uploads work across web and Expo in the ',
-          },
-          {
-            type: 'external',
-            label: 'Free Walls GitHub Repository',
-            href: GITHUB_REPO_URL,
-          },
-          {
-            type: 'text',
-            value: '.',
+              'When uploading new work, smart visual analysis suggests descriptive titles and search tags without exposing location data. Explore how lossless metadata scrubbing, edge thumbnail rendering, and native Expo mobile uploads work together across web and mobile.',
           },
         ],
+      ],
+      actions: [
+        {
+          type: 'external',
+          label: 'Free Walls GitHub Repository',
+          href: GITHUB_REPO_URL,
+        },
       ],
     },
   ],
 };
 
+function sanitizeShareUrl(rawUrl: unknown): string {
+  if (typeof rawUrl === 'string') {
+    const clean = rawUrl.trim();
+    if (clean) {
+      try {
+        const parsed = new URL(clean);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          return parsed.toString();
+        }
+      } catch {
+        // Fall back to canonical origin below
+      }
+    }
+  }
+  return `${CANONICAL_ORIGIN}/`;
+}
+
 export function getShareLinks(url: string, title: string): SocialShareLink[] {
-  const encodedUrl = encodeURIComponent(url);
-  const encodedTitle = encodeURIComponent(title);
+  const safeUrl = sanitizeShareUrl(url);
+  const safeTitle = cleanSingleLine(
+    title,
+    'Free Walls — Original Full-Resolution Wallpapers, Free Forever',
+  );
+  const encodedUrl = encodeURIComponent(safeUrl);
+  const encodedTitle = encodeURIComponent(safeTitle);
   return [
     {
       id: 'x',

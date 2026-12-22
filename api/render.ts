@@ -8,6 +8,7 @@ import {
 } from '../src/data/legalContent.js';
 import {
   buildWallpaperMetaDescription,
+  buildWallpaperPageTitle,
   CANONICAL_ORIGIN,
   EDITORIAL_CONTENT,
   EXIF_SPEC_URL,
@@ -15,7 +16,10 @@ import {
   getShareLinks,
   HOME_SHARE_LINKS,
   normalizeSeoTagSlug,
+  type EditorialAction,
+  type EditorialPillarIcon,
   type EditorialSegment,
+  type SocialShareLink,
 } from '../src/data/seoContent.js';
 import {
   escapeHtml,
@@ -179,6 +183,41 @@ function sanitizeDownloadHref(rawUrl: string): string {
   return '#';
 }
 
+const PILLAR_ICON_SVGS: Record<EditorialPillarIcon, string> = {
+  download:
+    '<svg viewBox="0 0 24 24" class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>',
+  shield:
+    '<svg viewBox="0 0 24 24" class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>',
+  aperture:
+    '<svg viewBox="0 0 24 24" class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m14.31 8 5.74 9.94"/><path d="M9.69 8h11.48"/><path d="m7.38 12 5.74-9.94"/><path d="M9.69 16 3.95 6.06"/><path d="M14.31 16H2.83"/><path d="m16.62 12-5.74 9.94"/></svg>',
+};
+
+const SOCIAL_SHORT_LABELS: Record<SocialShareLink['id'], string> = {
+  x: 'X',
+  reddit: 'Reddit',
+  linkedin: 'LinkedIn',
+  facebook: 'Facebook',
+};
+
+const SOCIAL_ICON_SVGS: Record<SocialShareLink['id'], string> = {
+  x: '<svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>',
+  reddit:
+    '<svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0" fill="currentColor" aria-hidden="true"><path d="M14.238 15.348c.085.084.085.221 0 .306-.465.462-1.194.687-2.238.687-1.044 0-1.773-.225-2.238-.687a.216.216 0 0 1 0-.306.216.216 0 0 1 .306 0c.377.377 1.015.561 1.932.561.917 0 1.555-.184 1.932-.561a.216.216 0 0 1 .306 0zm-4.432-1.913a.84.84 0 1 0 0-1.68.84.84 0 0 0 0 1.68zm4.388-.84a.84.84 0 1 1-1.68 0 .84.84 0 0 1 1.68 0z"/><path d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm5.822 10.97c.022.148.034.3.034.455 0 2.317-2.697 4.197-6.023 4.197-3.326 0-6.023-1.88-6.023-4.197 0-.157.013-.312.036-.464a1.464 1.464 0 0 1-.606-1.186 1.469 1.469 0 0 1 2.495-1.05c1.042-.734 2.463-1.202 4.035-1.258l.76-3.575a.312.312 0 0 1 .37-.24l2.523.535a1.044 1.044 0 1 1-.146.63l-2.189-.464-.656 3.09c1.547.068 2.944.534 3.971 1.258a1.469 1.469 0 0 1 2.494 1.051c0 .485-.235.915-.596 1.182-.017.014-.035.027-.054.04z"/></svg>',
+  linkedin:
+    '<svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0" fill="currentColor" aria-hidden="true"><path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z"/></svg>',
+  facebook:
+    '<svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0" fill="currentColor" aria-hidden="true"><path d="M22 12c0-5.523-4.477-10-10-10S2 6.477 2 12c0 4.991 3.657 9.128 8.438 9.878v-6.987h-2.54V12h2.54V9.797c0-2.506 1.492-3.89 3.777-3.89 1.094 0 2.238.195 2.238.195v2.46h-1.26c-1.243 0-1.63.771-1.63 1.562V12h2.773l-.443 2.89h-2.33v6.988C18.343 21.128 22 16.991 22 12z"/></svg>',
+};
+
+const SHARE_BADGE_SVG =
+  '<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/></svg>';
+
+const ARROW_RIGHT_SVG =
+  '<svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0 text-zinc-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
+
+const ARROW_UP_RIGHT_SVG =
+  '<svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0 text-zinc-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>';
+
 function renderEditorialSegmentsHtml(segments: EditorialSegment[]): string {
   return segments
     .map((seg) => {
@@ -187,24 +226,36 @@ function renderEditorialSegmentsHtml(segments: EditorialSegment[]): string {
         return `<strong class="font-semibold text-zinc-900 dark:text-zinc-100">${escapeHtml(seg.value)}</strong>`;
       }
       if (seg.type === 'internal') {
-        return `<a href="${escapeHtml(seg.path)}" class="font-medium text-zinc-900 dark:text-zinc-100 underline underline-offset-2 decoration-zinc-300 dark:decoration-zinc-700">${escapeHtml(seg.label)}</a>`;
+        return `<a href="${escapeHtml(seg.path)}" class="font-medium text-zinc-950 dark:text-zinc-100 no-underline">${escapeHtml(seg.label)}</a>`;
       }
-      return `<a href="${escapeHtml(seg.href)}" target="_blank" rel="noopener noreferrer" class="font-medium text-zinc-900 dark:text-zinc-100 underline underline-offset-2 decoration-zinc-300 dark:decoration-zinc-700">${escapeHtml(seg.label)}</a>`;
+      return `<a href="${escapeHtml(seg.href)}" target="_blank" rel="noopener noreferrer" class="font-medium text-zinc-950 dark:text-zinc-100 no-underline">${escapeHtml(seg.label)}</a>`;
     })
     .join('');
+}
+
+function renderEditorialActionHtml(action: EditorialAction): string {
+  const baseClass =
+    'flex items-center justify-between gap-2 rounded-xl border border-zinc-200/90 dark:border-zinc-800/90 bg-zinc-50/75 dark:bg-zinc-900/50 px-3.5 py-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 transition-colors no-underline';
+  if (action.type === 'internal') {
+    return `<a href="${escapeHtml(action.path)}" class="${baseClass}"><span>${escapeHtml(action.label)}</span>${ARROW_RIGHT_SVG}</a>`;
+  }
+  return `<a href="${escapeHtml(action.href)}" target="_blank" rel="noopener noreferrer" class="${baseClass}"><span>${escapeHtml(action.label)}</span>${ARROW_UP_RIGHT_SVG}</a>`;
 }
 
 function renderShareLinksHtml(links: ReturnType<typeof getShareLinks>, promptText: string): string {
   const anchors = links
     .map(
       (item) =>
-        `<a href="${escapeHtml(item.href)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs font-medium text-zinc-700 dark:text-zinc-300">${escapeHtml(item.label)}</a>`,
+        `<a href="${escapeHtml(item.href)}" target="_blank" rel="noopener noreferrer" aria-label="${escapeHtml(item.label)}" title="${escapeHtml(item.label)}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/75 dark:bg-zinc-900/60 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 transition-colors no-underline">${SOCIAL_ICON_SVGS[item.id]}<span>${escapeHtml(SOCIAL_SHORT_LABELS[item.id])}</span></a>`,
     )
     .join('');
 
   return `
-    <div class="social-share pt-6 border-t border-zinc-200/80 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-4">
-      <p class="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400">${escapeHtml(promptText)}</p>
+    <div class="social-share rounded-2xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-[#111114] px-5 py-4 sm:px-6 sm:py-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/80 text-zinc-700 dark:text-zinc-300">${SHARE_BADGE_SVG}</div>
+        <p class="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400">${escapeHtml(promptText)}</p>
+      </div>
       <div aria-label="Share on social media" class="flex flex-wrap items-center gap-2">${anchors}</div>
     </div>`;
 }
@@ -212,18 +263,33 @@ function renderShareLinksHtml(links: ReturnType<typeof getShareLinks>, promptTex
 function renderEditorialSsrHtml(): string {
   const introHtml = renderEditorialSegmentsHtml(EDITORIAL_CONTENT.intro);
   const pillarsHtml = EDITORIAL_CONTENT.pillars
-    .map(
-      (pillar) => `
-        <div class="space-y-3">
-          <h3 class="font-display text-base font-semibold text-zinc-950 dark:text-zinc-100">${escapeHtml(pillar.heading)}</h3>
-          ${pillar.paragraphs
-            .map(
-              (p) =>
-                `<p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">${renderEditorialSegmentsHtml(p)}</p>`,
-            )
-            .join('')}
-        </div>`,
-    )
+    .map((pillar, index) => {
+      const iconSvg = PILLAR_ICON_SVGS[pillar.icon];
+      const indexBadge = String(index + 1).padStart(2, '0');
+      const actionsHtml =
+        pillar.actions.length > 0
+          ? `<div class="pt-4 mt-5 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-col gap-2">${pillar.actions.map(renderEditorialActionHtml).join('')}</div>`
+          : '';
+      return `
+        <article class="flex flex-col justify-between rounded-2xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-[#111114] p-6 sm:p-7 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_8px_24px_-12px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_0_rgba(255,255,255,0.03)_inset,0_12px_32px_-16px_rgba(0,0,0,0.6)]">
+          <div class="space-y-4">
+            <div class="flex items-center justify-between gap-3">
+              <div class="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/80 text-zinc-900 dark:text-zinc-100">${iconSvg}</div>
+              <span aria-hidden="true" class="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500">${indexBadge}</span>
+            </div>
+            <div class="space-y-2.5">
+              <h3 class="font-display text-base sm:text-[17px] font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-snug">${escapeHtml(pillar.heading)}</h3>
+              ${pillar.paragraphs
+                .map(
+                  (p) =>
+                    `<p class="text-[13.5px] sm:text-sm text-zinc-600 dark:text-zinc-400 leading-[1.65]">${renderEditorialSegmentsHtml(p)}</p>`,
+                )
+                .join('')}
+            </div>
+          </div>
+          ${actionsHtml}
+        </article>`;
+    })
     .join('');
 
   const shareBarHtml = renderShareLinksHtml(
@@ -233,12 +299,12 @@ function renderEditorialSsrHtml(): string {
 
   return `
   <section aria-label="About Free Walls" class="border-t border-zinc-200 dark:border-zinc-800 bg-[#FAFAFA] dark:bg-[#09090B]">
-    <div class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-10">
-      <div class="max-w-3xl space-y-3">
-        <h2 class="font-display text-xl sm:text-2xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">${escapeHtml(EDITORIAL_CONTENT.heading)}</h2>
+    <div class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 space-y-10">
+      <div class="max-w-3xl space-y-3.5">
+        <h2 class="font-display text-2xl sm:text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-tight">${escapeHtml(EDITORIAL_CONTENT.heading)}</h2>
         <p class="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed">${introHtml}</p>
       </div>
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-8 lg:gap-10">${pillarsHtml}</div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6">${pillarsHtml}</div>
       ${shareBarHtml}
     </div>
   </section>`;
@@ -555,7 +621,11 @@ export async function GET(request: Request): Promise<Response> {
       const tier = getResolutionTierLabel(wallpaper.width, wallpaper.height);
       const previewUrl = getPreviewUrlForSeo(wallpaper, canonicalOrigin, 960);
       const canonicalUrl = `${canonicalOrigin}/wallpaper/${encodeURIComponent(wallpaper.id)}`;
-      const title = `${wallpaper.title} — Free ${tier} ${wallpaper.orientation} Wallpaper | Free Walls`;
+      const title = buildWallpaperPageTitle({
+        title: wallpaper.title,
+        tier,
+        orientation: wallpaper.orientation,
+      });
       const description = buildWallpaperMetaDescription({
         title: wallpaper.title,
         width: wallpaper.width,

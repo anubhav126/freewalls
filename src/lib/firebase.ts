@@ -242,27 +242,13 @@ export async function signOutUser(): Promise<void> {
   await signOut(auth);
 }
 
-/**
- * Returns a fast 720px WebP thumbnail URL for every wallpaper:
- * uses the stored `thumbnailUrl` when present, or routes legacy Vercel Blob originals
- * through the edge-cached `/api/thumb` endpoint so the gallery never stalls on large files.
- */
-export function getWallpaperPreviewUrl(
-  wallpaper: Pick<WallpaperItem, 'thumbnailUrl' | 'imageUrl'>,
-): string {
-  if (wallpaper.thumbnailUrl) {
-    return wallpaper.thumbnailUrl;
-  }
-  if (
-    wallpaper.imageUrl &&
-    /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\/wallpapers\//i.test(
-      wallpaper.imageUrl,
-    )
-  ) {
-    return `/api/thumb?url=${encodeURIComponent(wallpaper.imageUrl)}&w=720`;
-  }
-  return wallpaper.imageUrl;
-}
+import {
+  getWallpaperDetailUrl,
+  getWallpaperPreviewUrl,
+  isHeicVercelBlobUrl,
+} from '../utils/wallpaperUrls';
+
+export { getWallpaperDetailUrl, getWallpaperPreviewUrl, isHeicVercelBlobUrl };
 
 function docToWallpaper(id: string, data: DocumentData): WallpaperItem | null {
   if (

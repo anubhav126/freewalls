@@ -6,13 +6,20 @@ import {
   WALLPAPER_CONSTRAINTS,
   type ParsedExifMetadata,
 } from '../types/wallpaper';
-import { deriveOrientation, normalizeTag } from '../utils/wallpaperFilters';
+import { deriveOrientation } from '../utils/wallpaperFilters';
+import {
+  extractDescriptiveFilenameTitle,
+  sanitizeTags,
+  sanitizeTitle,
+} from '../utils/titleSanitizer';
 
 const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_BASE_URL || 'https://freewalls.vercel.app'
 ).replace(/\/+$/, '');
 
 const GEMINI_API_KEY = (process.env.EXPO_PUBLIC_GEMINI_API_KEY || '').trim();
+const MAX_ANALYZE_BASE64_LENGTH = 2_500_000;
+const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'] as const;
 
 export interface AnalyzeImageInput {
   uri: string;
@@ -35,41 +42,6 @@ const VISION_PROMPT = [
   '"title": A concise, evocative 2 to 5 word photography title describing the actual visual subject and mood (Title Case, no quotes, no trailing punctuation, max 60 characters). Never include GPS coordinates, street addresses, or exact city/location names.',
   `"tags": An array of 4 to 6 lowercase single-word or hyphenated tags accurately describing what is in the image, lighting, colors, and style (never include coordinates or addresses). When applicable, prefer tags from: ${SUGGESTED_TAGS.join(', ')}.`,
 ].join(' ');
-
-function stripCoordinateText(val: string): string {
-  return val
-    .replace(/[-+]?\d{1,3}\.\d{3,}\s*[,;\s]\s*[-+]?\d{1,3}\.\d{3,}/g, '')
-    .replace(/\b\d{1,3}°\s*\d{1,2}['′]\s*[\d.]+["″]?\s*[NSEW]\b/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function sanitizeTitle(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  return stripCoordinateText(raw)
-    .replace(/^["'`]+|["'`]+$/g, '')
-    .replace(/[.!?]+$/, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, WALLPAPER_CONSTRAINTS.titleMax);
-}
-
-function sanitizeTags(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of raw) {
-    if (typeof item !== 'string') continue;
-    const stripped = stripCoordinateText(item);
-    if (!stripped || /^\d+(\.\d+)?$/.test(stripped)) continue;
-    const clean = normalizeTag(stripped);
-    if (!clean || seen.has(clean)) continue;
-    seen.add(clean);
-    out.push(clean);
-    if (out.length >= WALLPAPER_CONSTRAINTS.tagsMax) break;
-  }
-  return out;
-}
 
 function parseJsonFromModelText(text: string): { title?: unknown; tags?: unknown } | null {
   const cleaned = text
@@ -106,7 +78,20 @@ async function createThumbnailBase64(uri: string, width: number, height: number)
       base64: true,
     });
     savedUri = result.uri;
-    return result.base64 ?? null;
+
+    let base64 = result.base64?.trim() || '';
+    if (!base64 && result.uri) {
+      base64 = (
+        await FileSystem.readAsStringAsync(result.uri, {
+          encoding: FileSystem.EncodingType.Base64,
+        })
+      ).trim();
+    }
+
+    if (!base64 || base64.length > MAX_ANALYZE_BASE64_LENGTH) {
+      return null;
+    }
+    return base64;
   } catch {
     return null;
   } finally {
@@ -117,92 +102,117 @@ async function createThumbnailBase64(uri: string, width: number, height: number)
 }
 
 async function analyzeWithGeminiDirect(base64: string): Promise<ImageAnalysisResult | null> {
-  if (!GEMINI_API_KEY) return null;
+  if (!GEMINI_API_KEY || !base64 || base64.length > MAX_ANALYZE_BASE64_LENGTH) return null;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  for (const model of GEMINI_MODELS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
 
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: VISION_PROMPT },
-                {
-                  inlineData: {
-                    mimeType: 'image/jpeg',
-                    data: base64,
+    try {
+      const generationConfig: Record<string, unknown> = {
+        responseMimeType: 'application/json',
+        temperature: 0.35,
+        maxOutputTokens: 512,
+      };
+      if (model.startsWith('gemini-2.5')) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: VISION_PROMPT },
+                  {
+                    inlineData: {
+                      mimeType: 'image/jpeg',
+                      data: base64,
+                    },
                   },
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.35,
-            maxOutputTokens: 256,
-          },
-        }),
-      },
-    );
+                ],
+              },
+            ],
+            generationConfig,
+          }),
+        },
+      );
 
-    if (!res.ok) return null;
+      if (!res.ok) continue;
 
-    const json = (await res.json()) as {
-      candidates?: {
-        content?: { parts?: { text?: string }[] };
-      }[];
-    };
-    const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) return null;
+      const json = (await res.json()) as {
+        candidates?: {
+          content?: { parts?: { text?: string; thought?: boolean }[] };
+        }[];
+      };
+      const parts = json.candidates?.[0]?.content?.parts ?? [];
+      const rawText =
+        parts
+          .filter((part) => !part.thought && typeof part.text === 'string')
+          .map((part) => part.text as string)
+          .join('\n') ||
+        parts.map((part) => (typeof part.text === 'string' ? part.text : '')).join('\n');
 
-    const parsed = parseJsonFromModelText(rawText);
-    if (!parsed) return null;
+      if (!rawText.trim()) continue;
 
-    const title = sanitizeTitle(parsed.title);
-    const tags = sanitizeTags(parsed.tags);
-    if (title.length < WALLPAPER_CONSTRAINTS.titleMin || tags.length < 1) {
-      return null;
+      const parsed = parseJsonFromModelText(rawText);
+      if (!parsed) continue;
+
+      const title = sanitizeTitle(parsed.title);
+      const tags = sanitizeTags(parsed.tags);
+      if (title.length < WALLPAPER_CONSTRAINTS.titleMin || tags.length < 1) {
+        continue;
+      }
+
+      return { title, tags, source: 'ai-vision' };
+    } catch {
+      // Try next fallback model
+    } finally {
+      clearTimeout(timer);
     }
-
-    return { title, tags, source: 'ai-vision' };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
   }
+
+  return null;
 }
 
 async function analyzeWithBackendEndpoint(
   base64: string,
   user: User | null,
 ): Promise<ImageAnalysisResult | null> {
-  if (!user) return null;
+  if (!user || !base64 || base64.length > MAX_ANALYZE_BASE64_LENGTH) return null;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
+  const requestWithToken = async (forceRefresh: boolean): Promise<Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const idToken = await user.getIdToken(forceRefresh);
+      return await fetch(`${API_BASE_URL}/api/analyze-image`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          imageBase64: base64,
+          mimeType: 'image/jpeg',
+        }),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   try {
-    const idToken = await user.getIdToken();
-    const res = await fetch(`${API_BASE_URL}/api/analyze-image`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        imageBase64: base64,
-        mimeType: 'image/jpeg',
-      }),
-    });
-
+    let res = await requestWithToken(false);
+    if (res.status === 401) {
+      res = await requestWithToken(true);
+    }
     if (!res.ok) return null;
 
     const json = (await res.json()) as { title?: unknown; tags?: unknown };
@@ -215,39 +225,7 @@ async function analyzeWithBackendEndpoint(
     return { title, tags, source: 'ai-vision' };
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
-}
-
-function extractDescriptiveFilenameTitle(fileName?: string | null): string | null {
-  if (!fileName) return null;
-  const stem = stripCoordinateText(fileName.replace(/\.[^.]+$/, '').trim());
-  if (!stem) return null;
-
-  // Ignore standard phone/camera/UUID auto-generated filenames
-  if (
-    /^(img|dsc|pxl|mvimg|vid|screenshot|screen_shot|photo|image|rpreplay)[_-]?\d+/i.test(stem) ||
-    /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(stem) ||
-    /^\d{6,}$/.test(stem)
-  ) {
-    return null;
-  }
-
-  const words = stem
-    .replace(/[_-]+/g, ' ')
-    .replace(/[^a-zA-Z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .split(' ')
-    .filter((w) => w.length > 1 && !/^\d+$/.test(w))
-    .slice(0, 5);
-
-  if (words.length < 1) return null;
-  return words
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-    .join(' ')
-    .slice(0, WALLPAPER_CONSTRAINTS.titleMax);
 }
 
 function extractCaptureHour(rawExif?: Record<string, unknown> | null): number | null {
@@ -336,9 +314,16 @@ export function buildSmartExifFallback(input: AnalyzeImageInput): ImageAnalysisR
       title =
         orientation === 'portrait'
           ? `Vertical Frame · ${input.parsedExif.deviceModel}`
-          : `Widescreen · ${input.parsedExif.deviceModel}`;
+          : orientation === 'square'
+            ? `Square Frame · ${input.parsedExif.deviceModel}`
+            : `Widescreen · ${input.parsedExif.deviceModel}`;
     } else {
-      title = orientation === 'portrait' ? 'Editorial Vertical Frame' : 'Minimalist Horizon Frame';
+      title =
+        orientation === 'portrait'
+          ? 'Editorial Vertical Frame'
+          : orientation === 'square'
+            ? 'Minimalist Square Frame'
+            : 'Minimalist Horizon Frame';
     }
   }
 
@@ -375,11 +360,13 @@ export async function analyzeWallpaperImage(
   const base64 = await createThumbnailBase64(input.uri, input.width, input.height);
 
   if (base64) {
+    if (input.user) {
+      const backend = await analyzeWithBackendEndpoint(base64, input.user);
+      if (backend) return backend;
+    }
+
     const direct = await analyzeWithGeminiDirect(base64);
     if (direct) return direct;
-
-    const backend = await analyzeWithBackendEndpoint(base64, input.user);
-    if (backend) return backend;
   }
 
   return buildSmartExifFallback(input);

@@ -50,3 +50,19 @@ Every agent reads matching entries before starting new work.
 - **Prevention Rule:** Run git add -A followed by git rm -f --cached --ignore-unmatch on the stamp path inside GIT_INDEX_FILE, and run approve before the shell command that executes git push.
 - **Verify Check:** node C:/Users/aadhi/.gemini/config/plugins/dev-orchestrator/scripts/eval_runner.mjs
 
+## M-0007: Submitted changes with failing TypeScript tsc --noEmit (capturedBody narrowed to never) and overly broad whitespace-stripped alphanumeric regex rejecting multi-word titles with digits
+- **Date:** 2026-12-22T09:49:07.105Z
+- **Domain:** title-sanitizer-and-lint | **Caught by:** verifier
+- **Files:** `src/utils/wallpaper.test.ts`, `mobile/src/utils/titleSanitizer.ts`, `api/_lib/imageVision.ts`
+- **Root Cause:** Closure-mutated null variables narrow to never under TS 7.0.2 CFA, and applying single-token hex/alphanumeric heuristics after stripping spaces rejects titles like '4K Mountain Sunrise' and 'Tokyo Neon Lights 2025'.
+- **Prevention Rule:** Run npm run lint after every edit, store closure-assigned test values in mutable wrapper objects, and apply single-token hash/ID regex heuristics only per token cleanly before space collapse.
+- **Verify Check:** npm.cmd run lint && npx.cmd tsx --test src/utils/*.test.ts && npx.cmd tsx --test mobile/src/utils/*.test.ts
+
+## M-0008: Space-collapsed hex heuristic in imageVision.ts rejected valid multi-word digit titles (Cafe 2025, A Decade 1999) repeating M-0007, and test suite skipped promised 413/400/data-URI mismatch, getWallpaperDetailUrl, and api/thumb clamping boundary assertions
+- **Date:** 2026-12-22T15:18:51.763Z
+- **Domain:** image-analysis,tests | **Caught by:** judge
+- **Files:** `api/_lib/imageVision.ts`, `src/lib/imageAnalysis.ts`, `mobile/src/utils/titleSanitizer.ts`, `src/utils/wallpaper.test.ts`, `api/thumb.ts`
+- **Root Cause:** compactHex checked /^[0-9a-f]{8,}$/i without !hasSpaces, and test comment claimed oversize coverage without writing assertions for >2.5M base64 or thumb/detail helpers
+- **Prevention Rule:** Never apply hex-character regexes across space-collapsed multi-word strings without !hasSpaces or all-token hex checks; verify every boundary named in test descriptions or helper contracts has an explicit runtime assertion
+- **Verify Check:** npx.cmd tsx --test src/utils/*.test.ts; npx.cmd tsx --test mobile/src/utils/*.test.ts
+

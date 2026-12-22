@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   Camera,
@@ -49,7 +49,9 @@ import { uploadWallpaperImage } from '../lib/blobUpload';
 import {
   analyzeWebWallpaperImage,
   buildSmartWebFallback,
+  type CanvasVisualStats,
   type WebImageAnalysisResult,
+  type WebImageAnalysisSource,
 } from '../lib/imageAnalysis';
 
 type UploadStage = 'idle' | 'uploading' | 'processing' | 'failed';
@@ -95,6 +97,9 @@ export function UploadModal({
   const [cameraExpanded, setCameraExpanded] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [analyzingImage, setAnalyzingImage] = useState(false);
+  const [analysisReady, setAnalysisReady] = useState(false);
+  const [analysisSource, setAnalysisSource] = useState<WebImageAnalysisSource | null>(null);
+  const [titleEditedManually, setTitleEditedManually] = useState(false);
 
   const [errors, setErrors] = useState<UploadValidationErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -104,14 +109,25 @@ export function UploadModal({
   const titleEditedRef = useRef(false);
   const tagsEditedRef = useRef(false);
   const analysisJobRef = useRef(0);
+  const analysisAbortRef = useRef<AbortController | null>(null);
   const analysisPromiseRef = useRef<Promise<WebImageAnalysisResult> | null>(null);
   const submittingRef = useRef(false);
   const processingIdRef = useRef<string | null>(null);
   const parsedExifRef = useRef<ParsedExifMetadata | null>(null);
+  const visualStatsRef = useRef<CanvasVisualStats | null>(null);
+  const lastAnalyzedUidRef = useRef<string | null>(null);
+  const analysisSourceRef = useRef<WebImageAnalysisSource | null>(null);
+  const userRef = useRef<User | null>(user);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   const isBusy = uploadStage === 'uploading' || uploadStage === 'processing';
 
   const resetForm = () => {
+    analysisAbortRef.current?.abort();
+    analysisAbortRef.current = null;
     analysisJobRef.current += 1;
     analysisPromiseRef.current = null;
     titleEditedRef.current = false;
@@ -119,6 +135,9 @@ export function UploadModal({
     submittingRef.current = false;
     processingIdRef.current = null;
     parsedExifRef.current = null;
+    visualStatsRef.current = null;
+    lastAnalyzedUidRef.current = null;
+    analysisSourceRef.current = null;
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setSelectedFile(null);
     setPreviewUrl(null);
@@ -135,6 +154,9 @@ export function UploadModal({
     setCameraExpanded(false);
     setDiscardConfirmOpen(false);
     setAnalyzingImage(false);
+    setAnalysisReady(false);
+    setAnalysisSource(null);
+    setTitleEditedManually(false);
     setErrors({});
     setSubmitError(null);
     setUploadStage('idle');
@@ -165,9 +187,135 @@ export function UploadModal({
 
   useEffect(() => {
     return () => {
+      analysisAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
   }, [previewUrl]);
+
+  const startImageAnalysis = useCallback(({
+    file,
+    objectUrl,
+    width,
+    height,
+    parsedExif,
+    currentUser,
+    forceOverwrite,
+  }: {
+    file: File;
+    objectUrl: string;
+    width: number;
+    height: number;
+    parsedExif: ParsedExifMetadata;
+    currentUser: User | null;
+    forceOverwrite: boolean;
+  }) => {
+    analysisAbortRef.current?.abort();
+    const controller = new AbortController();
+    analysisAbortRef.current = controller;
+
+    analysisJobRef.current += 1;
+    const jobId = analysisJobRef.current;
+    lastAnalyzedUidRef.current = currentUser?.uid ?? null;
+
+    if (forceOverwrite) {
+      titleEditedRef.current = false;
+      tagsEditedRef.current = false;
+      setTitleEditedManually(false);
+    }
+
+    setAnalyzingImage(true);
+    const task = analyzeWebWallpaperImage({
+      file,
+      previewUrl: objectUrl,
+      width: width || 1920,
+      height: height || 1080,
+      parsedExif,
+      user: currentUser,
+      signal: controller.signal,
+    });
+    analysisPromiseRef.current = task;
+
+    task
+      .then((analysis) => {
+        if (analysisJobRef.current !== jobId || controller.signal.aborted) return;
+        visualStatsRef.current = analysis.visualStats ?? visualStatsRef.current;
+        analysisSourceRef.current = analysis.source;
+        setAnalysisSource(analysis.source);
+        if (forceOverwrite || !titleEditedRef.current) {
+          setTitle(analysis.title);
+          setErrors((prev) => ({ ...prev, title: undefined }));
+        }
+        if (forceOverwrite || !tagsEditedRef.current) {
+          setTags(analysis.tags);
+          setErrors((prev) => ({ ...prev, tags: undefined }));
+        }
+      })
+      .catch(() => {
+        // analyzeWebWallpaperImage falls back internally; ignore aborted runs.
+      })
+      .finally(() => {
+        if (analysisJobRef.current === jobId) {
+          setAnalyzingImage(false);
+          analysisPromiseRef.current = null;
+        }
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!open || !user) {
+      if (!user) {
+        lastAnalyzedUidRef.current = null;
+      }
+      return;
+    }
+    if (!selectedFile || !previewUrl || !analysisReady || isBusy) {
+      return;
+    }
+    if (
+      lastAnalyzedUidRef.current === user.uid ||
+      analysisSourceRef.current === 'ai-vision'
+    ) {
+      return;
+    }
+
+    const exifForAnalysis: ParsedExifMetadata = parsedExifRef.current ?? {
+      make: null,
+      model: null,
+      deviceModel: null,
+      deviceType: null,
+      shutterSpeed: null,
+      iso: null,
+      aperture: null,
+      focalLength: null,
+      lensModel: null,
+      foundAny: false,
+    };
+
+    startImageAnalysis({
+      file: selectedFile,
+      objectUrl: previewUrl,
+      width: dimensions.width,
+      height: dimensions.height,
+      parsedExif: exifForAnalysis,
+      currentUser: user,
+      forceOverwrite: false,
+    });
+  }, [
+    open,
+    user,
+    selectedFile,
+    previewUrl,
+    analysisReady,
+    isBusy,
+    dimensions.width,
+    dimensions.height,
+    startImageAnalysis,
+  ]);
 
   const dimensionWarnings = useMemo(() => {
     if (!selectedFile || dimensions.width <= 0 || dimensions.height <= 0) return [];
@@ -206,11 +354,16 @@ export function UploadModal({
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     const objectUrl = URL.createObjectURL(file);
 
+    analysisAbortRef.current?.abort();
+    analysisAbortRef.current = null;
     analysisJobRef.current += 1;
     const jobId = analysisJobRef.current;
     titleEditedRef.current = false;
     tagsEditedRef.current = false;
     processingIdRef.current = null;
+    visualStatsRef.current = null;
+    lastAnalyzedUidRef.current = null;
+    analysisSourceRef.current = null;
 
     setSelectedFile(file);
     setPreviewUrl(objectUrl);
@@ -224,6 +377,9 @@ export function UploadModal({
     setFocalLength('');
     setCameraExpanded(false);
     setDiscardConfirmOpen(false);
+    setAnalysisReady(false);
+    setAnalysisSource(null);
+    setTitleEditedManually(false);
     setUploadStage('idle');
     setUploadProgress(0);
     setErrors((prev) => ({ ...prev, file: undefined }));
@@ -235,6 +391,7 @@ export function UploadModal({
       img.onerror = () => resolve({ width: 0, height: 0 });
       img.src = objectUrl;
     });
+    if (analysisJobRef.current !== jobId) return;
     setDimensions(dims);
 
     if (dims.width === 0 || dims.height === 0) {
@@ -258,6 +415,7 @@ export function UploadModal({
     };
     try {
       parsedExif = await parseExifFromFile(file);
+      if (analysisJobRef.current !== jobId) return;
       parsedExifRef.current = parsedExif;
       if (parsedExif.foundAny) {
         if (parsedExif.deviceType) setDeviceType(parsedExif.deviceType);
@@ -268,32 +426,52 @@ export function UploadModal({
         if (parsedExif.focalLength) setFocalLength(parsedExif.focalLength);
       }
     } catch {
+      if (analysisJobRef.current !== jobId) return;
       parsedExifRef.current = parsedExif;
     }
 
-    setAnalyzingImage(true);
-    const task = analyzeWebWallpaperImage({
+    setAnalysisReady(true);
+    startImageAnalysis({
       file,
-      previewUrl: objectUrl,
-      width: dims.width || 1920,
-      height: dims.height || 1080,
+      objectUrl,
+      width: dims.width,
+      height: dims.height,
       parsedExif,
-      user,
+      currentUser: userRef.current,
+      forceOverwrite: false,
     });
-    analysisPromiseRef.current = task;
+  };
 
-    task
-      .then((analysis) => {
-        if (analysisJobRef.current !== jobId) return;
-        if (!titleEditedRef.current) setTitle(analysis.title);
-        if (!tagsEditedRef.current) setTags(analysis.tags);
-      })
-      .finally(() => {
-        if (analysisJobRef.current === jobId) {
-          setAnalyzingImage(false);
-          analysisPromiseRef.current = null;
-        }
-      });
+  const handleRedetect = () => {
+    if (!selectedFile || !previewUrl || isBusy || analyzingImage) return;
+    const mergedExif: ParsedExifMetadata = {
+      make: parsedExifRef.current?.make ?? null,
+      model: parsedExifRef.current?.model ?? null,
+      deviceModel: deviceModel.trim() || parsedExifRef.current?.deviceModel || null,
+      deviceType,
+      shutterSpeed: shutterSpeed.trim() || parsedExifRef.current?.shutterSpeed || null,
+      iso: iso.trim() || parsedExifRef.current?.iso || null,
+      aperture: aperture.trim() || parsedExifRef.current?.aperture || null,
+      focalLength: focalLength.trim() || parsedExifRef.current?.focalLength || null,
+      lensModel: parsedExifRef.current?.lensModel ?? null,
+      foundAny: Boolean(
+        parsedExifRef.current?.foundAny ||
+          deviceModel.trim() ||
+          shutterSpeed.trim() ||
+          iso.trim() ||
+          aperture.trim() ||
+          focalLength.trim(),
+      ),
+    };
+    startImageAnalysis({
+      file: selectedFile,
+      objectUrl: previewUrl,
+      width: dimensions.width,
+      height: dimensions.height,
+      parsedExif: mergedExif,
+      currentUser: userRef.current,
+      forceOverwrite: true,
+    });
   };
 
   const commitTagDraft = () => {
@@ -377,6 +555,7 @@ export function UploadModal({
             lensModel: null,
             foundAny: false,
           },
+          visualStats: visualStatsRef.current,
         });
         if (resolvedTitle.length < WALLPAPER_CONSTRAINTS.titleMin) {
           resolvedTitle = fallback.title;
@@ -496,6 +675,22 @@ export function UploadModal({
   };
 
   const creditedName = user?.displayName?.trim() || 'Photographer';
+
+  const analysisStatusText = analyzingImage
+    ? 'Analyzing image for title & tags...'
+    : titleEditedManually
+      ? 'Custom title · Click Re-detect to regenerate'
+      : analysisSource === 'ai-vision'
+        ? 'Detected via AI vision'
+        : analysisSource === 'visual-mood'
+          ? user
+            ? 'Visual mood fallback (AI unavailable)'
+            : 'Visual mood fallback · Sign in for AI detection'
+          : analysisSource === 'smart-exif'
+            ? user
+              ? 'Detected from camera & image info'
+              : 'Image info fallback · Sign in for AI detection'
+            : null;
 
   return (
     <div
@@ -638,18 +833,29 @@ export function UploadModal({
                 </div>
               )}
 
-              {/* 2. Title (prefilled and editable, no "Auto-decided" copy) */}
+              {/* 2. Title (prefilled and editable, with Re-detect + honest source status) */}
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor="upload-title"
                     className="block text-xs font-semibold text-zinc-800 dark:text-zinc-200"
                   >
                     Title
                   </label>
-                  {analyzingImage && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400" aria-hidden="true" />
-                  )}
+                  <button
+                    type="button"
+                    disabled={isBusy || analyzingImage}
+                    onClick={handleRedetect}
+                    title="Re-detect title and tags from image"
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 hover:text-zinc-950 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 transition-colors"
+                  >
+                    {analyzingImage ? (
+                      <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                    )}
+                    <span>{analyzingImage ? 'Detecting...' : 'Re-detect'}</span>
+                  </button>
                 </div>
                 <input
                   id="upload-title"
@@ -657,7 +863,9 @@ export function UploadModal({
                   disabled={isBusy}
                   value={title}
                   onChange={(e) => {
-                    titleEditedRef.current = e.target.value.trim().length > 0;
+                    const hasValue = e.target.value.trim().length > 0;
+                    titleEditedRef.current = hasValue;
+                    setTitleEditedManually(hasValue);
                     setTitle(e.target.value);
                     if (errors.title) setErrors((prev) => ({ ...prev, title: undefined }));
                   }}
@@ -665,6 +873,28 @@ export function UploadModal({
                   placeholder={analyzingImage ? 'Analyzing photo...' : 'Enter a title'}
                   className="w-full h-10 px-3.5 text-sm rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#09090B] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
                 />
+                {analysisStatusText && (
+                  <p
+                    aria-live="polite"
+                    className="text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5"
+                  >
+                    <span
+                      className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
+                        analyzingImage
+                          ? 'bg-blue-500 animate-pulse'
+                          : titleEditedManually
+                            ? 'bg-zinc-400 dark:bg-zinc-500'
+                            : analysisSource === 'ai-vision'
+                              ? 'bg-emerald-500'
+                              : analysisSource === 'visual-mood'
+                                ? 'bg-amber-500'
+                                : 'bg-zinc-400 dark:bg-zinc-500'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>{analysisStatusText}</span>
+                  </p>
+                )}
                 {errors.title && (
                   <p role="alert" className="text-xs text-red-600 dark:text-red-400">
                     {errors.title}

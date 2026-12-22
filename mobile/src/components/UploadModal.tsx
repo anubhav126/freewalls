@@ -101,6 +101,7 @@ export function UploadModal({
   const [authPromptOpen, setAuthPromptOpen] = useState(false);
 
   const [analyzingImage, setAnalyzingImage] = useState(false);
+  const [analysisSource, setAnalysisSource] = useState<ImageAnalysisResult['source'] | null>(null);
   const [uploadStage, setUploadStage] = useState<UploadStage>('idle');
   const [uploadFraction, setUploadFraction] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -111,14 +112,9 @@ export function UploadModal({
   const analysisPromiseRef = useRef<Promise<ImageAnalysisResult> | null>(null);
   const submittingRef = useRef(false);
   const processingIdRef = useRef<string | null>(null);
+  const prevUidRef = useRef<string | null>(user?.uid ?? null);
 
   const isBusy = uploadStage === 'uploading' || uploadStage === 'processing';
-
-  useEffect(() => {
-    if (user) {
-      setAuthPromptOpen(false);
-    }
-  }, [user]);
 
   const resetForm = () => {
     analysisJobIdRef.current += 1;
@@ -131,6 +127,7 @@ export function UploadModal({
     setSelectedFileBytes(0);
     setExifBanner(null);
     setAnalyzingImage(false);
+    setAnalysisSource(null);
     setTitle('');
     setDeviceType('phone');
     setDeviceModel('');
@@ -186,6 +183,7 @@ export function UploadModal({
     asset: ImagePicker.ImagePickerAsset,
     parsedExif: ParsedExifMetadata,
     forceOverwrite: boolean,
+    targetUser: User | null = user,
   ) => {
     const jobId = ++analysisJobIdRef.current;
     setAnalyzingImage(true);
@@ -197,7 +195,7 @@ export function UploadModal({
       fileName: asset.fileName,
       rawExif: (asset.exif as Record<string, unknown> | undefined) ?? null,
       parsedExif,
-      user,
+      user: targetUser,
     });
 
     analysisPromiseRef.current = task;
@@ -206,6 +204,7 @@ export function UploadModal({
       .then((analysis) => {
         if (analysisJobIdRef.current !== jobId) return;
 
+        setAnalysisSource(analysis.source);
         if (forceOverwrite || !titleEditedRef.current) {
           setTitle(analysis.title);
           if (forceOverwrite) titleEditedRef.current = false;
@@ -216,6 +215,9 @@ export function UploadModal({
         }
         hapticSuccess();
       })
+      .catch(() => {
+        // analyzeWallpaperImage already falls back cleanly
+      })
       .finally(() => {
         if (analysisJobIdRef.current === jobId) {
           setAnalyzingImage(false);
@@ -225,6 +227,28 @@ export function UploadModal({
 
     return task;
   };
+
+  useEffect(() => {
+    const currentUid = user?.uid ?? null;
+    const prevUid = prevUidRef.current;
+    prevUidRef.current = currentUid;
+
+    if (user) {
+      setAuthPromptOpen(false);
+    }
+
+    if (
+      currentUid &&
+      currentUid !== prevUid &&
+      selectedAsset &&
+      analysisSource !== 'ai-vision' &&
+      !isBusy
+    ) {
+      const parsedExif =
+        exifBanner ?? parseNativeIosExif(selectedAsset.exif as Record<string, unknown> | undefined);
+      void runImageAnalysis(selectedAsset, parsedExif, false, user);
+    }
+  }, [user, selectedAsset, exifBanner, analysisSource, isBusy]);
 
   const handlePickPhoto = async () => {
     if (isBusy) return;
@@ -253,6 +277,7 @@ export function UploadModal({
     setUploadFraction(0);
     setTitle('');
     setTags([]);
+    setAnalysisSource(null);
     setDeviceType('phone');
     setDeviceModel('');
     setShutterSpeed('');
@@ -290,7 +315,15 @@ export function UploadModal({
     if (parsed.aperture) setAperture(parsed.aperture);
     if (parsed.focalLength) setFocalLength(parsed.focalLength);
 
-    void runImageAnalysis(asset, parsed, true);
+    void runImageAnalysis(asset, parsed, false, user);
+  };
+
+  const handleRedetect = () => {
+    if (!selectedAsset || isBusy || analyzingImage) return;
+    hapticSelection();
+    const parsedExif =
+      exifBanner ?? parseNativeIosExif(selectedAsset.exif as Record<string, unknown> | undefined);
+    void runImageAnalysis(selectedAsset, parsedExif, true, user);
   };
 
   const handleAddTagDraft = () => {
@@ -358,6 +391,7 @@ export function UploadModal({
       ) {
         const analyzed = await analysisPromiseRef.current.catch(() => null);
         if (analyzed) {
+          setAnalysisSource(analyzed.source);
           if (resolvedTitle.length < WALLPAPER_CONSTRAINTS.titleMin) {
             resolvedTitle = analyzed.title;
             setTitle(analyzed.title);
@@ -381,6 +415,7 @@ export function UploadModal({
             parseNativeIosExif(selectedAsset.exif as Record<string, unknown> | undefined),
           user,
         });
+        setAnalysisSource(fallback.source);
         if (resolvedTitle.length < WALLPAPER_CONSTRAINTS.titleMin) {
           resolvedTitle = fallback.title;
           setTitle(fallback.title);
@@ -484,7 +519,7 @@ export function UploadModal({
     const h = selectedAsset.height || 0;
     if (w > 0 && h > 0) {
       if (w > h) {
-        warnings.push('Landscape photo — suited for Desktop screens rather than iPhone Lock Screen.');
+        warnings.push('Landscape photo — suited for desktop monitors rather than portrait phones.');
       }
       if (Math.min(w, h) < 1080 || Math.max(w, h) < 1440) {
         warnings.push(`Low resolution (${w} × ${h}) — may look soft on Retina displays.`);
@@ -625,11 +660,67 @@ export function UploadModal({
                   </View>
                 )}
 
-                {/* 2. Title (prefilled & editable, no "Auto-decided" copy) */}
+                {/* 2. Title (prefilled & editable, with honest detection source + Re-detect) */}
                 <View style={styles.field}>
                   <View style={styles.labelRow}>
-                    <Text style={[styles.label, { color: theme.text }]}>Title</Text>
-                    {analyzingImage && <ActivityIndicator size="small" color={theme.textSubtle} />}
+                    <View style={styles.titleLabelMeta}>
+                      <Text style={[styles.label, { color: theme.text }]}>Title</Text>
+                      {analyzingImage ? (
+                        <View
+                          style={[
+                            styles.sourceBadge,
+                            { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
+                          ]}
+                        >
+                          <ActivityIndicator size="small" color={theme.textSubtle} />
+                          <Text style={[styles.sourceBadgeText, { color: theme.textSubtle }]}>
+                            Detecting…
+                          </Text>
+                        </View>
+                      ) : analysisSource ? (
+                        <View
+                          style={[
+                            styles.sourceBadge,
+                            { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
+                          ]}
+                        >
+                          <Ionicons
+                            name={
+                              analysisSource === 'ai-vision'
+                                ? 'sparkles-outline'
+                                : 'camera-outline'
+                            }
+                            size={11}
+                            color={theme.textMuted}
+                          />
+                          <Text style={[styles.sourceBadgeText, { color: theme.textMuted }]}>
+                            {analysisSource === 'ai-vision'
+                              ? 'AI vision'
+                              : user
+                                ? 'EXIF fallback'
+                                : 'EXIF · Sign in for AI'}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+
+                    <Pressable
+                      onPress={handleRedetect}
+                      disabled={isBusy || analyzingImage}
+                      accessibilityRole="button"
+                      accessibilityLabel="Re-detect title and tags from photo"
+                      style={[
+                        styles.redetectBtn,
+                        {
+                          backgroundColor: theme.surfaceElevated,
+                          borderColor: theme.border,
+                          opacity: isBusy || analyzingImage ? 0.5 : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons name="refresh-outline" size={13} color={theme.text} />
+                      <Text style={[styles.redetectText, { color: theme.text }]}>Re-detect</Text>
+                    </Pressable>
                   </View>
                   <TextInput
                     value={title}
@@ -1178,6 +1269,39 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
+  },
+  titleLabelMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  sourceBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  sourceBadgeText: {
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  redetectBtn: {
+    minHeight: 30,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  redetectText: {
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   label: { fontSize: 13, fontWeight: '600' },
   smallLabel: { fontSize: 11, fontWeight: '500', marginBottom: 4 },

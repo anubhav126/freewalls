@@ -1,4 +1,8 @@
-function isPublicWallpaperBlobUrl(rawUrl: string): URL | null {
+const DEFAULT_THUMB_WIDTH = 720;
+const MIN_THUMB_WIDTH = 320;
+const MAX_THUMB_WIDTH = 2400;
+
+export function isPublicWallpaperBlobUrl(rawUrl: string): URL | null {
   try {
     const parsed = new URL(rawUrl);
     if (
@@ -17,22 +21,37 @@ function isPublicWallpaperBlobUrl(rawUrl: string): URL | null {
   }
 }
 
-export async function GET(request: Request): Promise<Response> {
-  const reqUrl = new URL(request.url);
+export function parseThumbRequest(requestUrl: string): {
+  target: URL | null;
+  width: number;
+  quality: number;
+} {
+  const reqUrl = new URL(requestUrl, 'https://localhost');
   const targetRaw = (reqUrl.searchParams.get('url') || '').trim();
   const target = isPublicWallpaperBlobUrl(targetRaw);
+
+  const rawWidth = (reqUrl.searchParams.get('w') || '').trim();
+  const requestedWidth = Number(rawWidth || String(DEFAULT_THUMB_WIDTH));
+  const width = Number.isFinite(requestedWidth)
+    ? Math.max(MIN_THUMB_WIDTH, Math.min(MAX_THUMB_WIDTH, Math.round(requestedWidth)))
+    : DEFAULT_THUMB_WIDTH;
+  const quality = width > 1200 ? 92 : width > 900 ? 88 : 78;
+
+  return { target, width, quality };
+}
+
+export async function GET(request: Request): Promise<Response> {
+  const { target, width, quality } = parseThumbRequest(request.url);
 
   if (!target) {
     return Response.json({ error: 'Invalid wallpaper image URL.' }, { status: 400 });
   }
 
-  const requestedWidth = Number(reqUrl.searchParams.get('w') || '720');
-  const width = Number.isFinite(requestedWidth)
-    ? Math.max(320, Math.min(960, Math.round(requestedWidth)))
-    : 720;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
 
   try {
-    const upstream = await fetch(target.toString());
+    const upstream = await fetch(target.toString(), { signal: controller.signal });
     if (!upstream.ok) {
       return Response.json({ error: 'Could not fetch wallpaper source.' }, { status: 502 });
     }
@@ -48,7 +67,7 @@ export async function GET(request: Request): Promise<Response> {
       .default(inputBuffer)
       .rotate()
       .resize(width, width, { fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 78 })
+      .webp({ quality })
       .toBuffer();
 
     return new Response(new Uint8Array(output), {
@@ -61,5 +80,7 @@ export async function GET(request: Request): Promise<Response> {
     });
   } catch {
     return Response.json({ error: 'Thumbnail generation failed.' }, { status: 500 });
+  } finally {
+    clearTimeout(timer);
   }
 }

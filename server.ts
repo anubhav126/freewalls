@@ -4,6 +4,10 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import { verifyFirebaseUser } from './api/_lib/firebaseServer.js';
+import {
+  AnalyzeImageHttpError,
+  analyzeImagePayload,
+} from './api/_lib/imageVision.js';
 import { sanitizeAndVerifyImage } from './api/_lib/locationSanitizer.js';
 import { generateCleanThumbnail } from './api/_lib/thumbnailer.js';
 
@@ -18,26 +22,33 @@ interface AuthenticatedRequest extends Request {
   authUid?: string;
 }
 
-async function requireFirebaseAuth(
-  req: AuthenticatedRequest,
-  res: Response,
-  next: NextFunction,
-): Promise<void> {
-  try {
-    const authHeader = req.headers.authorization || '';
-    const uid = await verifyFirebaseUser(
-      new Request('http://localhost/api/uploads', {
-        headers: { authorization: authHeader },
-      }),
-    );
-    req.authUid = uid;
-    next();
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Authentication expired. Please sign in again.';
-    const status = message.includes('verified Google account') ? 403 : 401;
-    res.status(status).json({ error: message });
-  }
+function createFirebaseAuthMiddleware(unverifiedStatus: 401 | 403) {
+  return async function requireAuth(
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const authHeader =
+        typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+      const uid = await verifyFirebaseUser(
+        new Request(`http://localhost${req.originalUrl || '/api/auth'}`, {
+          headers: { authorization: authHeader },
+        }),
+      );
+      req.authUid = uid;
+      next();
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Authentication expired. Please sign in again.';
+      const status = message.includes('verified Google account') ? unverifiedStatus : 401;
+      res.status(status).json({ error: message });
+    }
+  };
 }
+
+const requireFirebaseAuth = createFirebaseAuthMiddleware(403);
+const requireAnalyzeImageAuth = createFirebaseAuthMiddleware(401);
 
 function sanitizeDownloadFilename(rawName: unknown, fallbackExt: string): string {
   const base = typeof rawName === 'string' ? rawName.trim() : 'aperture-wallpaper';
@@ -71,6 +82,37 @@ const upload = multer({
 async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
+
+  app.post(
+    '/api/analyze-image',
+    requireAnalyzeImageAuth,
+    express.json({ limit: '3500kb' }),
+    (err: unknown, _req: Request, res: Response, next: NextFunction) => {
+      if (!err) {
+        next();
+        return;
+      }
+      const errObj = err as { type?: string; status?: number };
+      if (errObj.type === 'entity.too.large' || errObj.status === 413) {
+        res.status(413).json({ error: 'Image payload exceeds the maximum allowed size.' });
+        return;
+      }
+      res.status(400).json({ error: 'Invalid JSON request body.' });
+    },
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const result = await analyzeImagePayload(req.body);
+        res.status(200).json(result);
+      } catch (err) {
+        if (err instanceof AnalyzeImageHttpError) {
+          res.status(err.status).json({ error: err.message });
+          return;
+        }
+        res.status(500).json({ error: 'Failed to analyze image.' });
+      }
+    },
+  );
+
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
