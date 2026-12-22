@@ -275,10 +275,10 @@ export function WallpaperGrid({
             }
             className={
               columnCount === 3
-                ? 'grid grid-cols-3 gap-6 items-start'
+                ? 'grid grid-cols-3 gap-6 items-start min-w-0'
                 : columnCount === 2
-                  ? 'grid grid-cols-2 gap-6 items-start'
-                  : 'grid grid-cols-1 gap-6 items-start'
+                  ? 'grid grid-cols-2 gap-6 items-start min-w-0'
+                  : 'grid grid-cols-1 gap-6 items-start min-w-0'
             }
           >
             {block.columns.map((colItems, colIdx) => (
