@@ -114,9 +114,9 @@ export function getGallerySeoCopy(
 
   if (orientation === 'landscape') {
     return {
-      title: 'Free Desktop Wallpapers (4K & Widescreen) — Free Walls',
+      title: 'Free Desktop Wallpapers — Free Walls',
       description:
-        'Download original full-resolution 4K desktop wallpapers captured on cameras and smartphones — free forever with camera EXIF data.',
+        'Download original full-resolution desktop wallpapers captured on cameras and smartphones — free forever with camera EXIF data.',
       heading: 'Full-resolution desktop wallpapers, free forever.',
       subheading:
         'Discover full-resolution desktop wallpapers, free forever for Mac, Windows, and ultrawide displays, captured on cameras and smartphones with photographer credits and EXIF metadata.',
@@ -268,7 +268,7 @@ export const EDITORIAL_CONTENT: {
       actions: [
         {
           type: 'internal',
-          label: 'Desktop 4K Wallpaper Gallery',
+          label: 'Desktop Wallpapers',
           path: '/desktop',
         },
         {
