@@ -19,10 +19,10 @@ flowchart TB
     subgraph Edge["Vercel Routing & Serverless Functions (api/)"]
         Render["api/render.ts (Edge HTML + JSON-LD + SSR)"]
         Sitemap["api/sitemap.ts (Dynamic XML + Image Sitemap)"]
-        Thumb["api/thumb.ts (720-960px WebP Edge Thumbnailer)"]
+        Thumb["api/thumb.ts (HEIC/HEIF proxy + 320-2400px WebP)"]
         MobileAuth["api/mobile-auth.ts (Expo Go OAuth Relay)"]
         BlobUpload["api/blob-upload.ts (Scoped Client Upload Token)"]
-        Process["api/process-upload.ts (Sanitize + Verify + Thumb)"]
+        Process["api/process-upload.ts (Sanitize + Verify + Derivatives)"]
         BlobDelete["api/blob-delete.ts (Owned Blob Cleanup)"]
         Cleanup["api/cleanup-raw.ts (Daily Cron 03:00 UTC)"]
     end
@@ -70,7 +70,7 @@ flowchart TB
 ### Architectural Principles
 1. **Shared live backend, zero duplicate data stores:** Web and mobile write to and read from the exact same Cloud Firestore database (`ai-studio-f3941efd-d52a-40fd-8176-31f02959906f`) and Vercel Blob storage bucket.
 2. **Privacy by construction (zero location leaks):** Every uploaded photo passes through a lossless binary metadata sanitizer ([locationSanitizer.ts](file:///d:/Study/freewalls/freewalls/api/_lib/locationSanitizer.ts)) that strips GPS, XMP location, and IPTC location blocks without re-encoding image pixels, then re-parses the output buffer to verify zero location tags remain before the photo can ever become `visibility: 'public'`.
-3. **Full-resolution downloads, lightweight gallery previews:** Gallery cards and preview sheets load compressed WebP thumbnails (`thumbnailUrl` or `/api/thumb`), fetching the multi-megabyte original `imageUrl` only when the user explicitly clicks Download / Save to Photos.
+3. **Three media tiers, no raw HEIC rendering:** Gallery cards use a small `thumbnailUrl`, detail views progressively upgrade to a browser-renderable `previewUrl`, and downloads retain the sanitized original `imageUrl`. HEIC/HEIF originals are transcoded through `/api/thumb` or the stored preview derivative, never rendered directly in a browser.
 4. **Zero-trust Firestore rules with no privileged client writes:** All client mutations to Firestore are governed directly by [firestore.rules](file:///d:/Study/freewalls/freewalls/firestore.rules); server mutations (background status updates) verify Firebase ID tokens via JWKS and enforce ownership before patching.
 
 ---
@@ -108,7 +108,7 @@ Stores public gallery items and owner-only in-flight (`processing` / `failed`) r
 | `deviceType`, `deviceModel` | `'camera' \| 'phone'` and `2..80` char model name. |
 | `shutterSpeed`, `iso`, `aperture`, `focalLength`, `captureSettings` | EXIF strings bounded by `WALLPAPER_CONSTRAINTS` (`32`, `24`, `24`, `24`, `100`). |
 | `tags` | Array of `1..8` normalized lowercase slugs (`<= 32` chars each). |
-| `imageUrl`, `thumbnailUrl` | Must match `/api/uploads/...`, `*.public.blob.vercel-storage.com/wallpapers/...`, or project Firebase Storage URLs (`imageUrl == ''` permitted only when `visibility == 'private'` and `status in ['processing', 'failed']`). |
+| `imageUrl`, `thumbnailUrl`, `previewUrl` | All URL fields must match `/api/uploads/...`, `*.public.blob.vercel-storage.com/wallpapers/...`, or project Firebase Storage URLs. `previewUrl` is optional for backward compatibility; `imageUrl == ''` is permitted only for private `processing` / `failed` records. |
 | `status`, `processingError` | Lifecycle status `'processing' \| 'published' \| 'failed'`; error string `<= 200` chars. |
 | `width`, `height`, `fileSizeBytes`, `orientation` | Dimensions `100..20000`, bytes `0..30000000`, `'landscape' \| 'portrait' \| 'square'`. |
 | `visibility` | `'public' \| 'private'`. Public gallery queries filter `visibility == 'public'`, and rules require `visibility == 'private'` unless `status` is omitted or `'published'`. |
@@ -179,10 +179,10 @@ sequenceDiagram
         C->>Proc: 2c. POST { rawBlobUrl, wallpaperId }
         Proc->>Blob: Fetch staged bytes
     end
-    Proc->>Proc: 3. Lossless sanitizeAndVerifyImage() + Sharp 720px WebP thumb
-    Proc->>Pub: 4. Put clean-{id}.{ext} + thumb-{id}.webp (immutable 1yr cache)
+    Proc->>Proc: 3. Lossless sanitizeAndVerifyImage() + decode once + 720px thumb + 2400px preview
+    Proc->>Pub: 4. Put clean-{id}.{ext} + thumb-{id}.webp + preview-{id}.webp (immutable 1yr cache)
     Proc->>Blob: Delete raw/staging blob immediately in finally block
-    Proc-->>C: Return { imageUrl, thumbnailUrl, fileSizeBytes }
+    Proc-->>C: Return { imageUrl, thumbnailUrl, previewUrl, fileSizeBytes }
     C->>FS: 5. Update doc (status="published", visibility="public", URLs)
 ```
 
@@ -194,6 +194,10 @@ sequenceDiagram
    - Resizes a 512px JPEG preview on canvas (web) or via `expo-image-manipulator` (mobile).
    - If `VITE_GEMINI_API_KEY` / `EXPO_PUBLIC_GEMINI_API_KEY` is configured (or `/api/analyze-image` on mobile), queries `gemini-2.5-flash` with strict JSON instructions forbidding coordinates/addresses.
    - Falls back offline to smart EXIF/scene heuristics (shutter speed $\ge 0.4\text{s}$ → `long-exposure`, high ISO/low light → `night`, wide/telephoto focal length, orientation, and descriptive filename extraction).
+   - Web upload defaults are reviewed when a title resembles a UUID, long hex hash, `IMG_####`, `DSC_####`, or another opaque filename. The user can keep an intentional title or replace it with the generated suggestion without losing manual edits.
+3. **Browser-Safe HEIC Upload Preview ([src/utils/uploadPreview.ts](file:///d:/Study/freewalls/freewalls/src/utils/uploadPreview.ts)):**
+   - Native browser decoding is attempted first. HEIC/HEIF files that cannot be rendered are decoded by `libheif-js` inside a module worker, with the RGBA pixel buffer transferred to the main thread.
+   - A bounded DOM canvas creates the JPEG object URL used by the upload form. The worker does not depend on `OffscreenCanvas`, preserving WebKit upload previews while the original file remains unchanged.
 
 ### 5.2 Lossless Binary Location Sanitizer ([locationSanitizer.ts](file:///d:/Study/freewalls/freewalls/api/_lib/locationSanitizer.ts))
 The sanitizer operates identically on client (for pre-cleaning > 4 MB public-staged files) and server (`/api/process-upload` & `server.ts`), preserving pixel data bit-for-bit and retaining non-location camera EXIF (`ISO`, `FNumber`, `ExposureTime`, `FocalLength`, `Make`, `Model`):
@@ -205,9 +209,11 @@ The sanitizer operates identically on client (for pre-cleaning > 4 MB public-sta
 | **WebP** | Parses RIFF chunks (`VP8X` flags updated cleanly). Strips `0x8825` GPS IFD from `EXIF` chunk and scrubs `XMP ` XML chunk. | Re-parses RIFF chunks verifying zero GPS/XMP location data. |
 | **HEIC / HEIF** | Parses ISOBMFF boxes (`ftyp`, `meta`, `iinf`, `iloc`, `mdat`, `moov`/`udta`/`meta`). In-place scrubs `Exif` TIFF `0x8825` pointers, space-pads XMP GPS XML items, and zero-fills QuickTime GPS atoms (`©xyz`, `loci`, `udta` GPS keys) so `mdat` offsets remain valid without re-muxing. | Re-inspects all `Exif`, `XMP`, and QuickTime location boxes to prove zero non-zero GPS bytes remain. |
 
-### 5.3 Thumbnailing, Replacement & Orphan Cleanup
-- **Thumbnailer ([thumbnailer.ts](file:///d:/Study/freewalls/freewalls/api/_lib/thumbnailer.ts)):** Dynamically imports `sharp`, calls `.rotate()` (baking EXIF orientation into pixels), resizes inside `720×720`, and outputs metadata-free WebP (`quality: 80`), saved alongside the original as `wallpapers/{uid}/thumb-{id}.webp`.
-- **Replace Photo:** Creates a new clean blob + thumbnail, updates the Firestore record via `replaceWallpaperImageRecord`, and deletes the previous `imageUrl`/`thumbnailUrl` only after the replacement succeeds.
+### 5.3 Derivative Generation, Replacement & Orphan Cleanup
+- **HEIC-aware decoder ([heicDecoder.ts](file:///d:/Study/freewalls/freewalls/api/_lib/heicDecoder.ts)):** Uses prebuilt Sharp for normal formats and loads `libheif-js/wasm-bundle.js` only for HEIC/HEIF. It validates dimensions/pixel limits, decodes HEVC pixels once, applies container or EXIF orientation, and exposes a reusable Sharp pipeline.
+- **Derivative generator ([thumbnailer.ts](file:///d:/Study/freewalls/freewalls/api/_lib/thumbnailer.ts)):** Generates a metadata-free `720×720` thumbnail (`quality: 80`) and a higher-quality `2400×2400` display preview (`quality: 92`) from the same decoded pipeline. The upload path fails closed if either derivative cannot be produced.
+- **Upload commit:** `/api/process-upload` saves the clean original, thumbnail, and preview with `Promise.allSettled`, deletes partial uploads on failure, and writes all three URLs to the processing record only after every save succeeds.
+- **Replacement & repair:** Replace Photo creates a new original + both derivatives, updates the record, and deletes previous `imageUrl` / `thumbnailUrl` / `previewUrl` only after success. `previewRepair.ts` provides an idempotent dry-run repair path for older records.
 - **Delete ([api/blob-delete.ts](file:///d:/Study/freewalls/freewalls/api/blob-delete.ts)):** Verifies the caller's Firebase UID owns `/wallpapers/{uid}/...` before deleting from Vercel Blob.
 - **Orphan Sweeper ([api/cleanup-raw.ts](file:///d:/Study/freewalls/freewalls/api/cleanup-raw.ts)):** Runs daily at `03:00 UTC` via Vercel Cron (`vercel.json`) to delete abandoned `raw/` or `staging/` blobs older than 24 hours.
 
@@ -238,11 +244,14 @@ Because `vite build` outputs a static `dist/index.html`, standard Vercel `rewrit
 - **Chunked Balanced Masonry & Responsive Filtering ([WallpaperGrid.tsx](file:///d:/Study/freewalls/freewalls/src/components/WallpaperGrid.tsx), [FilterToolbar.tsx](file:///d:/Study/freewalls/freewalls/src/components/FilterToolbar.tsx)):**
   - Defers search query evaluation with React 19 `useDeferredValue`, supports `/` keyboard shortcut to focus search, renders dismissible active filter chips, and provides a floating scroll-to-top button beyond `600px`.
   - Replaces CSS `columns-*` with balanced masonry blocks (`9` items per block on 3-col desktop, `6` on 1–2 columns), `IntersectionObserver` progressive batching (`18` cards initially, `+18` on scroll), `contentVisibility: 'auto'` on off-screen blocks, and `loading="eager"` + `fetchPriority="high"` on the first block.
-- **Edge Thumbnail Proxy & Fallback ([api/thumb.ts](file:///d:/Study/freewalls/freewalls/api/thumb.ts), `getWallpaperPreviewUrl`):**
-  - Wallpapers lacking a stored `thumbnailUrl` route legacy public Vercel Blob URLs through `/api/thumb?url=...&w=720` (Sharp WebP, 1-year CDN cache), with automatic `onError` fallback to `wallpaper.imageUrl`.
+- **Edge Thumbnail Proxy & Progressive Media ([api/thumb.ts](file:///d:/Study/freewalls/freewalls/api/thumb.ts), [wallpaperUrls.ts](file:///d:/Study/freewalls/freewalls/src/utils/wallpaperUrls.ts)):**
+  - `getWallpaperPreviewUrl` prefers `thumbnailUrl`, then `previewUrl`, and routes legacy public Blob originals through `/api/thumb?url=...&w=720`.
+  - `getWallpaperDetailUrl` prefers a browser-renderable original, otherwise uses the stored preview, and converts HEIC/HEIF originals through `/api/thumb?url=...&w=2400`.
+  - `viewerMedia.ts` keeps thumbnail, detail, and original candidates distinct, coalesces retries, preserves the last working preview, and never uses raw HEIC as a browser fallback.
 - **Code Splitting, Prefetching & Detail UX:**
   - `UploadModal` and `WallpaperDetailModal` are `React.lazy`-loaded on demand; [vite.config.ts](file:///d:/Study/freewalls/freewalls/vite.config.ts) splits `react-vendor`, `firebase-vendor`, and `icons-vendor`, keeping the entry bundle compact (`~55.8 kB` gzip).
-  - Top 6 feed previews and adjacent detail Prev/Next thumbnails are warmed via `new Image()`, while the detail modal supports `ArrowLeft`/`ArrowRight` navigation (including inside full-screen Lock/Home preview), clickable photographer/device search filters, and Download progress feedback.
+  - Top 6 feed previews and adjacent detail Prev/Next thumbnails are warmed via `new Image()`. The detail modal supports `ArrowLeft` / `ArrowRight` navigation, nested accessible dialog focus containment, manual preview retry, clickable photographer/device search filters, and download progress feedback.
+  - Gallery cards show exact dimensions, reduced aspect ratio, and crop guidance. Detail headings and card titles use `min-width: 0` + `overflow-wrap: anywhere` to contain unbroken titles. The primary download footer stays visible near the preview and shows original format, dimensions, and size; HEIC can expose a separately labeled JPEG copy when browser conversion is available.
 
 ---
 
@@ -255,7 +264,7 @@ Built with **Expo SDK 58**, **React 19.3**, and **React Native 0.88** (`free-wal
 - **Native UX Components:**
   - [SplashOverlay.tsx](file:///d:/Study/freewalls/freewalls/mobile/src/components/SplashOverlay.tsx): Viewfinder bracket + spring logo reveal on launch.
   - [SortFilterSheet.tsx](file:///d:/Study/freewalls/freewalls/mobile/src/components/SortFilterSheet.tsx): Bottom sheet for `Sort by`, `Shot on`, and `Screen Ratio`.
-  - [WallpaperDetailModal.tsx](file:///d:/Study/freewalls/freewalls/mobile/src/components/WallpaperDetailModal.tsx): Prev/Next navigation, native OS `Share.share`, full-screen iPhone Lock Screen & Home Screen overlay preview, and full-res download directly to the Photos library (`expo-media-library`) with a setup guide banner.
+  - [WallpaperDetailModal.tsx](file:///d:/Study/freewalls/freewalls/mobile/src/components/WallpaperDetailModal.tsx): Prev/Next navigation, native OS `Share.share`, progressive preview-to-detail upgrade, and full-res download directly to the Photos library (`expo-media-library`) with a setup guide banner.
   - [ProfileView.tsx](file:///d:/Study/freewalls/freewalls/mobile/src/components/ProfileView.tsx): Account hero, creator statistics (`Published`, `Favorites`, `Downloads`, `My Favorites`, `Primary gear`), `My Uploads` grid (showing `processing` / `failed` items), theme preference (`Auto` / `Light` / `Dark`), and haptic feedback toggle (`expo-haptics`).
 
 ---
@@ -298,10 +307,10 @@ Both platforms share a monochrome editorial palette built for photography legibi
 | Check | Command | Coverage |
 | :--- | :--- | :--- |
 | Web & API TypeScript | `npm run lint` (`tsc --noEmit`) | Type safety across `src/` and `api/` |
-| Vercel ESM Resolution | `tsc --ignoreConfig --noEmit --target ES2022 --module NodeNext --moduleResolution NodeNext --skipLibCheck api/*.ts` | Guarantees explicit `.js` imports for Vercel `"type": "module"` |
+| Vercel ESM Resolution | `npx tsc --ignoreConfig --noEmit --module nodenext --moduleResolution nodenext --target es2022 --types node --skipLibCheck api/render.ts api/sitemap.ts` | Guarantees explicit `.js` imports for Vercel `"type": "module"` |
 | Mobile TypeScript | `cd mobile && npm run typecheck` | Strict TS check across Expo codebase |
-| Web Unit Tests | `npx tsx --test src/utils/wallpaper.test.ts` | Binary EXIF parsing, tag bounds, filtering, download filenames |
+| Web Unit Tests | `npx tsx --test src/utils/*.test.ts` | EXIF, title sanitization, media recovery, dialog focus, URL selection, SEO, filtering, and download metadata |
 | Security Rules Audit | `node --test firestore.rules.test.ts` | Schema parity (`firebase-blueprint.json`) & all 12 Dirty Dozen rule assertions |
 | Sanitizer Binary Tests | `npx tsx --test mobile/src/utils/locationSanitizer.test.ts` | JPEG, PNG, WebP, HEIC GPS/XMP/IPTC stripping & verification |
-| iOS EXIF Tests | `npx tsx --test mobile/src/utils/iosExif.test.ts` | Native iOS EXIF dictionary normalization |
+| Mobile Utility Tests | `npx tsx --test mobile/src/utils/*.test.ts` | iOS EXIF, title sanitization, location sanitization, filters, and mobile URL selection |
 | Production Build | `npm run build` | Vite + Rolldown bundle output and unbundled asset copy |
