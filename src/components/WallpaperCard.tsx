@@ -100,7 +100,7 @@ export const WallpaperCard = memo(function WallpaperCard({
   return (
     <article
       data-testid="wallpaper-card"
-      className="break-inside-avoid mb-7 group"
+      className="break-inside-avoid mb-7 group min-w-0"
     >
       {/* Image stage with natural landscape or portrait aspect ratio */}
       <div
@@ -217,12 +217,13 @@ export const WallpaperCard = memo(function WallpaperCard({
       </div>
 
       {/* Minimal caption: Title and Photographer only */}
-      <div className="pt-2.5 px-0.5 space-y-0.5">
+      <div className="pt-2.5 px-0.5 space-y-0.5 min-w-0">
         {isProcessing || isFailed ? (
           <button
             type="button"
             onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); onOpenDetail(wallpaper); }}
-            className="block w-full text-sm font-semibold text-zinc-950 dark:text-zinc-100 hover:underline text-left truncate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 rounded-xs"
+            aria-label={`Inspect ${wallpaper.title} by ${wallpaper.uploaderName}`}
+            className="block w-full min-w-0 text-sm font-semibold text-zinc-950 dark:text-zinc-100 hover:underline text-left [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 rounded-xs"
           >
             {wallpaper.title}
           </button>
@@ -236,12 +237,13 @@ export const WallpaperCard = memo(function WallpaperCard({
                 onOpenDetail(wallpaper);
               }
             }}
-            className="block w-full text-sm font-semibold text-zinc-950 dark:text-zinc-100 hover:underline text-left truncate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 rounded-xs"
+            aria-label={`Inspect ${wallpaper.title} by ${wallpaper.uploaderName}`}
+            className="block w-full min-w-0 text-sm font-semibold text-zinc-950 dark:text-zinc-100 hover:underline text-left [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 rounded-xs"
           >
             {wallpaper.title}
           </a>
         )}
-        <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400 truncate">
+        <p className="min-w-0 text-xs font-medium text-zinc-500 dark:text-zinc-400 truncate">
           {wallpaper.uploaderName}
         </p>
       </div>
