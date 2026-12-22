@@ -152,7 +152,6 @@ function isOpaqueToken(token: string): boolean {
   const clean = token.trim();
   if (!clean) return true;
   if (/^\d+$/.test(clean)) return true;
-  if (/^[0-9a-f]{12,}$/i.test(clean)) return true;
   if (/^[0-9a-f]{8,}$/i.test(clean) && /\d/.test(clean)) return true;
   if (/^[a-z0-9]{12,}$/i.test(clean) && /\d/.test(clean)) return true;
   return false;
@@ -173,10 +172,7 @@ export function isOpaqueHashOrTitle(raw: string): boolean {
 
   if (!hasSpaces) {
     const compactNoSpaces = trimmed.replace(/[-_]+/g, '');
-    if (
-      /^[0-9a-f]{16,}$/i.test(compactNoSpaces) &&
-      (/\d/.test(compactNoSpaces) || compactNoSpaces.length >= 24)
-    ) {
+    if (/^[0-9a-f]{16,}$/i.test(compactNoSpaces) && /\d/.test(compactNoSpaces)) {
       return true;
     }
     const alnumOnly = trimmed.replace(/[^a-zA-Z0-9]/g, '');

@@ -49,6 +49,7 @@ import { uploadWallpaperImage } from '../lib/blobUpload';
 import {
   analyzeWebWallpaperImage,
   buildSmartWebFallback,
+  isOpaqueHashOrTitle,
   type CanvasVisualStats,
   type WebImageAnalysisResult,
   type WebImageAnalysisSource,
@@ -697,9 +698,12 @@ export function UploadModal({
   };
 
   const creditedName = user?.displayName?.trim() || 'Photographer';
+  const titleNeedsReview = title.trim().length > 0 && isOpaqueHashOrTitle(title);
 
   const analysisStatusText = analyzingImage
     ? 'Analyzing image for title & tags...'
+    : titleNeedsReview
+      ? 'Filename-like title · Review or replace'
     : titleEditedManually
       ? 'Custom title · Click Re-detect to regenerate'
       : analysisSource === 'ai-vision'
@@ -920,7 +924,9 @@ export function UploadModal({
                       className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
                         analyzingImage
                           ? 'bg-blue-500 animate-pulse'
-                          : titleEditedManually
+                          : titleNeedsReview
+                            ? 'bg-amber-500'
+                            : titleEditedManually
                             ? 'bg-zinc-400 dark:bg-zinc-500'
                             : analysisSource === 'ai-vision'
                               ? 'bg-emerald-500'
