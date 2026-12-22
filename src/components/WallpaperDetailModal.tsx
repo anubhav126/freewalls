@@ -160,6 +160,53 @@ function formatUploadDate(createdAtMs: number): string {
   }).format(new Date(createdAtMs));
 }
 
+function getOriginalExtension(imageUrl: string): string {
+  const path = imageUrl.split(/[?#]/)[0];
+  return path.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase() ?? '';
+}
+
+export function getDownloadInfo(
+  wallpaper: Pick<WallpaperItem, 'imageUrl' | 'width' | 'height' | 'fileSizeBytes'>,
+  conversionAvailable = false,
+) {
+  const extension = getOriginalExtension(wallpaper.imageUrl);
+  const format =
+    extension === 'jpg' || extension === 'jpeg'
+      ? 'JPEG'
+      : extension === 'heic' || extension === 'heif'
+        ? 'HEIC'
+        : extension === 'png'
+          ? 'PNG'
+          : extension === 'webp'
+            ? 'WEBP'
+            : extension === 'avif'
+              ? 'AVIF'
+              : 'ORIGINAL';
+  const dimensions = formatResolution(wallpaper.width, wallpaper.height);
+  const size = formatFileSize(wallpaper.fileSizeBytes);
+  return {
+    format,
+    dimensions,
+    size,
+    label: `Download original · ${format} · ${size}`,
+    jpegCopyLabel: 'Download JPEG copy',
+    jpegCopyAvailable:
+      conversionAvailable && (extension === 'heic' || extension === 'heif'),
+  };
+}
+
+export function canConvertHeicToJpeg(wallpaper: WallpaperItem | null): boolean {
+  if (!wallpaper || typeof window === 'undefined' || typeof document === 'undefined') {
+    return false;
+  }
+  const extension = getOriginalExtension(wallpaper.imageUrl);
+  return (
+    (extension === 'heic' || extension === 'heif') &&
+    typeof window.createImageBitmap === 'function' &&
+    typeof document.createElement('canvas').toBlob === 'function'
+  );
+}
+
 function QualityBadge({
   tone,
   label,
@@ -214,6 +261,8 @@ export function WallpaperDetailModal({
   const { displaySrc } = media;
   const hasFatalImageError = !displaySrc;
   const [downloading, setDownloading] = useState(false);
+  const [jpegDownloading, setJpegDownloading] = useState(false);
+  const [jpegConversionAvailable, setJpegConversionAvailable] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [zoom, setZoom] = useState(MIN_LIGHTBOX_ZOOM);
@@ -285,6 +334,7 @@ export function WallpaperDetailModal({
     dragRef.current.lastDragAt = 0;
 
     setDownloading(false);
+    setJpegDownloading(false);
     setConfirmDelete(false);
     setZoom(MIN_LIGHTBOX_ZOOM);
     setPan({ x: 0, y: 0 });
@@ -294,6 +344,10 @@ export function WallpaperDetailModal({
       setLightboxOpen(false);
     }
   }, [wallpaperId]);
+
+  useEffect(() => {
+    setJpegConversionAvailable(canConvertHeicToJpeg(wallpaper));
+  }, [wallpaperId, wallpaper?.imageUrl]);
 
   useEffect(() => {
     if (hasFatalImageError && lightboxOpen) {
@@ -505,6 +559,7 @@ export function WallpaperDetailModal({
     wallpaper.deviceModel,
     wallpaper.imageUrl,
   );
+  const downloadInfo = getDownloadInfo(wallpaper, jpegConversionAvailable);
   const qualityTier = getResolutionTier(wallpaper.width, wallpaper.height);
   const detailStatus = media.fallback ? 'fallback' : media.loading ? 'loading' : 'ready';
   const qualityLabel = media.fallback
@@ -516,6 +571,43 @@ export function WallpaperDetailModal({
   const uploaderLabel = wallpaper.uploaderName.trim() || 'Photographer';
   const zoomPercent = Math.round(zoom * 100);
 
+  const handleDownloadJpegCopy = async () => {
+    if (!downloadInfo.jpegCopyAvailable || jpegDownloading) return;
+    setJpegDownloading(true);
+    let bitmap: ImageBitmap | null = null;
+    try {
+      const response = await fetch(wallpaper.imageUrl, { mode: 'cors' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      bitmap = await createImageBitmap(await response.blob());
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('JPEG canvas unavailable');
+      context.drawImage(bitmap, 0, 0);
+      const jpegBlob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error('JPEG conversion failed'));
+        }, 'image/jpeg', 0.92);
+      });
+      const jpegUrl = URL.createObjectURL(jpegBlob);
+      const link = document.createElement('a');
+      link.href = jpegUrl;
+      link.download = downloadFilename.replace(/\.[^.]+$/, '.jpg');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(jpegUrl), 10_000);
+      onTrackDownload(wallpaper);
+    } catch {
+      onNotify?.('Could not create a JPEG copy');
+    } finally {
+      bitmap?.close();
+      setJpegDownloading(false);
+    }
+  };
+
   return (
     <>
       <div
@@ -524,12 +616,16 @@ export function WallpaperDetailModal({
         aria-modal="true"
         aria-labelledby="detail-modal-title"
         tabIndex={-1}
+        data-testid="detail-dialog"
         className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-sm focus-visible:outline-none"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
       >
-        <div className="relative w-full max-w-6xl max-h-[92vh] overflow-y-auto lg:overflow-hidden rounded-2xl bg-white dark:bg-[#111114] border border-zinc-200 dark:border-zinc-800 shadow-2xl grid grid-cols-1 lg:grid-cols-[1fr_390px]">
+        <div
+          data-testid="detail-panel"
+          className="relative w-full max-w-6xl max-h-[92vh] overflow-y-auto lg:overflow-hidden rounded-2xl bg-white dark:bg-[#111114] border border-zinc-200 dark:border-zinc-800 shadow-2xl grid grid-cols-1 lg:grid-cols-[1fr_390px]"
+        >
           {/* Share & Close buttons */}
           <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
             <button
@@ -659,13 +755,13 @@ export function WallpaperDetailModal({
         <div className="min-w-0 flex flex-col justify-between p-6 lg:p-7 lg:max-h-[92vh] lg:overflow-y-auto border-t lg:border-t-0 lg:border-l border-zinc-200 dark:border-zinc-800 space-y-6">
           <div className="space-y-6">
             {/* Title & Description */}
-            <div className="lg:pr-24 space-y-2">
+            <div className="lg:pr-24 space-y-2 min-w-0">
               <p className="text-xs text-zinc-500 dark:text-zinc-400 capitalize">
                 {wallpaper.orientation} wallpaper · {qualityTier} · Free forever
               </p>
               <h2
                 id="detail-modal-title"
-                className="font-display text-2xl font-semibold [overflow-wrap:anywhere] tracking-tight text-zinc-950 dark:text-zinc-50 leading-snug"
+                className="font-display text-2xl font-semibold min-w-0 [overflow-wrap:anywhere] tracking-tight text-zinc-950 dark:text-zinc-50 leading-snug"
               >
                 {wallpaper.title}
               </h2>
@@ -855,11 +951,24 @@ export function WallpaperDetailModal({
           </div>
 
           {/* Primary Actions Footer */}
-          <div className="pt-4 border-t border-zinc-200/80 dark:border-zinc-800/80 space-y-3">
+          <div
+            data-testid="download-info"
+            className="sticky bottom-0 z-10 pt-4 pb-1 border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#111114] space-y-3"
+          >
+            <div className="flex items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
+              <span>Original dimensions</span>
+              <span
+                data-testid="download-dimensions"
+                className="font-mono tabular-nums text-zinc-700 dark:text-zinc-300"
+              >
+                {downloadInfo.dimensions}
+              </span>
+            </div>
             <div className="flex items-center gap-2.5">
               <a
                 href={downloadUrl}
                 download={downloadFilename}
+                data-testid="download-original"
                 aria-disabled={downloading}
                 onClick={(e) => {
                   if (downloading) {
@@ -884,7 +993,9 @@ export function WallpaperDetailModal({
                 ) : (
                   <ArrowDown className="w-4 h-4" aria-hidden="true" />
                 )}
-                <span>{downloading ? 'Downloading…' : 'Download'}</span>
+                <span>
+                  {downloading ? 'Downloading…' : downloadInfo.label}
+                </span>
               </a>
 
               <button
@@ -911,6 +1022,23 @@ export function WallpaperDetailModal({
                 </span>
               </button>
             </div>
+
+            {downloadInfo.jpegCopyAvailable && (
+              <button
+                type="button"
+                data-testid="download-jpeg-copy"
+                disabled={jpegDownloading}
+                onClick={() => void handleDownloadJpegCopy()}
+                className="w-full inline-flex items-center justify-center gap-2 h-10 px-4 text-xs font-semibold rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              >
+                {jpegDownloading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>{jpegDownloading ? 'Creating JPEG…' : downloadInfo.jpegCopyLabel}</span>
+              </button>
+            )}
 
             <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
               <span className="font-mono tabular-nums">
