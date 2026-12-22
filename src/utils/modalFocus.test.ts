@@ -136,6 +136,8 @@ test('only the top layer handles Escape; unmounting the trigger restores the gal
   const zoom = new Item(detail);
   const lightbox = new Item(root);
   const exit = new Item(lightbox);
+  detail.setAttribute('debug', 'detail');
+  lightbox.setAttribute('debug', 'lightbox');
   const release = open(detail, close, trigger);
   zoom.focus();
   const releaseZoom = open(lightbox);
@@ -152,6 +154,30 @@ test('only the top layer handles Escape; unmounting the trigger restores the gal
   trigger.isConnected = false;
   release();
   assert.equal(doc.activeElement, gallery);
+});
+
+test('closing a nested dialog restores the outer dialog isolation and focus', t => {
+  const { Item, doc, root, gallery, trigger, detail, open, press } = fixture(t);
+  const zoom = new Item(detail);
+  const lightbox = new Item(root);
+  const exit = new Item(lightbox);
+  detail.setAttribute('debug', 'detail');
+  lightbox.setAttribute('debug', 'lightbox');
+  trigger.focus();
+  const releaseDetail = open(detail, zoom);
+  zoom.focus();
+  const releaseLightbox = open(lightbox, exit, zoom);
+
+  assert.equal(doc.activeElement, exit);
+  assert.equal(detail.attrs.has('inert'), true);
+  assert.equal(gallery.attrs.has('inert'), true);
+  releaseLightbox();
+
+  assert.equal(doc.activeElement, zoom);
+  assert.equal(detail.attrs.has('inert'), false);
+  assert.equal(gallery.attrs.has('inert'), true);
+  assert.equal(press('Escape'), true);
+  releaseDetail();
 });
 
 test('direct entry falls back to gallery; simultaneous layer teardown returns to outer trigger', t => {

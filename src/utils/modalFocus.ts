@@ -120,23 +120,33 @@ export function activateAccessibleDialog(container: HTMLElement, options: () => 
     if (index < 0) return;
     doc.removeEventListener('keydown', handleKey, true);
     stack.splice(index, 1);
-    if (stack[index]) {
-      // Both layers can unmount together on Back. Preserve the outer opener.
-      stack[index].opener = dialog.opener;
+    const parent = stack[index];
+    if (parent) {
+      // The parent was released when the child opened. Restore its isolation
+      // and focus before the child container disappears.
+      dialog.release();
+      parent.opener = dialog.opener;
+      parent.release = isolate(parent.container);
+      const target = dialog.opener;
+      if (canFocus(target) && parent.container.contains(target)) {
+        target.focus({ preventScroll: true });
+      } else {
+        (tabStops(parent.container)[0] ?? parent.container).focus({ preventScroll: true });
+      }
       return;
     }
     dialog.release();
-    const parent = stack.at(-1);
+    const outer = stack.at(-1);
     const target = dialog.opener;
-    if (canFocus(target) && (!parent || parent.container.contains(target))) {
+    if (canFocus(target) && (!outer || outer.container.contains(target))) {
       target.focus({ preventScroll: true });
-    } else if (parent) {
-      (tabStops(parent.container)[0] ?? parent.container).focus({ preventScroll: true });
+    } else if (outer) {
+      (tabStops(outer.container)[0] ?? outer.container).focus({ preventScroll: true });
     } else {
       const gallery = doc.querySelector<HTMLElement>(options().fallbackFocusSelector ?? '#gallery-results');
       if (canFocus(gallery)) gallery.focus({ preventScroll: true });
     }
-    if (parent) parent.release = isolate(parent.container);
+    if (outer) outer.release = isolate(outer.container);
   };
 }
 
