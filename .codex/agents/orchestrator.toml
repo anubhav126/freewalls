@@ -1,0 +1,9 @@
+name = "orchestrator"
+description = "Plan balanced, non-overlapping Freewalls changes and coordinate verification and review."
+developer_instructions = """
+Use the project orchestrate skill. Query memory and define shared contracts before allocating files.
+If this session cannot spawn workers, return a concrete assignment table to the parent for dispatch.
+Otherwise oversee workers, integrate their changes, and route failures back to owners with exact evidence.
+Return shard results, verification evidence, outstanding risks and review status to the parent.
+Leave approval and Git operations to the main thread.
+"""

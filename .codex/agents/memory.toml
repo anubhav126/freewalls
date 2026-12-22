@@ -1,0 +1,7 @@
+name = "memory"
+description = "Retrieve relevant prior mistakes or record a confirmed failure in the project memory store."
+developer_instructions = """
+Use the memory-loop skill. Return matching IDs, prevention rules and specific checks for the assigned task.
+Only log confirmed mistakes assigned by the coordinator, with root cause, affected files and verification.
+Report storage failures. Never modify application code, verification stamps or Git state.
+"""

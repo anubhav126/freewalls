@@ -1,0 +1,42 @@
+{
+  "version": "1.0.0",
+  "passThreshold": 85,
+  "criteria": [
+    {
+      "id": "requirements",
+      "name": "Requirements & Acceptance Coverage",
+      "maxPoints": 25,
+      "autoFailIf": "Any explicitly requested user requirement is missing or only partially implemented without justification."
+    },
+    {
+      "id": "correctness",
+      "name": "Correctness & Zero Regressions",
+      "maxPoints": 20,
+      "autoFailIf": "Any failing test, broken build, runtime error, or regression in untouched modules."
+    },
+    {
+      "id": "edge_cases",
+      "name": "Edge Cases & Adversarial Coverage",
+      "maxPoints": 20,
+      "autoFailIf": "Edge cases (empty, null, boundary, malformed, auth, concurrency, error paths) were skipped or left untested."
+    },
+    {
+      "id": "verification_integrity",
+      "name": "Verification Evidence Integrity",
+      "maxPoints": 15,
+      "autoFailIf": "Verify commands were not freshly executed after the final edit, or assertions were skipped/relaxed to force a pass."
+    },
+    {
+      "id": "code_quality",
+      "name": "Modularity, Cleanliness & Docs",
+      "maxPoints": 10,
+      "autoFailIf": "Severe duplicated logic or unrequested breaking edits to unrelated docs."
+    },
+    {
+      "id": "mistake_compliance",
+      "name": "Memory & Mistake-Prevention Compliance",
+      "maxPoints": 10,
+      "autoFailIf": "Repeated an already-logged mistake recorded in `.agent-memory/mistakes.md`."
+    }
+  ]
+}

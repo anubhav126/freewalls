@@ -1,0 +1,30 @@
+{
+  "description": "Freewalls mistake memory and verification gate",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)/tools/dev-orchestrator/scripts/codex_hook.mjs\"",
+            "commandWindows": "node -e \"const root = require('child_process').execFileSync('git', ['rev-parse', '--show-toplevel']).toString().trim(); import(require('url').pathToFileURL(root + '/tools/dev-orchestrator/scripts/codex_hook.mjs'))\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)/tools/dev-orchestrator/scripts/codex_hook.mjs\"",
+            "commandWindows": "node -e \"const root = require('child_process').execFileSync('git', ['rev-parse', '--show-toplevel']).toString().trim(); import(require('url').pathToFileURL(root + '/tools/dev-orchestrator/scripts/codex_hook.mjs'))\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

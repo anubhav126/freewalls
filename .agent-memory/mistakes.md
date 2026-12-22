@@ -66,3 +66,11 @@ Every agent reads matching entries before starting new work.
 - **Prevention Rule:** Never apply hex-character regexes across space-collapsed multi-word strings without !hasSpaces or all-token hex checks; verify every boundary named in test descriptions or helper contracts has an explicit runtime assertion
 - **Verify Check:** npx.cmd tsx --test src/utils/*.test.ts; npx.cmd tsx --test mobile/src/utils/*.test.ts
 
+## M-0009: The Codex shell gate blocked read-only git merge-base as a merge
+- **Date:** 2026-12-22T16:56:08.808Z
+- **Domain:** hooks | **Caught by:** verifier
+- **Files:** `tools/dev-orchestrator/scripts/verify_gate.mjs`, `tools/dev-orchestrator/scripts/eval_runner.mjs`
+- **Root Cause:** A regex word boundary also matches the hyphen in a Git subcommand
+- **Prevention Rule:** Match the entire protected subcommand and test similar read-only subcommands
+- **Verify Check:** node tools/dev-orchestrator/scripts/eval_runner.mjs
+
