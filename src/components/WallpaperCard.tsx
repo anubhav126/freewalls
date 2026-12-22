@@ -15,6 +15,42 @@ interface WallpaperCardProps {
   onDeleteFailed?: (wallpaper: WallpaperItem) => void;
 }
 
+export interface CardDimensionDetails {
+  dimensions: string;
+  aspectRatio: string;
+  cropMessage: string;
+}
+
+export function getCardDimensionDetails(width: number, height: number): CardDimensionDetails {
+  const hasValidDimensions =
+    Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0;
+
+  if (!hasValidDimensions) {
+    return {
+      dimensions: 'Dimensions unavailable',
+      aspectRatio: '',
+      cropMessage: '',
+    };
+  }
+
+  const gcd = (a: number, b: number): number => {
+    let left = a;
+    let right = b;
+    while (right !== 0) {
+      [left, right] = [right, left % right];
+    }
+    return left;
+  };
+  const divisor = gcd(width, height);
+  const isNativeUhd = width === 3840 && height === 2160;
+
+  return {
+    dimensions: `${width} × ${height}`,
+    aspectRatio: `${width / divisor}:${height / divisor}`,
+    cropMessage: isNativeUhd ? '' : 'Crop to 16:9 for native UHD',
+  };
+}
+
 export const WallpaperCard = memo(function WallpaperCard({
   wallpaper,
   isFavorited,
@@ -35,6 +71,7 @@ export const WallpaperCard = memo(function WallpaperCard({
     wallpaper.imageUrl,
   );
   const detailHref = `/wallpaper/${encodeURIComponent(wallpaper.id)}`;
+  const dimensionDetails = getCardDimensionDetails(wallpaper.width, wallpaper.height);
   const aspectRatio =
     wallpaper.width > 0 && wallpaper.height > 0
       ? `${wallpaper.width} / ${wallpaper.height}`
@@ -246,6 +283,18 @@ export const WallpaperCard = memo(function WallpaperCard({
         <p className="min-w-0 text-xs font-medium text-zinc-500 dark:text-zinc-400 truncate">
           {wallpaper.uploaderName}
         </p>
+        <p
+          data-testid="card-dimensions"
+          className="text-xs text-zinc-500 dark:text-zinc-400"
+        >
+          {dimensionDetails.dimensions}
+          {dimensionDetails.aspectRatio && ` · ${dimensionDetails.aspectRatio}`}
+        </p>
+        {dimensionDetails.cropMessage && (
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            {dimensionDetails.cropMessage}
+          </p>
+        )}
       </div>
     </article>
   );
