@@ -4,6 +4,7 @@ import type { WallpaperItem } from '../types/wallpaper';
 import { useViewerMedia } from '../utils/viewerMedia';
 import { buildDownloadFilename, buildDownloadUrl } from '../utils/wallpaperFilters';
 import { downloadWallpaperFile } from '../utils/wallpaperDownload';
+import { PhotographerLink } from './PhotographerLink';
 
 interface WallpaperCardProps {
   wallpaper: WallpaperItem;
@@ -13,6 +14,7 @@ interface WallpaperCardProps {
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
   onTrackDownload: (wallpaper: WallpaperItem) => void;
   onDeleteFailed?: (wallpaper: WallpaperItem) => void;
+  onSelectPhotographer?: (uploaderUid: string) => void;
 }
 
 export interface CardDimensionDetails {
@@ -59,6 +61,7 @@ export const WallpaperCard = memo(function WallpaperCard({
   onToggleFavorite,
   onTrackDownload,
   onDeleteFailed,
+  onSelectPhotographer,
 }: WallpaperCardProps) {
   const media = useViewerMedia(wallpaper, 'card');
   const openerRef = useRef<HTMLAnchorElement | null>(null);
@@ -280,9 +283,13 @@ export const WallpaperCard = memo(function WallpaperCard({
             {wallpaper.title}
           </a>
         )}
-        <p className="min-w-0 text-xs font-medium text-zinc-500 dark:text-zinc-400 truncate">
-          {wallpaper.uploaderName}
-        </p>
+        <PhotographerLink
+          uploaderUid={wallpaper.uploaderUid}
+          displayName={wallpaper.uploaderName}
+          onSelectPhotographer={onSelectPhotographer}
+          stopPropagation
+          className="block min-w-0 text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 hover:underline truncate rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
+        />
         <p
           data-testid="card-dimensions"
           className="text-xs text-zinc-500 dark:text-zinc-400"

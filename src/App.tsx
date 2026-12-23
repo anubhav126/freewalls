@@ -37,6 +37,8 @@ import { FilterToolbar } from './components/FilterToolbar';
 import { WallpaperGrid } from './components/WallpaperGrid';
 import { EditorialSection } from './components/EditorialSection';
 import { BackToTopButton, SkipToGalleryLink } from './components/FooterBackToTop';
+import { PhotographerProfileView } from './components/PhotographerProfileView';
+import { summarizePhotographerProfile } from './utils/photographerProfile';
 import { syncThemeColorMeta } from './utils/themeColor';
 import { CANONICAL_ORIGIN } from './data/seoContent';
 import type { LegalDocKind } from './data/legalContent';
@@ -124,9 +126,10 @@ function readInitialRouteState(): {
   filters: WallpaperFilterState;
   wallpaperId: string | null;
   legalDoc: LegalDocKind | null;
+  photographerUid: string | null;
 } {
   if (typeof window === 'undefined') {
-    return { filters: DEFAULT_FILTERS, wallpaperId: null, legalDoc: null };
+    return { filters: DEFAULT_FILTERS, wallpaperId: null, legalDoc: null, photographerUid: null };
   }
   const parsed = parseLocationToRouteState(window.location.pathname, window.location.search);
   return {
@@ -138,6 +141,7 @@ function readInitialRouteState(): {
     },
     wallpaperId: parsed.wallpaperId,
     legalDoc: parsed.legalDoc,
+    photographerUid: parsed.photographerUid ?? null,
   };
 }
 
@@ -189,13 +193,20 @@ function FreeWallsApp() {
   const [legalDoc, setLegalDoc] = useState<LegalDocKind | null>(
     initialRouteRef.current.legalDoc,
   );
+  const [photographerUid, setPhotographerUid] = useState<string | null>(
+    initialRouteRef.current.photographerUid,
+  );
   const skipHistoryPushRef = useRef(true);
   const prevHistoryRouteRef = useRef<{
     pathname: string;
     wallpaperId: string | null;
     legalDoc: LegalDocKind | null;
   }>({
-    pathname: buildFilterPath(initialRouteRef.current.filters, initialRouteRef.current.legalDoc),
+    pathname: buildFilterPath(
+      initialRouteRef.current.filters,
+      initialRouteRef.current.legalDoc,
+      initialRouteRef.current.photographerUid,
+    ),
     wallpaperId: initialRouteRef.current.wallpaperId,
     legalDoc: initialRouteRef.current.legalDoc,
   });
@@ -390,6 +401,7 @@ function FreeWallsApp() {
       if (parsed.wallpaperId) detailTrigger.current = null;
       setSelectedWallpaperId(parsed.wallpaperId);
       setLegalDoc(parsed.legalDoc);
+      setPhotographerUid(parsed.photographerUid ?? null);
       setFilters((prev) => ({
         ...prev,
         tab: 'explore',
@@ -411,11 +423,12 @@ function FreeWallsApp() {
     });
 
     if (typeof window === 'undefined') return;
-    const nextBasePath = buildFilterPath(filters, legalDoc);
+    const nextBasePath = buildFilterPath(filters, legalDoc, photographerUid);
     const targetFullUrl = buildSearchRouteUrl({
       filters,
       legalDoc,
       selectedWallpaperId,
+      photographerUid,
       currentSearch: window.location.search,
     });
 
@@ -459,7 +472,7 @@ function FreeWallsApp() {
     } else if (mode === 'push') {
       window.history.pushState(null, '', targetFullUrl);
     }
-  }, [selectedWallpaper, selectedWallpaperId, legalDoc, filters, visibleWallpapers, allWallpapers]);
+  }, [selectedWallpaper, selectedWallpaperId, legalDoc, photographerUid, filters, visibleWallpapers, allWallpapers]);
 
   // Only warm the gallery that actually passed the active orientation/search filters.
   useEffect(() => {
@@ -758,6 +771,7 @@ function FreeWallsApp() {
         isDark={isDark}
         onSelectExplore={() => {
           setLegalDoc(null);
+          setPhotographerUid(null);
           setFilters((prev) => ({
             ...prev,
             tab: 'explore',
@@ -767,6 +781,7 @@ function FreeWallsApp() {
         }}
         onSelectOrientation={(orientation) => {
           setLegalDoc(null);
+          setPhotographerUid(null);
           setFilters((prev) => ({
             ...prev,
             tab: 'explore',
@@ -776,10 +791,12 @@ function FreeWallsApp() {
         }}
         onSelectFavorites={() => {
           setLegalDoc(null);
+          setPhotographerUid(null);
           setFilters((prev) => ({ ...prev, tab: 'favorites' }));
         }}
         onSelectUploads={() => {
           setLegalDoc(null);
+          setPhotographerUid(null);
           setFilters((prev) => ({ ...prev, tab: 'uploads' }));
         }}
         onOpenUpload={handleOpenUpload}
@@ -795,6 +812,7 @@ function FreeWallsApp() {
               kind={legalDoc}
               onNavigateHome={() => {
                 setLegalDoc(null);
+                setPhotographerUid(null);
                 setFilters(DEFAULT_FILTERS);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
@@ -804,6 +822,18 @@ function FreeWallsApp() {
               }}
             />
           </Suspense>
+        ) : photographerUid ? (
+          <PhotographerProfileView
+            profile={summarizePhotographerProfile(allWallpapers, photographerUid)}
+            favoriteIds={favoriteIds}
+            onBackToGallery={() => {
+              setPhotographerUid(null);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenDetail={handleOpenDetailOrStatus}
+            onToggleFavorite={handleToggleFavoriteSync}
+            onTrackDownload={handleTrackDownload}
+          />
         ) : (
           <>
             <HeroMasthead
@@ -834,6 +864,12 @@ function FreeWallsApp() {
               onToggleFavorite={handleToggleFavoriteSync}
               onTrackDownload={handleTrackDownload}
               onDeleteFailed={handleDeleteFailedSync}
+              onSelectPhotographer={(uid) => {
+                setLegalDoc(null);
+                setSelectedWallpaperId(null);
+                setPhotographerUid(uid);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
               onClearFilters={clearFilters}
               onOpenUpload={handleOpenUpload}
               onSwitchToExplore={handleSwitchToExplore}
@@ -952,6 +988,11 @@ function FreeWallsApp() {
             onSelectTag={(tag) =>
               setFilters((prev) => ({ ...prev, tab: 'explore', selectedTag: tag }))
             }
+            onSelectPhotographer={(uid) => {
+              setLegalDoc(null);
+              setPhotographerUid(uid);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onSelectQuery={(queryText) =>
               setFilters({
                 ...DEFAULT_FILTERS,

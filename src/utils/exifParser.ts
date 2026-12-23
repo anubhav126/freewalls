@@ -8,6 +8,11 @@ const TAG_FNUMBER = 0x829d;
 const TAG_ISO_SPEED = 0x8827;
 const TAG_FOCAL_LENGTH = 0x920a;
 const TAG_LENS_MODEL = 0xa434;
+export const TAG_FOCAL_LENGTH_35MM = 0xa405;
+
+export interface ParsedExifMetadataWith35mm extends ParsedExifMetadata {
+  focalLength35mm?: string | null;
+}
 
 const PHONE_KEYWORDS = [
   'iphone',
@@ -58,7 +63,7 @@ const CAMERA_KEYWORDS = [
   'dji',
 ];
 
-const EMPTY_EXIF: ParsedExifMetadata = {
+const EMPTY_EXIF: ParsedExifMetadataWith35mm = {
   make: null,
   model: null,
   deviceModel: null,
@@ -67,6 +72,7 @@ const EMPTY_EXIF: ParsedExifMetadata = {
   iso: null,
   aperture: null,
   focalLength: null,
+  focalLength35mm: null,
   lensModel: null,
   foundAny: false,
 };
@@ -144,6 +150,15 @@ export function formatFocalLength(numerator: number, denominator: number): strin
   return `${mm}mm`;
 }
 
+export function formatFocalLength35mm(value: number): string | null {
+  if (!Number.isFinite(value) || value <= 0 || value > 2000) {
+    return null;
+  }
+  const mm = Math.round(value);
+  if (mm <= 0 || mm > 2000) return null;
+  return `${mm}mm`;
+}
+
 export function formatIso(value: number): string | null {
   if (!Number.isFinite(value) || value <= 0) return null;
   return `ISO ${Math.round(value)}`;
@@ -194,7 +209,7 @@ function getValueOffset(
   return absOffset;
 }
 
-function parseTiffExifBlock(view: DataView, tiffStart: number): ParsedExifMetadata {
+function parseTiffExifBlock(view: DataView, tiffStart: number): ParsedExifMetadataWith35mm {
   if (tiffStart + 8 > view.byteLength) return { ...EMPTY_EXIF };
 
   const byteOrder = view.getUint16(tiffStart, false);
@@ -248,6 +263,7 @@ function parseTiffExifBlock(view: DataView, tiffStart: number): ParsedExifMetada
   let aperture: string | null = null;
   let iso: string | null = null;
   let focalLength: string | null = null;
+  let focalLength35mm: string | null = null;
   let lensModel: string | null = null;
 
   if (exifIfdOffset !== null && exifIfdOffset + 2 <= view.byteLength) {
@@ -296,13 +312,27 @@ function parseTiffExifBlock(view: DataView, tiffStart: number): ParsedExifMetada
       } else if (tag === TAG_LENS_MODEL && type === 2 && count > 0) {
         const valOff = getValueOffset(view, entryOffset, tiffStart, count, littleEndian);
         if (valOff !== null) lensModel = readAscii(view, valOff, count) || null;
+      } else if (tag === TAG_FOCAL_LENGTH_35MM && (type === 3 || type === 4) && count >= 1) {
+        if (type === 3) {
+          const valOff = getValueOffset(view, entryOffset, tiffStart, count * 2, littleEndian);
+          if (valOff !== null) {
+            focalLength35mm = formatFocalLength35mm(view.getUint16(valOff, littleEndian));
+          }
+        } else {
+          const valOff = getValueOffset(view, entryOffset, tiffStart, count * 4, littleEndian);
+          if (valOff !== null) {
+            focalLength35mm = formatFocalLength35mm(view.getUint32(valOff, littleEndian));
+          }
+        }
       }
     }
   }
 
   const deviceModel = formatDeviceName(make, model);
   const deviceType = inferDeviceTypeFromExif(make, model);
-  const foundAny = Boolean(deviceModel || shutterSpeed || iso || aperture || focalLength);
+  const foundAny = Boolean(
+    deviceModel || shutterSpeed || iso || aperture || focalLength || focalLength35mm,
+  );
 
   return {
     make,
@@ -313,6 +343,7 @@ function parseTiffExifBlock(view: DataView, tiffStart: number): ParsedExifMetada
     iso,
     aperture,
     focalLength,
+    focalLength35mm,
     lensModel,
     foundAny,
   };
@@ -407,7 +438,7 @@ function findTiffOffsetInWebp(view: DataView): number | null {
   return null;
 }
 
-export function parseExifFromBuffer(buffer: ArrayBuffer): ParsedExifMetadata {
+export function parseExifFromBuffer(buffer: ArrayBuffer): ParsedExifMetadataWith35mm {
   if (!buffer || buffer.byteLength < 12) {
     return { ...EMPTY_EXIF };
   }
@@ -425,7 +456,15 @@ export function parseExifFromBuffer(buffer: ArrayBuffer): ParsedExifMetadata {
   return parseTiffExifBlock(view, tiffOffset);
 }
 
-export async function parseExifFromFile(file: File): Promise<ParsedExifMetadata> {
+/**
+ * Extracts only the verified 35mm-equivalent focal length (EXIF tag 0xA405)
+ * from a JPEG, PNG, or WebP buffer without estimating or guessing.
+ */
+export function extractExifFocalLength35mm(buffer: ArrayBuffer): string | null {
+  return parseExifFromBuffer(buffer).focalLength35mm ?? null;
+}
+
+export async function parseExifFromFile(file: File): Promise<ParsedExifMetadataWith35mm> {
   // Only need up to the first 512 KB for EXIF headers (fast even on 25 MB RAW/JPEG files)
   const sliceSize = Math.min(file.size, 512 * 1024);
   const buffer = await file.slice(0, sliceSize).arrayBuffer();

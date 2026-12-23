@@ -1,20 +1,20 @@
-# Free Walls · Phase 2 Plan — Eight Roadmap Features (`R1` – `R8`)
+# Free Walls · Phase 2 Plan — Seven Roadmap Features (`R1`–`R3`, `R5`–`R8`)
 
-Execute **Phase 2** only after [Phase 1](./phase-1-audit-fixes.md) passes all checks, Judge scoring, and Human Review Gate sign-off (`P1_SHA`). Branch a clean Phase 2 integration worktree from `P1_SHA` (leaving original checkout and `P1_SHA` untouched), query `memory_store.mjs` for Phase 1 lessons, balance **8 disjoint shards** with `shard_planner.mjs --workers 8`, and run Phase 2 via `dev-orchestrator`.
+Execute **Phase 2** on top of [Phase 1](./phase-1-audit-fixes.md) (`P1_SHA` = `276d5dc`). Branch cleanly from `P1_SHA` (currently **`hotfix`**), query `memory_store.mjs` for lessons (`M-0001`–`M-0011`), balance disjoint shards, and run Phase 2 via `dev-orchestrator`.
 
 > [!NOTE]
-> **R4 Reconciliation:** Keeping landing/editorial overview pages free of lock/home marketing clutter, **R4** implements reversible phone lock-screen & desktop preview overlays **strictly inside an opt-in viewer stage preview toggle** (`Original` default), never altering downloaded files or counting as downloads.
+> **`R4` Removed:** Per user direction (`2026-12-23`), **R4** (Lock-screen & desktop previews) has been removed from Phase 2 scope, leaving **7 roadmap features** (`R1`, `R2`, `R3`, `R5`, `R6`, `R7`, `R8`).
 
-## Live Phase 2 Ticket Checklist (`0 / 8 Done` — Blocked on Phase 1 `P1_SHA`)
+## Live Phase 2 Ticket Checklist (`3 / 7 Done`)
 
-- [ ] **R1** — Shareable photographer profiles & unified credit links
-- [ ] **R2** — Richer verified EXIF details (raw focal length, 35mm equiv only when verified, orientation-correct ratio)
+- [x] **R1** — Shareable photographer profiles (`/photographer/:uid`) & unified credit link (`PhotographerLink.tsx`, `PhotographerProfileView.tsx`, `photographerProfile.ts`, `r1PhotographerProfile.test.ts`) — `hotfix` (pending commit)
+- [x] **R2** — Richer verified EXIF details (raw focal length, EXIF `0xa405` / verified 35mm equiv only, format, orientation-correct ratio; `exifParser.ts`, `exifDetails.ts`, `r2ExifDetails.test.ts`) — `hotfix` (pending commit)
 - [ ] **R3** — File details at download across Original, JPEG, and `R5` crop
-- [ ] **R4** — Opt-in reversible Lock-Screen & Desktop preview toggle inside detail stage
+- [~] **R4** — *Removed from Phase 2 per user request*
 - [ ] **R5** — Opt-in locked-ratio crop & sanitized resize export (`9:19.5`, `16:9`, `16:10`, `21:9`)
 - [ ] **R6** — Deterministic palette extraction & accessible color/tone filters
 - [ ] **R7** — Bounded related-photographs selector preserving gallery filter/scroll/focus
-- [ ] **R8** — Full publication check & recovery lifecycle (`processing`/`ready`/`failed`) + backward compatibility
+- [x] **R8** — Public catalog eligibility, legacy compatibility & owner-checked recovery lifecycle (`wallpaperEligibility.ts`, `api/_lib/publicWallpapers.ts`, `wallpaperFilters.ts`, `r8PublicationLifecycle.test.ts`) — `hotfix` (pending commit)
 
 *(Rule in [`AGENTS.md`](../../AGENTS.md): Update these checkboxes with branch, SHA, and test counts before running `verify_gate.mjs stamp`.)*
 
@@ -26,7 +26,7 @@ Execute **Phase 2** only after [Phase 1](./phase-1-audit-fixes.md) passes all ch
 | :--- | :--- |
 | **Public Catalog Eligibility** | `R8` defines one backward-compatible helper (`ready`/legacy valid vs `processing`/`failed`/private); `R1`, `R6`, `R7` consume it; Coordinator enforces it in public feeds, `/wallpaper/:id`, SSR `api/render.ts`, `api/sitemap.ts`, and search. |
 | **Photo Metadata & Exports** | `R2` supplies normalized EXIF/35mm equivalent facts; `R5` exposes locked aspect-ratio crop geometry & exported file details; `R3` consumes actual variant sizes/formats wired to the single download handler. |
-| **Detail Viewer Composition** | `R4` (device overlays), `R5` (crop & export UI), `R7` (related photos), and `R3` (download variant details) stay modular; Coordinator composes tabs/panels, focus order, and navigation once in `WallpaperDetailModal`. |
+| **Detail Viewer Composition** | `R5` (crop & export UI), `R7` (related photos), and `R3` (download variant details) stay modular; Coordinator composes tabs/panels, focus order, and navigation once in `WallpaperDetailModal`. |
 | **Upload Processing Pipeline** | `R8` owns `processing`/`ready`/`failed` state + idempotent owner retry; `R6` owns dominant palette extraction; Coordinator wires both so palette failure **never** hides or blocks publishing a valid photo. |
 
 ---
@@ -36,7 +36,6 @@ Execute **Phase 2** only after [Phase 1](./phase-1-audit-fixes.md) passes all ch
 - **`R1` · Photographer profiles:** Shareable profile route using stable public identity, unified credit link component on both cards and viewer reaching the same reloadable URL, eligible public grid, camera gear summary, and total public downloads (excluding unpublished records); test duplicate names, missing gear, zero uploads, unknown profiles, and Back restoration.
 - **`R2` · Richer EXIF details:** Display file format, orientation-correct aspect ratio, raw focal length, and 35mm equivalent **only** from verified EXIF metadata or known sensor data (omit unknown equivalents cleanly; never display estimates as measured; keep location private); test rotated portrait, landscape, known equivalent, and corrupt/empty EXIF.
 - **`R3` · File details at download:** Reuse FW-05's single accessible download button to inspect dimensions, format, and size across Selected Original, optional JPEG, and `R5` crop export—explicitly distinguishing exact bytes vs. estimates; test single count per download, zero on previews/switches, keyboard access, and `390×844` visibility.
-- **`R4` · Lock-screen and desktop previews:** Opt-in reversible preview toggle strictly inside the viewer stage (`Original` | `Phone Lock Screen` sample clock overlay | `Desktop` dock/taskbar overlay) consuming `R5` crop geometry cleanly when active, with keyboard switching, light/dark contrast, portrait/landscape handling, unobstructed original default, and zero effect on downloads/counts.
 - **`R5` · Crop and resize downloads:** Opt-in crop preview & sanitized export for `9:19.5`, `16:9`, `16:10`, and `21:9` respecting orientation, locked aspect ratios, repositioning, bounded canvas/RAM usage, privacy-stripped filename, uncropped original default, Reset with zero download side effects, plus portrait/landscape, rotated source, small source, and failed export tests.
 - **`R6` · Palette extraction and color filters:** Deterministic dominant-color extraction during upload stored cleanly with tone filters (`dark`, `warm`, `pastel`, etc.), accessible keyboard-navigable color swatches + labels, non-blocking upload fallback on extraction error, and an idempotent dry-run backfill script (disposable data only); test missing palettes, combined search/orientation, reset, zero matches, reload, and Back.
 - **`R7` · Related photographs:** Bounded deterministic selector via shared tags or same photographer excluding current ID and unpublished records, omitted cleanly when empty, restoring original filtered result set/focus/scroll when navigating and avoiding recursive modal stack leaks; test ties, duplicates, unpublished items, and items outside current filter.

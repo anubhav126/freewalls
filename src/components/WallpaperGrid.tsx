@@ -29,6 +29,7 @@ interface WallpaperGridProps {
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
   onTrackDownload: (wallpaper: WallpaperItem) => void;
   onDeleteFailed?: (wallpaper: WallpaperItem) => void;
+  onSelectPhotographer?: (uploaderUid: string) => void;
   onClearFilters: () => void;
   onOpenUpload: () => void;
   onSwitchToExplore: () => void;
@@ -44,6 +45,7 @@ export function WallpaperGrid({
   onToggleFavorite,
   onTrackDownload,
   onDeleteFailed,
+  onSelectPhotographer,
   onClearFilters,
   onOpenUpload,
   onSwitchToExplore,
@@ -293,6 +295,7 @@ export function WallpaperGrid({
                     onToggleFavorite={onToggleFavorite}
                     onTrackDownload={onTrackDownload}
                     onDeleteFailed={onDeleteFailed}
+                    onSelectPhotographer={onSelectPhotographer}
                   />
                 ))}
               </div>

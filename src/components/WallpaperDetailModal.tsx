@@ -31,6 +31,8 @@ import type { WallpaperItem } from '../types/wallpaper';
 import { LEGAL_CONTACT_EMAIL } from '../data/legalContent';
 import { useViewerMedia } from '../utils/viewerMedia';
 import { isEditableElement, useAccessibleDialog } from '../utils/modalFocus';
+import { buildRicherExifDetails } from '../utils/exifDetails';
+import { PhotographerLink } from './PhotographerLink';
 import {
   buildDownloadFilename,
   buildDownloadUrl,
@@ -118,6 +120,7 @@ interface WallpaperDetailModalProps {
   onTrackDownload: (wallpaper: WallpaperItem) => void;
   onSelectTag: (tag: string) => void;
   onSelectQuery?: (query: string) => void;
+  onSelectPhotographer?: (uploaderUid: string) => void;
   onDelete: (wallpaper: WallpaperItem) => void;
   onReplacePhoto?: (wallpaper: WallpaperItem, file: File) => void;
 }
@@ -319,6 +322,7 @@ export function WallpaperDetailModal({
   onTrackDownload,
   onSelectTag,
   onSelectQuery,
+  onSelectPhotographer,
   onDelete,
   onReplacePhoto,
 }: WallpaperDetailModalProps) {
@@ -641,6 +645,18 @@ export function WallpaperDetailModal({
   const formattedDate = formatUploadDate(wallpaper.createdAtMs);
   const uploaderLabel = wallpaper.uploaderName.trim() || 'Photographer';
   const zoomPercent = Math.round(zoom * 100);
+  const richerExif = buildRicherExifDetails({
+    imageUrl: wallpaper.imageUrl,
+    width: wallpaper.width,
+    height: wallpaper.height,
+    orientation: wallpaper.orientation,
+    deviceType: wallpaper.deviceType,
+    deviceModel: wallpaper.deviceModel,
+    shutterSpeed: wallpaper.shutterSpeed,
+    iso: wallpaper.iso,
+    aperture: wallpaper.aperture,
+    focalLength: wallpaper.focalLength,
+  });
 
   const handleDownloadJpegCopy = async () => {
     if (!downloadInfo.jpegCopyAvailable || jpegDownloading) return;
@@ -866,22 +882,24 @@ export function WallpaperDetailModal({
                 </span>
               )}
               <div className="min-w-0">
-                {onSelectQuery ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectQuery(uploaderLabel);
-                      onClose();
-                    }}
-                    className="text-sm font-semibold text-zinc-950 dark:text-zinc-100 truncate hover:underline text-left block max-w-full rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                  >
-                    {uploaderLabel}
-                  </button>
-                ) : (
-                  <p className="text-sm font-semibold text-zinc-950 dark:text-zinc-100 truncate">
-                    {uploaderLabel}
-                  </p>
-                )}
+                <PhotographerLink
+                  uploaderUid={wallpaper.uploaderUid}
+                  displayName={uploaderLabel}
+                  onSelectPhotographer={
+                    onSelectPhotographer
+                      ? (uid) => {
+                          onSelectPhotographer(uid);
+                          onClose();
+                        }
+                      : onSelectQuery
+                        ? () => {
+                            onSelectQuery(uploaderLabel);
+                            onClose();
+                          }
+                        : undefined
+                  }
+                  className="text-sm font-semibold text-zinc-950 dark:text-zinc-100 truncate hover:underline text-left block max-w-full rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                />
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
                   Uploaded {formattedDate}
                 </p>
@@ -972,7 +990,11 @@ export function WallpaperDetailModal({
                 <div>
                   <dt className="text-xs text-zinc-500 dark:text-zinc-400">Focal Length</dt>
                   <dd className="font-mono text-xs font-medium text-zinc-900 dark:text-zinc-100 tabular-nums mt-0.5">
-                    {wallpaper.focalLength || 'Not recorded'}
+                    {richerExif.rawFocalLength
+                      ? richerExif.isEquivalentVerified && richerExif.equivalent35mm
+                        ? `${richerExif.rawFocalLength} (${richerExif.equivalent35mm} eq.)`
+                        : richerExif.rawFocalLength
+                      : 'Not recorded'}
                   </dd>
                 </div>
 
@@ -983,6 +1005,7 @@ export function WallpaperDetailModal({
                   </dt>
                   <dd className="font-mono text-xs font-medium text-zinc-900 dark:text-zinc-100 tabular-nums mt-0.5">
                     {formatResolution(wallpaper.width, wallpaper.height)}
+                    {` · ${richerExif.format} · ${richerExif.aspectRatio}`}
                   </dd>
                 </div>
 

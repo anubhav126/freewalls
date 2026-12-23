@@ -16,7 +16,7 @@ Central index for all architecture guides, audits, engineering rules, handoffs, 
 | Phase | Document | Scope | Execution Status |
 | :--- | :--- | :--- | :--- |
 | **Phase 1** | [`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md) | Fix 19 web/media/accessibility/discovery/SEO audit issues (`FW-01` – `FW-19`) | **19/19 Implemented (`FW-01`–`FW-19` on `phase-1/audit-fixes`; pending final commit / `P1_SHA`)** |
-| **Phase 2** | [`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md) | Implement 8 roadmap features (`R1` – `R8`: profiles, EXIF, download details, reversible preview toggle, crops, color filters, related photos, publication lifecycle) | **Pending (`0/8`; blocked on Phase 1 `P1_SHA`)** |
+| **Phase 2** | [`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md) | Implement 7 roadmap features (`R1`–`R3`, `R5`–`R8`: profiles, EXIF, download details, crops, color filters, related photos, publication lifecycle; `R4` removed) | **In Progress on `hotfix` (`3/7` Done: `R1`, `R2`, `R8`; `4` Queued: `R3`, `R5`, `R6`, `R7`)** |
 | **Phase 3** | [`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md) | De-vibe-code UI/UX, copy, leftover starter branding/assets, and oversized monoliths (`VC-01` – `VC-10`) | **Pending (`0/10`; blocked on Phase 2 `P2_SHA`)** |
 
 ## Architecture, Handoff & Audits

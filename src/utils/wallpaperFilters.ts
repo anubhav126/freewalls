@@ -3,6 +3,7 @@ import type {
   WallpaperFilterState,
   WallpaperItem,
 } from '../types/wallpaper';
+import { isWallpaperPubliclyEligible } from './wallpaperEligibility';
 
 export function normalizeTag(raw: string): string {
   return raw
@@ -127,6 +128,10 @@ export function filterWallpapers(
   const queryTokens = query ? query.split(/\s+/).filter(Boolean) : [];
 
   const filtered = wallpapers.filter((item) => {
+    if (state.tab !== 'uploads' && !isWallpaperPubliclyEligible(item)) {
+      return false;
+    }
+
     if (state.tab === 'favorites' && !favoriteIds.has(item.id)) {
       return false;
     }

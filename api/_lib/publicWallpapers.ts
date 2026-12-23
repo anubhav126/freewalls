@@ -1,3 +1,7 @@
+import {
+  isWallpaperPubliclyEligible,
+  type PublicationState,
+} from '../../src/utils/wallpaperEligibility.js';
 import { isBrowserRenderablePreviewUrl } from '../../src/utils/wallpaperUrls.js';
 
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0290408139';
@@ -25,7 +29,7 @@ export interface SeoWallpaper {
   imageUrl: string;
   thumbnailUrl?: string;
   previewUrl?: string;
-  status?: 'processing' | 'published' | 'failed';
+  status?: PublicationState;
   width: number;
   height: number;
   fileSizeBytes: number;
@@ -104,16 +108,32 @@ function parseDoc(doc: FirestoreDocument): SeoWallpaper | null {
 
   const visibility = readString(fields, 'visibility') === 'private' ? 'private' : 'public';
   const rawStatus = readString(fields, 'status');
-  const status =
-    rawStatus === 'processing' || rawStatus === 'failed' || rawStatus === 'published'
+  const status: PublicationState | undefined =
+    rawStatus === 'processing' ||
+    rawStatus === 'ready' ||
+    rawStatus === 'published' ||
+    rawStatus === 'failed'
       ? rawStatus
       : undefined;
 
-  if (visibility !== 'public' || status === 'processing' || status === 'failed') {
+  if (rawStatus && !status) {
     return null;
   }
 
   const rawThumb = readString(fields, 'thumbnailUrl');
+  const rawPreview = readString(fields, 'previewUrl');
+
+  if (
+    !isWallpaperPubliclyEligible({
+      visibility,
+      status,
+      imageUrl,
+      thumbnailUrl: rawThumb || undefined,
+      previewUrl: rawPreview || undefined,
+    })
+  ) {
+    return null;
+  }
   const rawOrientation = readString(fields, 'orientation');
   const orientation =
     rawOrientation === 'portrait' || rawOrientation === 'square' ? rawOrientation : 'landscape';
@@ -143,7 +163,7 @@ function parseDoc(doc: FirestoreDocument): SeoWallpaper | null {
     tags: readTags(fields),
     imageUrl,
     thumbnailUrl: rawThumb || undefined,
-    previewUrl: readString(fields, 'previewUrl') || undefined,
+    previewUrl: rawPreview || undefined,
     status,
     width: readNumber(fields, 'width', 1920),
     height: readNumber(fields, 'height', 1080),

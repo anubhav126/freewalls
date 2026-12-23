@@ -7,6 +7,7 @@ import {
 } from '../data/seoContent';
 import { getWallpaperPreviewUrl } from '../lib/firebase';
 import type { WallpaperFilterState, WallpaperItem } from '../types/wallpaper';
+import { buildPhotographerProfilePath, parsePhotographerRouteUid } from './photographerProfile';
 import { getResolutionTier, normalizeTag } from './wallpaperFilters';
 
 export interface ParsedRouteState {
@@ -15,6 +16,7 @@ export interface ParsedRouteState {
   searchQuery: string;
   wallpaperId: string | null;
   legalDoc: LegalDocKind | null;
+  photographerUid?: string | null;
 }
 
 export function parseLocationToRouteState(pathname: string, search: string): ParsedRouteState {
@@ -96,21 +98,36 @@ export function parseLocationToRouteState(pathname: string, search: string): Par
     };
   }
 
+  const photographerUid = parsePhotographerRouteUid(cleanPath);
+  if (photographerUid) {
+    return {
+      orientation: 'all',
+      selectedTag: null,
+      searchQuery: '',
+      wallpaperId: null,
+      legalDoc: null,
+      photographerUid,
+    };
+  }
+
   return {
     orientation: 'all',
     selectedTag: null,
     searchQuery: querySearch,
     wallpaperId: legacyWallpaperId,
     legalDoc: null,
+    photographerUid: null,
   };
 }
 
 export function buildFilterPath(
   filters: Pick<WallpaperFilterState, 'tab' | 'orientation' | 'selectedTag'>,
   legalDoc?: LegalDocKind | null,
+  photographerUid?: string | null,
 ): string {
   if (legalDoc === 'privacy') return '/privacy';
   if (legalDoc === 'terms') return '/terms';
+  if (photographerUid) return buildPhotographerProfilePath(photographerUid);
   if (filters.tab !== 'explore') return '/';
   if (filters.selectedTag) {
     return `/tag/${encodeURIComponent(filters.selectedTag)}`;
@@ -124,9 +141,10 @@ export function buildSearchRouteUrl(params: {
   filters: Pick<WallpaperFilterState, 'tab' | 'orientation' | 'selectedTag' | 'searchQuery'>;
   legalDoc?: LegalDocKind | null;
   selectedWallpaperId?: string | null;
+  photographerUid?: string | null;
   currentSearch?: string;
 }): string {
-  const { filters, legalDoc, selectedWallpaperId, currentSearch } = params;
+  const { filters, legalDoc, selectedWallpaperId, photographerUid, currentSearch } = params;
 
   if (legalDoc === 'privacy') return '/privacy';
   if (legalDoc === 'terms') return '/terms';
@@ -136,7 +154,11 @@ export function buildSearchRouteUrl(params: {
     return `/wallpaper/${encodeURIComponent(trimmedWallpaperId)}`;
   }
 
-  const basePath = buildFilterPath(filters, legalDoc);
+  if (photographerUid?.trim()) {
+    return buildPhotographerProfilePath(photographerUid);
+  }
+
+  const basePath = buildFilterPath(filters, legalDoc, photographerUid);
   const searchParams = new URLSearchParams(currentSearch ?? '');
   searchParams.delete('w');
   searchParams.delete('q');
