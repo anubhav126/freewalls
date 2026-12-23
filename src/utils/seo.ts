@@ -7,13 +7,22 @@ import {
 } from '../data/seoContent';
 import { getWallpaperPreviewUrl } from '../lib/firebase';
 import type { WallpaperFilterState, WallpaperItem } from '../types/wallpaper';
+import { COLOR_TONES, type ColorToneFilter } from './paletteExtraction';
 import { buildPhotographerProfilePath, parsePhotographerRouteUid } from './photographerProfile';
 import { getResolutionTier, normalizeTag } from './wallpaperFilters';
+
+const VALID_COLOR_TONE_SET = new Set<string>(COLOR_TONES);
+
+function parseColorToneParam(raw: string | null): ColorToneFilter {
+  const normalized = raw?.trim().toLowerCase() ?? '';
+  return VALID_COLOR_TONE_SET.has(normalized) ? (normalized as ColorToneFilter) : 'all';
+}
 
 export interface ParsedRouteState {
   orientation: 'all' | 'landscape' | 'portrait';
   selectedTag: string | null;
   searchQuery: string;
+  colorTone?: ColorToneFilter;
   wallpaperId: string | null;
   legalDoc: LegalDocKind | null;
   photographerUid?: string | null;
@@ -23,6 +32,7 @@ export function parseLocationToRouteState(pathname: string, search: string): Par
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(search);
   const querySearch = params.get('q')?.trim() || '';
+  const colorTone = parseColorToneParam(params.get('color'));
   const legacyWallpaperId = params.get('w')?.trim() || null;
 
   if (cleanPath === '/privacy') {
@@ -49,6 +59,7 @@ export function parseLocationToRouteState(pathname: string, search: string): Par
       orientation: 'landscape',
       selectedTag: null,
       searchQuery: querySearch,
+      colorTone,
       wallpaperId: null,
       legalDoc: null,
     };
@@ -58,6 +69,7 @@ export function parseLocationToRouteState(pathname: string, search: string): Par
       orientation: 'portrait',
       selectedTag: null,
       searchQuery: querySearch,
+      colorTone,
       wallpaperId: null,
       legalDoc: null,
     };
@@ -76,6 +88,7 @@ export function parseLocationToRouteState(pathname: string, search: string): Par
       orientation: 'all',
       selectedTag: normalized || null,
       searchQuery: querySearch,
+      colorTone,
       wallpaperId: null,
       legalDoc: null,
     };
@@ -114,6 +127,7 @@ export function parseLocationToRouteState(pathname: string, search: string): Par
     orientation: 'all',
     selectedTag: null,
     searchQuery: querySearch,
+    colorTone,
     wallpaperId: legacyWallpaperId,
     legalDoc: null,
     photographerUid: null,
@@ -138,7 +152,7 @@ export function buildFilterPath(
 }
 
 export function buildSearchRouteUrl(params: {
-  filters: Pick<WallpaperFilterState, 'tab' | 'orientation' | 'selectedTag' | 'searchQuery'>;
+  filters: Pick<WallpaperFilterState, 'tab' | 'orientation' | 'selectedTag' | 'searchQuery' | 'colorTone'>;
   legalDoc?: LegalDocKind | null;
   selectedWallpaperId?: string | null;
   photographerUid?: string | null;
@@ -162,10 +176,14 @@ export function buildSearchRouteUrl(params: {
   const searchParams = new URLSearchParams(currentSearch ?? '');
   searchParams.delete('w');
   searchParams.delete('q');
+  searchParams.delete('color');
 
   const trimmedQuery = filters.searchQuery.trim();
   if (filters.tab === 'explore' && trimmedQuery) {
     searchParams.set('q', trimmedQuery);
+  }
+  if (filters.tab === 'explore' && filters.colorTone && filters.colorTone !== 'all') {
+    searchParams.set('color', filters.colorTone);
   }
 
   const qs = searchParams.toString();

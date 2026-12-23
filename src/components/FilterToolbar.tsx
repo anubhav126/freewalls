@@ -22,6 +22,7 @@ import type {
 } from '../types/wallpaper';
 import { formatFileSize } from '../utils/wallpaperFilters';
 import { isEditableElement, useAccessibleDialog } from '../utils/modalFocus';
+import { ColorToneFilter } from './ColorToneFilter';
 
 interface FilterToolbarProps {
   filters: WallpaperFilterState;
@@ -372,6 +373,7 @@ export function FilterToolbar({
   const hasActiveFilters =
     filters.searchQuery.trim().length > 0 ||
     filters.selectedTag !== null ||
+    Boolean(filters.colorTone && filters.colorTone !== 'all') ||
     hasSheetFilters;
 
   const showSummaryResetAll =
@@ -777,6 +779,13 @@ export function FilterToolbar({
                 </button>
               )}
             </div>
+          )}
+
+          {filters.tab === 'explore' && (
+            <ColorToneFilter
+              value={filters.colorTone ?? 'all'}
+              onChange={(colorTone) => onChangeFilters({ colorTone })}
+            />
           )}
         </>
       )}

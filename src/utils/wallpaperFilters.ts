@@ -4,6 +4,7 @@ import type {
   WallpaperItem,
 } from '../types/wallpaper';
 import { isWallpaperPubliclyEligible } from './wallpaperEligibility';
+import { matchesColorToneFilter } from './paletteExtraction';
 
 export function normalizeTag(raw: string): string {
   return raw
@@ -161,6 +162,12 @@ export function filterWallpapers(
       const normalizedSelected = normalizeTag(state.selectedTag);
       const hasTag = item.tags.some((t) => normalizeTag(t) === normalizedSelected);
       if (!hasTag) return false;
+    }
+
+    if (state.colorTone && state.colorTone !== 'all') {
+      if (!matchesColorToneFilter(item, state.colorTone)) {
+        return false;
+      }
     }
 
     if (queryTokens.length > 0) {

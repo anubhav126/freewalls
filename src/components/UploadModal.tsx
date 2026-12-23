@@ -29,6 +29,10 @@ import {
   parseExifFromFile,
 } from '../utils/exifParser';
 import {
+  extractPaletteFromImageUrl,
+  type ExtractedPalette,
+} from '../utils/paletteExtraction';
+import {
   deriveOrientation,
   formatFileSize,
   normalizeTag,
@@ -667,8 +671,27 @@ export function UploadModal({
 
       setUploadStage('processing');
 
+      let paletteFields: Partial<ExtractedPalette> = {};
+      try {
+        const paletteSourceUrl =
+          uploaded.thumbnailUrl || uploaded.previewUrl || uploaded.imageUrl;
+        const extractedPalette = paletteSourceUrl
+          ? await extractPaletteFromImageUrl(paletteSourceUrl)
+          : null;
+        if (extractedPalette) {
+          paletteFields = {
+            dominantColors: extractedPalette.dominantColors,
+            tones: extractedPalette.tones,
+            primaryColor: extractedPalette.primaryColor,
+          };
+        }
+      } catch {
+        // Palette extraction is non-blocking; continue publishing without palette metadata
+      }
+
       const created = await finalizePublishedWallpaperRecord(processingId, user, {
         ...basePayload,
+        ...paletteFields,
         imageUrl: uploaded.imageUrl,
         thumbnailUrl: uploaded.thumbnailUrl,
         previewUrl: uploaded.previewUrl,

@@ -101,6 +101,9 @@ service cloud.firestore {
         'visibility',
         'favoritesCount',
         'downloadsCount',
+        'dominantColors',
+        'tones',
+        'primaryColor',
         'createdAt',
         'updatedAt'
       ])
@@ -122,6 +125,9 @@ service cloud.firestore {
       && (!('previewUrl' in data) || isSafeOptionalThumbnailUrl(data.previewUrl))
       && (!('status' in data) || data.status in ['processing', 'published', 'failed'])
       && (!('processingError' in data) || (data.processingError is string && data.processingError.size() <= 200))
+      && (!('primaryColor' in data) || (data.primaryColor is string && data.primaryColor.matches('^#[0-9a-fA-F]{6}$')))
+      && (!('tones' in data) || (data.tones is list && data.tones.size() <= 8))
+      && (!('dominantColors' in data) || (data.dominantColors is list && data.dominantColors.size() <= 5))
       && data.visibility in ['public', 'private']
       && (data.visibility == 'private' || !('status' in data) || data.status == 'published')
       && (
@@ -213,6 +219,9 @@ service cloud.firestore {
               'visibility',
               'status',
               'processingError',
+              'dominantColors',
+              'tones',
+              'primaryColor',
               'updatedAt'
             ])
           )

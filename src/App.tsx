@@ -39,6 +39,7 @@ import { EditorialSection } from './components/EditorialSection';
 import { BackToTopButton, SkipToGalleryLink } from './components/FooterBackToTop';
 import { PhotographerProfileView } from './components/PhotographerProfileView';
 import { summarizePhotographerProfile } from './utils/photographerProfile';
+import { selectRelatedWallpapers } from './utils/relatedWallpapers';
 import { syncThemeColorMeta } from './utils/themeColor';
 import { CANONICAL_ORIGIN } from './data/seoContent';
 import type { LegalDocKind } from './data/legalContent';
@@ -63,6 +64,7 @@ const DEFAULT_FILTERS: WallpaperFilterState = {
   deviceType: 'all',
   orientation: 'all',
   selectedTag: null,
+  colorTone: 'all',
   tab: 'explore',
   sortBy: 'newest',
 };
@@ -138,6 +140,7 @@ function readInitialRouteState(): {
       orientation: parsed.orientation,
       selectedTag: parsed.selectedTag,
       searchQuery: parsed.searchQuery,
+      colorTone: parsed.colorTone ?? 'all',
     },
     wallpaperId: parsed.wallpaperId,
     legalDoc: parsed.legalDoc,
@@ -384,6 +387,11 @@ function FreeWallsApp() {
     [allWallpapers, ownWallpapers, selectedWallpaperId],
   );
 
+  const relatedWallpapers = useMemo(
+    () => selectRelatedWallpapers(allWallpapers, selectedWallpaper),
+    [allWallpapers, selectedWallpaper],
+  );
+
   const selectedIndex = useMemo(
     () =>
       selectedWallpaperId
@@ -408,6 +416,7 @@ function FreeWallsApp() {
         orientation: parsed.orientation,
         selectedTag: parsed.selectedTag,
         searchQuery: parsed.searchQuery,
+        colorTone: parsed.colorTone ?? 'all',
       }));
     };
     window.addEventListener('popstate', handlePopState);
@@ -993,6 +1002,8 @@ function FreeWallsApp() {
               setPhotographerUid(uid);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
+            relatedWallpapers={relatedWallpapers}
+            onSelectRelated={(item) => setSelectedWallpaperId(item.id)}
             onSelectQuery={(queryText) =>
               setFilters({
                 ...DEFAULT_FILTERS,

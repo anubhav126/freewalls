@@ -1,4 +1,19 @@
 export type DeviceType = 'camera' | 'phone';
+export type ColorToneFilter =
+  | 'all'
+  | 'dark'
+  | 'light'
+  | 'warm'
+  | 'cool'
+  | 'vibrant'
+  | 'pastel'
+  | 'monochrome';
+
+export interface WallpaperPaletteSwatch {
+  hex: string;
+  label: string;
+  ratio: number;
+}
 
 export type Orientation = 'landscape' | 'portrait' | 'square';
 export type WallpaperStatus = 'processing' | 'published' | 'failed';
@@ -49,6 +64,9 @@ export interface WallpaperItem {
   downloadsCount: number;
   createdAtMs: number;
   source: 'firestore' | 'curated';
+  dominantColors?: WallpaperPaletteSwatch[];
+  tones?: string[];
+  primaryColor?: string;
 }
 
 export interface WallpaperFilterState {
@@ -56,6 +74,7 @@ export interface WallpaperFilterState {
   deviceType: 'all' | DeviceType;
   orientation: 'all' | 'landscape' | 'portrait';
   selectedTag: string | null;
+  colorTone?: ColorToneFilter;
   tab: GalleryTab;
   sortBy: SortOption;
 }

@@ -2,6 +2,11 @@ import {
   isWallpaperPubliclyEligible,
   type PublicationState,
 } from '../../src/utils/wallpaperEligibility.js';
+import {
+  COLOR_TONES,
+  type ColorTone,
+  type PaletteSwatch,
+} from '../../src/utils/paletteExtraction.js';
 import { isBrowserRenderablePreviewUrl } from '../../src/utils/wallpaperUrls.js';
 
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0290408139';
@@ -37,6 +42,9 @@ export interface SeoWallpaper {
   visibility: 'public' | 'private';
   favoritesCount: number;
   downloadsCount: number;
+  dominantColors?: PaletteSwatch[];
+  tones?: ColorTone[];
+  primaryColor?: string;
   createdAtMs: number;
   updatedAtIso?: string;
   source: 'firestore';
@@ -48,6 +56,7 @@ interface FirestoreFieldValue {
   doubleValue?: number;
   timestampValue?: string;
   arrayValue?: { values?: FirestoreFieldValue[] };
+  mapValue?: { fields?: Record<string, FirestoreFieldValue> };
 }
 
 interface FirestoreDocument {
@@ -92,6 +101,45 @@ function readTags(fields: Record<string, FirestoreFieldValue>): string[] {
   return values
     .map((v) => (typeof v?.stringValue === 'string' ? v.stringValue.trim() : ''))
     .filter(Boolean);
+}
+
+const VALID_COLOR_TONES = new Set<string>(COLOR_TONES.filter((t) => t !== 'all'));
+
+function readPaletteFields(fields: Record<string, FirestoreFieldValue>): {
+  dominantColors?: PaletteSwatch[];
+  tones?: ColorTone[];
+  primaryColor?: string;
+} {
+  const rawPrimary = readString(fields, 'primaryColor');
+  const primaryColor = /^#[0-9a-fA-F]{6}$/.test(rawPrimary) ? rawPrimary.toUpperCase() : undefined;
+
+  const rawToneValues = fields.tones?.arrayValue?.values;
+  const tones = Array.isArray(rawToneValues)
+    ? rawToneValues
+        .map((v) => (typeof v?.stringValue === 'string' ? v.stringValue.trim().toLowerCase() : ''))
+        .filter((t): t is ColorTone => VALID_COLOR_TONES.has(t))
+    : undefined;
+
+  const rawSwatches = fields.dominantColors?.arrayValue?.values;
+  const dominantColors = Array.isArray(rawSwatches)
+    ? rawSwatches
+        .map((entry) => {
+          const swatchFields = entry?.mapValue?.fields;
+          if (!swatchFields) return null;
+          const hex = readString(swatchFields, 'hex');
+          const label = readString(swatchFields, 'label');
+          const ratio = readNumber(swatchFields, 'ratio', 0);
+          if (!/^#[0-9a-fA-F]{6}$/.test(hex) || !label) return null;
+          return { hex: hex.toUpperCase(), label, ratio };
+        })
+        .filter((s): s is PaletteSwatch => s !== null)
+    : undefined;
+
+  return {
+    ...(dominantColors && dominantColors.length > 0 ? { dominantColors } : {}),
+    ...(tones && tones.length > 0 ? { tones } : {}),
+    ...(primaryColor ? { primaryColor } : {}),
+  };
 }
 
 function parseDoc(doc: FirestoreDocument): SeoWallpaper | null {
@@ -172,6 +220,7 @@ function parseDoc(doc: FirestoreDocument): SeoWallpaper | null {
     visibility,
     favoritesCount: readNumber(fields, 'favoritesCount', 0),
     downloadsCount: readNumber(fields, 'downloadsCount', 0),
+    ...readPaletteFields(fields),
     createdAtMs: readTimestampMs(fields, 'createdAt'),
     updatedAtIso: fields.updatedAt?.timestampValue || doc.updateTime,
     source: 'firestore',

@@ -20,7 +20,7 @@ Use this document when continuing work in a new session or another AI model (Cod
 ## 2. Live Progress Summary
 
 - **Phase 1 ([`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md)):** **`19 / 19` Done (`FW-01`–`FW-19`)** — **`0` Queued** (pending final commit / `P1_SHA` review).
-- **Phase 2 ([`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md)):** **`3 / 7` Done (`R1`, `R2`, `R8` on `hotfix`)**, **`4` Queued (`R3`, `R5`, `R6`, `R7`; `R4` removed)**.
+- **Phase 2 ([`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md)):** **`5 / 7` Done (`R1`, `R2`, `R6`, `R7`, `R8` on `hotfix`)**, **`2` Queued (`R3`, `R5`; `R4` removed)**.
 - **Phase 3 ([`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md)):** **`0 / 10` Pending (`VC-01`–`VC-10`)** — blocked until `P2_SHA` passes.
 
 ### Remaining Phase 1 Queue (`0` Remaining — Ready for Phase 2 `R1`–`R8`)

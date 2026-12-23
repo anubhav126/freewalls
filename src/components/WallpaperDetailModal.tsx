@@ -33,6 +33,7 @@ import { useViewerMedia } from '../utils/viewerMedia';
 import { isEditableElement, useAccessibleDialog } from '../utils/modalFocus';
 import { buildRicherExifDetails } from '../utils/exifDetails';
 import { PhotographerLink } from './PhotographerLink';
+import { RelatedWallpapersSection } from './RelatedWallpapersSection';
 import {
   buildDownloadFilename,
   buildDownloadUrl,
@@ -121,6 +122,8 @@ interface WallpaperDetailModalProps {
   onSelectTag: (tag: string) => void;
   onSelectQuery?: (query: string) => void;
   onSelectPhotographer?: (uploaderUid: string) => void;
+  relatedWallpapers?: WallpaperItem[];
+  onSelectRelated?: (wallpaper: WallpaperItem) => void;
   onDelete: (wallpaper: WallpaperItem) => void;
   onReplacePhoto?: (wallpaper: WallpaperItem, file: File) => void;
 }
@@ -323,6 +326,8 @@ export function WallpaperDetailModal({
   onSelectTag,
   onSelectQuery,
   onSelectPhotographer,
+  relatedWallpapers,
+  onSelectRelated,
   onDelete,
   onReplacePhoto,
 }: WallpaperDetailModalProps) {
@@ -1049,6 +1054,13 @@ export function WallpaperDetailModal({
                   ))}
                 </div>
               </div>
+            )}
+
+            {relatedWallpapers && relatedWallpapers.length > 0 && onSelectRelated && (
+              <RelatedWallpapersSection
+                items={relatedWallpapers}
+                onSelectWallpaper={onSelectRelated}
+              />
             )}
           </div>
 

@@ -91,3 +91,23 @@ test('previewUrl is optional, subject to the same storage restrictions as thumbn
   assert.match(rules, /existing\(\).uploaderUid == request.auth.uid\s*&& incoming\(\).diff\(existing\(\)\).affectedKeys\(\).hasOnly\(\[[^\]]*'previewUrl'/);
   assert.equal((rules.match(/'thumbnailUrl',\s*'previewUrl',/g) ?? []).length, 2);
 });
+
+test('palette fields (dominantColors, tones, primaryColor) are optional in hasAll, allowed in hasOnly, and owner-editable', () => {
+  const hasAllMatch = rules.match(/data\.keys\(\)\.hasAll\(\[([\s\S]*?)\]\)/);
+  assert.ok(hasAllMatch, 'isValidWallpaper must define data.keys().hasAll([...])');
+  for (const field of ['dominantColors', 'tones', 'primaryColor']) {
+    assert.doesNotMatch(
+      hasAllMatch[1],
+      new RegExp(`'${field}'`),
+      `${field} must be optional and not required in data.keys().hasAll([...])`,
+    );
+  }
+  assert.equal(
+    (rules.match(/'dominantColors',\s*'tones',\s*'primaryColor',/g) ?? []).length,
+    2,
+    'palette fields should appear only in data.keys().hasOnly and Action 1 owner affectedKeys().hasOnly',
+  );
+  assert.match(rules, /!\('primaryColor' in data\) \|\| \(data\.primaryColor is string/);
+  assert.match(rules, /!\('tones' in data\) \|\| \(data\.tones is list/);
+  assert.match(rules, /!\('dominantColors' in data\) \|\| \(data\.dominantColors is list/);
+});

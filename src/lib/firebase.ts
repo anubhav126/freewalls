@@ -29,10 +29,63 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { DeviceType, Orientation, WallpaperItem } from '../types/wallpaper';
+import type {
+  DeviceType,
+  Orientation,
+  WallpaperItem,
+  WallpaperPaletteSwatch,
+} from '../types/wallpaper';
+import { COLOR_TONES, type ColorTone } from '../utils/paletteExtraction';
 import { WALLPAPER_CONSTRAINTS } from '../utils/wallpaperValidation';
 import { normalizeTag } from '../utils/wallpaperFilters';
 import { buildCaptureSettingsSummary } from '../utils/exifParser';
+
+const VALID_COLOR_TONE_SET = new Set<string>(COLOR_TONES.filter((t) => t !== 'all'));
+
+function sanitizePaletteFields(raw: {
+  dominantColors?: unknown;
+  tones?: unknown;
+  primaryColor?: unknown;
+}): {
+  dominantColors?: WallpaperPaletteSwatch[];
+  tones?: ColorTone[];
+  primaryColor?: string;
+} {
+  const primaryColor =
+    typeof raw.primaryColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.primaryColor)
+      ? raw.primaryColor.toUpperCase()
+      : undefined;
+
+  const tones = Array.isArray(raw.tones)
+    ? raw.tones
+        .map((t) => (typeof t === 'string' ? t.trim().toLowerCase() : ''))
+        .filter((t): t is ColorTone => VALID_COLOR_TONE_SET.has(t))
+        .slice(0, 8)
+    : undefined;
+
+  const dominantColors = Array.isArray(raw.dominantColors)
+    ? raw.dominantColors
+        .map((entry) => {
+          if (!entry || typeof entry !== 'object') return null;
+          const swatch = entry as Record<string, unknown>;
+          const hex = typeof swatch.hex === 'string' ? swatch.hex : '';
+          const label = typeof swatch.label === 'string' ? swatch.label.trim().slice(0, 40) : '';
+          const ratio = typeof swatch.ratio === 'number' && Number.isFinite(swatch.ratio)
+            ? Math.max(0, Math.min(1, swatch.ratio))
+            : 0;
+          if (!/^#[0-9a-fA-F]{6}$/.test(hex) || !label) return null;
+          return { hex: hex.toUpperCase(), label, ratio };
+        })
+        .filter((s): s is WallpaperPaletteSwatch => s !== null)
+        .slice(0, 5)
+    : undefined;
+
+  return {
+    ...(dominantColors && dominantColors.length > 0 ? { dominantColors } : {}),
+    ...(tones && tones.length > 0 ? { tones } : {}),
+    ...(primaryColor ? { primaryColor } : {}),
+  };
+}
 import { deleteVercelBlobImage } from './blobUpload';
 
 const app = initializeApp(firebaseConfig);
@@ -314,6 +367,7 @@ function docToWallpaper(id: string, data: DocumentData): WallpaperItem | null {
     visibility,
     favoritesCount: typeof data.favoritesCount === 'number' ? data.favoritesCount : 0,
     downloadsCount: typeof data.downloadsCount === 'number' ? data.downloadsCount : 0,
+    ...sanitizePaletteFields(data),
     createdAtMs,
     source: 'firestore',
   };
@@ -416,6 +470,9 @@ export interface CreateWallpaperPayload {
   height: number;
   fileSizeBytes: number;
   orientation: Orientation;
+  dominantColors?: WallpaperPaletteSwatch[];
+  tones?: ColorTone[];
+  primaryColor?: string;
 }
 
 export async function createProcessingWallpaperRecord(
@@ -535,6 +592,8 @@ export async function finalizePublishedWallpaperRecord(
     Math.min(WALLPAPER_CONSTRAINTS.maxFileSizeBytes, Math.round(payload.fileSizeBytes)),
   );
 
+  const sanitizedPalette = sanitizePaletteFields(payload);
+
   try {
     await updateDoc(doc(db, 'wallpapers', wallpaperId), {
       imageUrl: payload.imageUrl.slice(0, 500),
@@ -547,6 +606,7 @@ export async function finalizePublishedWallpaperRecord(
       status: 'published',
       visibility: 'public',
       processingError: '',
+      ...sanitizedPalette,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -579,6 +639,7 @@ export async function finalizePublishedWallpaperRecord(
     visibility: 'public',
     favoritesCount: 0,
     downloadsCount: 0,
+    ...sanitizedPalette,
     createdAtMs: Date.now(),
     source: 'firestore',
   };
