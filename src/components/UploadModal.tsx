@@ -1,14 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
-  Camera,
-  ChevronDown,
-  ChevronUp,
   Loader2,
   LogIn,
   Plus,
   RefreshCw,
-  Smartphone,
   Upload,
   X,
 } from 'lucide-react';
@@ -19,11 +15,8 @@ import type {
   UploadValidationErrors,
   WallpaperItem,
 } from '../types/wallpaper';
-import {
-  SUGGESTED_CAMERA_MODELS,
-  SUGGESTED_PHONE_MODELS,
-  SUGGESTED_TAGS,
-} from '../data/suggestions';
+import { SUGGESTED_TAGS } from '../data/suggestions';
+import { CameraDetailsFields } from './CameraDetailsFields';
 import {
   buildCaptureSettingsSummary,
   parseExifFromFile,
@@ -353,18 +346,6 @@ export function UploadModal({
     }
     return warnings;
   }, [selectedFile, dimensions]);
-
-  const cameraSummary = useMemo(() => {
-    const parts = [
-      deviceModel.trim(),
-      focalLength.trim(),
-      aperture.trim(),
-      shutterSpeed.trim(),
-      iso.trim(),
-    ].filter(Boolean);
-    if (parts.length === 0) return 'Not detected';
-    return parts.slice(0, 3).join(' · ');
-  }, [aperture, deviceModel, focalLength, iso, shutterSpeed]);
 
   if (!open) return null;
 
@@ -724,21 +705,15 @@ export function UploadModal({
   const titleNeedsReview = title.trim().length > 0 && isOpaqueHashOrTitle(title);
 
   const analysisStatusText = analyzingImage
-    ? 'Analyzing image for title & tags...'
+    ? 'Analyzing photo...'
     : titleNeedsReview
       ? 'Filename-like title · Review or replace'
-    : titleEditedManually
-      ? 'Custom title · Click Re-detect to regenerate'
-      : analysisSource === 'ai-vision'
-        ? 'Detected via AI vision'
-        : analysisSource === 'visual-mood'
-          ? user
-            ? 'Visual mood fallback (AI unavailable)'
-            : 'Visual mood fallback · Sign in for AI detection'
-          : analysisSource === 'smart-exif'
-            ? user
-              ? 'Detected from camera & image info'
-              : 'Image info fallback · Sign in for AI detection'
+      : titleEditedManually
+        ? 'Custom title · Click Re-detect to regenerate'
+        : analysisSource === 'ai-vision'
+          ? 'Suggested from photo'
+          : analysisSource
+            ? 'Suggested from camera info'
             : null;
 
   return (
@@ -941,25 +916,9 @@ export function UploadModal({
                 {analysisStatusText && (
                   <p
                     aria-live="polite"
-                    className="text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5"
+                    className="text-[11px] text-zinc-500 dark:text-zinc-400"
                   >
-                    <span
-                      className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
-                        analyzingImage
-                          ? 'bg-blue-500 animate-pulse'
-                          : titleNeedsReview
-                            ? 'bg-amber-500'
-                            : titleEditedManually
-                            ? 'bg-zinc-400 dark:bg-zinc-500'
-                            : analysisSource === 'ai-vision'
-                              ? 'bg-emerald-500'
-                              : analysisSource === 'visual-mood'
-                                ? 'bg-amber-500'
-                                : 'bg-zinc-400 dark:bg-zinc-500'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>{analysisStatusText}</span>
+                    {analysisStatusText}
                   </p>
                 )}
                 {errors.title && (
@@ -1050,180 +1009,38 @@ export function UploadModal({
               </div>
 
               {/* 4. Collapsed Camera details row */}
-              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-zinc-50/50 dark:bg-zinc-950/60">
-                <button
-                  type="button"
-                  aria-expanded={cameraExpanded}
-                  onClick={() => setCameraExpanded((prev) => !prev)}
-                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-zinc-100/70 dark:hover:bg-zinc-900/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                      Camera details
-                    </p>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
-                      {cameraSummary}
-                    </p>
-                  </div>
-                  {cameraExpanded ? (
-                    <ChevronUp className="w-4 h-4 text-zinc-500 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-zinc-500 shrink-0" aria-hidden="true" />
-                  )}
-                </button>
+              <CameraDetailsFields
+                expanded={cameraExpanded}
+                onToggleExpanded={() => setCameraExpanded((prev) => !prev)}
+                disabled={isBusy}
+                deviceType={deviceType}
+                onChangeDeviceType={setDeviceType}
+                deviceModel={deviceModel}
+                onChangeDeviceModel={setDeviceModel}
+                shutterSpeed={shutterSpeed}
+                onChangeShutterSpeed={setShutterSpeed}
+                iso={iso}
+                onChangeIso={setIso}
+                aperture={aperture}
+                onChangeAperture={setAperture}
+                focalLength={focalLength}
+                onChangeFocalLength={setFocalLength}
+              />
 
-                {cameraExpanded && (
-                  <div className="p-4 pt-3 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
-                    <div className="grid grid-cols-2 p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800">
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => setDeviceType('camera')}
-                        className={`inline-flex items-center justify-center gap-1.5 h-8 text-xs font-medium rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
-                          deviceType === 'camera'
-                            ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 shadow-xs'
-                            : 'text-zinc-600 dark:text-zinc-400'
-                        }`}
-                      >
-                        <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Camera</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => setDeviceType('phone')}
-                        className={`inline-flex items-center justify-center gap-1.5 h-8 text-xs font-medium rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
-                          deviceType === 'phone'
-                            ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 shadow-xs'
-                            : 'text-zinc-600 dark:text-zinc-400'
-                        }`}
-                      >
-                        <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Phone</span>
-                      </button>
-                    </div>
-
-                    <div className="space-y-1">
-                      <label
-                        htmlFor="upload-device-model"
-                        className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
-                      >
-                        {deviceType === 'camera' ? 'Camera Model' : 'Phone Model'}
-                      </label>
-                      <input
-                        id="upload-device-model"
-                        type="text"
-                        disabled={isBusy}
-                        list="device-model-suggestions"
-                        value={deviceModel}
-                        onChange={(e) => setDeviceModel(e.target.value)}
-                        maxLength={WALLPAPER_CONSTRAINTS.deviceModelMax}
-                        placeholder="Not detected"
-                        className="w-full h-9 px-3 text-xs rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#09090B] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
-                      />
-                      <datalist id="device-model-suggestions">
-                        {(deviceType === 'camera' ? SUGGESTED_CAMERA_MODELS : SUGGESTED_PHONE_MODELS).map(
-                          (model) => (
-                            <option key={model} value={model} />
-                          ),
-                        )}
-                      </datalist>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="upload-shutter"
-                          className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
-                        >
-                          Shutter Speed
-                        </label>
-                        <input
-                          id="upload-shutter"
-                          type="text"
-                          disabled={isBusy}
-                          value={shutterSpeed}
-                          onChange={(e) => setShutterSpeed(e.target.value)}
-                          maxLength={WALLPAPER_CONSTRAINTS.shutterSpeedMax}
-                          placeholder="Not detected"
-                          className="w-full h-9 px-2.5 text-xs font-mono rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#09090B] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="upload-iso"
-                          className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
-                        >
-                          ISO
-                        </label>
-                        <input
-                          id="upload-iso"
-                          type="text"
-                          disabled={isBusy}
-                          value={iso}
-                          onChange={(e) => setIso(e.target.value)}
-                          maxLength={WALLPAPER_CONSTRAINTS.isoMax}
-                          placeholder="Not detected"
-                          className="w-full h-9 px-2.5 text-xs font-mono rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#09090B] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="upload-aperture"
-                          className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
-                        >
-                          Aperture
-                        </label>
-                        <input
-                          id="upload-aperture"
-                          type="text"
-                          disabled={isBusy}
-                          value={aperture}
-                          onChange={(e) => setAperture(e.target.value)}
-                          maxLength={WALLPAPER_CONSTRAINTS.apertureMax}
-                          placeholder="Not detected"
-                          className="w-full h-9 px-2.5 text-xs font-mono rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#09090B] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="upload-focal"
-                          className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
-                        >
-                          Focal Length
-                        </label>
-                        <input
-                          id="upload-focal"
-                          type="text"
-                          disabled={isBusy}
-                          value={focalLength}
-                          onChange={(e) => setFocalLength(e.target.value)}
-                          maxLength={WALLPAPER_CONSTRAINTS.focalLengthMax}
-                          placeholder="Not detected"
-                          className="w-full h-9 px-2.5 text-xs font-mono rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#09090B] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
-                        />
-                      </div>
-                    </div>
-                  </div>
+              {/* 5. Attribution & rights confirmation */}
+              <div className="pt-1 space-y-1 text-center px-2">
+                {user && (
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                    Credited as{' '}
+                    <span className="font-medium text-zinc-900 dark:text-zinc-100">
+                      {creditedName}
+                    </span>
+                  </p>
                 )}
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  By publishing, you confirm you took this photo and that anyone can download it for free.
+                </p>
               </div>
-
-              {/* 5. Credited as {name} once signed in */}
-              {user && (
-                <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-700 dark:text-zinc-300">
-                  <span>
-                    Credited as <strong className="font-semibold text-zinc-950 dark:text-zinc-50">{creditedName}</strong>
-                  </span>
-                </div>
-              )}
-
-              {/* 6. Rights confirmation text */}
-              <p className="text-[11px] text-center text-zinc-500 dark:text-zinc-400 px-2">
-                By publishing, you confirm you took this photo and that anyone can download it for free.
-              </p>
 
               {/* Progress / processing indicator */}
               {isBusy && (

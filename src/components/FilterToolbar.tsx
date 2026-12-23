@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  Aperture,
   ArrowDown,
   Camera,
   ChevronRight,
@@ -308,11 +307,21 @@ export function FilterToolbar({
       if (item.status !== 'processing' && item.status !== 'failed') {
         publishedCount += 1;
       }
-      totalLikes += item.favoritesCount;
-      totalDownloads += item.downloadsCount;
-      totalBytes += item.fileSizeBytes;
-      if (item.deviceModel) {
-        gearCounts.set(item.deviceModel, (gearCounts.get(item.deviceModel) ?? 0) + 1);
+      totalLikes +=
+        Number.isFinite(item.favoritesCount) && item.favoritesCount > 0
+          ? Math.floor(item.favoritesCount)
+          : 0;
+      totalDownloads +=
+        Number.isFinite(item.downloadsCount) && item.downloadsCount > 0
+          ? Math.floor(item.downloadsCount)
+          : 0;
+      totalBytes +=
+        Number.isFinite(item.fileSizeBytes) && item.fileSizeBytes > 0
+          ? item.fileSizeBytes
+          : 0;
+      const model = item.deviceModel?.trim();
+      if (model) {
+        gearCounts.set(model, (gearCounts.get(model) ?? 0) + 1);
       }
     }
 
@@ -333,6 +342,22 @@ export function FilterToolbar({
       topGear,
     };
   }, [myUploads]);
+
+  const uploadsSummary = useMemo(() => {
+    if (myUploads.length === 0) return null;
+    const parts = [
+      `${creatorStats.publishedCount.toLocaleString('en-US')} published`,
+      `${creatorStats.totalLikes.toLocaleString('en-US')} ${creatorStats.totalLikes === 1 ? 'favorite' : 'favorites'}`,
+      `${creatorStats.totalDownloads.toLocaleString('en-US')} ${creatorStats.totalDownloads === 1 ? 'download' : 'downloads'}`,
+    ];
+    if (creatorStats.topGear) {
+      parts.push(creatorStats.topGear);
+    }
+    if (creatorStats.totalBytes > 0) {
+      parts.push(`${formatFileSize(creatorStats.totalBytes)} shared`);
+    }
+    return parts.join(' · ');
+  }, [creatorStats, myUploads.length]);
 
   const showFilterControls =
     filters.tab !== 'favorites' || favoritesCount >= 10;
@@ -456,61 +481,30 @@ export function FilterToolbar({
       )}
 
       {filters.tab === 'uploads' && (
-        <div className="space-y-3 pt-1">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-2xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
-                My Uploads
-              </h2>
-              {creatorStats.topGear && (
-                <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-                  <Aperture className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>
-                    Primary gear:{' '}
-                    <strong className="font-semibold text-zinc-900 dark:text-zinc-100">
-                      {creatorStats.topGear}
-                    </strong>
-                    {creatorStats.totalBytes > 0
-                      ? ` · ${formatFileSize(creatorStats.totalBytes)} shared`
-                      : ''}
-                  </span>
-                </p>
-              )}
-            </div>
-
-            {onOpenUpload && (
-              <button
-                type="button"
-                onClick={onOpenUpload}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors shrink-0"
+        <div className="flex items-start justify-between gap-3 pt-1">
+          <div className="min-w-0">
+            <h2 className="font-display text-2xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
+              My Uploads
+            </h2>
+            {uploadsSummary && (
+              <p
+                data-testid="my-uploads-summary"
+                className="mt-1 text-xs tabular-nums text-zinc-500 dark:text-zinc-400 leading-relaxed"
               >
-                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Upload</span>
-              </button>
+                {uploadsSummary}
+              </p>
             )}
           </div>
 
-          {myUploads.length > 0 && (
-            <div className="grid grid-cols-3 gap-2.5 sm:max-w-md">
-              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 py-2.5">
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Published</p>
-                <p className="font-mono tabular-nums text-base font-bold text-zinc-950 dark:text-zinc-50">
-                  {creatorStats.publishedCount}
-                </p>
-              </div>
-              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 py-2.5">
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Favorites</p>
-                <p className="font-mono tabular-nums text-base font-bold text-zinc-950 dark:text-zinc-50">
-                  {creatorStats.totalLikes}
-                </p>
-              </div>
-              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3 py-2.5">
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Downloads</p>
-                <p className="font-mono tabular-nums text-base font-bold text-zinc-950 dark:text-zinc-50">
-                  {creatorStats.totalDownloads}
-                </p>
-              </div>
-            </div>
+          {onOpenUpload && (
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
+            >
+              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Upload</span>
+            </button>
           )}
         </div>
       )}

@@ -10,7 +10,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   useColorScheme,
   View,
   type NativeScrollEvent,
@@ -44,7 +43,6 @@ import {
 import {
   hapticError,
   hapticLight,
-  hapticSelection,
   hapticSuccess,
   setHapticsEnabled,
 } from './src/utils/haptics';
@@ -71,6 +69,7 @@ import { SortFilterSheet } from './src/components/SortFilterSheet';
 import { LiquidGlassNavbar, NAVBAR_HEIGHT } from './src/components/LiquidGlassNavbar';
 import { ProfileView } from './src/components/ProfileView';
 import { BrandLogo } from './src/components/BrandLogo';
+import { ExploreListHeader } from './src/components/ExploreListHeader';
 import { SplashOverlay } from './src/components/SplashOverlay';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -758,153 +757,11 @@ function FreeWallsMobile() {
         : 'Sign in & preferences'
       : filters.tab === 'favorites'
         ? `${favoritedWallpapersCount} ${favoritedWallpapersCount === 1 ? 'wallpaper' : 'wallpapers'}`
-        : 'Free forever · Original full quality';
+        : 'Original photography';
 
   const scrollPaddingTop = 16 + insets.top + HEADER_HEIGHT;
   const scrollPaddingBottom = NAVBAR_HEIGHT + Math.max(insets.bottom, 12) + 24;
   const headerRefreshOffset = insets.top + HEADER_HEIGHT;
-
-  const renderFilterHeader = () => {
-    return (
-      <View style={styles.listHeader}>
-        {/* Search Bar + Sort & Filter Button */}
-        <View style={styles.searchRow}>
-          <View
-            style={[
-              styles.searchBar,
-              { backgroundColor: theme.surface, borderColor: theme.border },
-            ]}
-          >
-            <Ionicons name="search-outline" size={16} color={theme.textSubtle} />
-            <TextInput
-              value={filters.searchQuery}
-              onChangeText={(q) => setFilters((prev) => ({ ...prev, searchQuery: q }))}
-              returnKeyType="search"
-              placeholder="Search wallpapers"
-              placeholderTextColor={theme.textSubtle}
-              style={[styles.searchInput, { color: theme.text }]}
-            />
-            {filters.searchQuery.length > 0 && (
-              <Pressable
-                onPress={() => {
-                  hapticSelection();
-                  setFilters((prev) => ({ ...prev, searchQuery: '' }));
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Clear search"
-                style={styles.searchClearBtn}
-              >
-                <Ionicons name="close-circle" size={18} color={theme.textSubtle} />
-              </Pressable>
-            )}
-          </View>
-
-          <Pressable
-            onPress={() => {
-              hapticLight();
-              setSortFilterVisible(true);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Sort and filter"
-            style={[
-              styles.sortFilterBtn,
-              {
-                backgroundColor: hasSheetFilters ? theme.accentBg : theme.surface,
-                borderColor: hasSheetFilters ? theme.accentBg : theme.border,
-              },
-            ]}
-          >
-            <Ionicons
-              name="options-outline"
-              size={18}
-              color={hasSheetFilters ? theme.accentText : theme.text}
-            />
-          </Pressable>
-        </View>
-
-        {/* Popular Tag Filters (only chip row) */}
-        {popularTags.length > 0 && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.filterRow}
-          >
-            <Pressable
-              onPress={() => {
-                if (filters.selectedTag !== null) {
-                  hapticSelection();
-                  setFilters((prev) => ({ ...prev, selectedTag: null }));
-                }
-              }}
-              style={[
-                styles.tagChip,
-                {
-                  backgroundColor:
-                    filters.selectedTag === null ? theme.accentBg : theme.surfaceElevated,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.tagChipText,
-                  { color: filters.selectedTag === null ? theme.accentText : theme.textMuted },
-                ]}
-              >
-                All tags
-              </Text>
-            </Pressable>
-            {popularTags.map(({ tag }) => {
-              const active = filters.selectedTag === tag;
-              return (
-                <Pressable
-                  key={tag}
-                  onPress={() => {
-                    hapticSelection();
-                    setFilters((prev) => ({
-                      ...prev,
-                      selectedTag: prev.selectedTag === tag ? null : tag,
-                    }));
-                  }}
-                  style={[
-                    styles.tagChip,
-                    { backgroundColor: active ? theme.accentBg : theme.surfaceElevated },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.tagChipText,
-                      { color: active ? theme.accentText : theme.textMuted },
-                    ]}
-                  >
-                    {tag}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        )}
-
-        {/* Active Filter Count & Quick Reset */}
-        {hasActiveFilters && (
-          <View style={styles.resultsBar}>
-            <Text style={[styles.resultsCount, { color: theme.textSubtle }]}>
-              {visibleWallpapers.length} {visibleWallpapers.length === 1 ? 'wallpaper' : 'wallpapers'}
-            </Text>
-            <Pressable
-              onPress={() => {
-                hapticSelection();
-                setFilters((prev) => ({ ...DEFAULT_FILTERS, tab: prev.tab }));
-              }}
-              style={[styles.clearFiltersBtn, { backgroundColor: theme.surfaceElevated }]}
-            >
-              <Ionicons name="refresh-outline" size={12} color={theme.textMuted} />
-              <Text style={[styles.clearFiltersText, { color: theme.textMuted }]}>Reset</Text>
-            </Pressable>
-          </View>
-        )}
-      </View>
-    );
-  };
 
   const isFavoritesEmpty = filters.tab === 'favorites' && favoriteIds.size === 0;
 
@@ -955,8 +812,10 @@ function FreeWallsMobile() {
         >
           <BrandLogo size={36} theme={theme} />
           <View style={styles.brandTextCol}>
-            <Text style={[styles.brand, { color: theme.text }]}>{headerTitle}</Text>
-            <Text style={[styles.brandTagline, { color: theme.textSubtle }]}>
+            <Text numberOfLines={1} style={[styles.brand, { color: theme.text }]}>
+              {headerTitle}
+            </Text>
+            <Text numberOfLines={1} style={[styles.brandTagline, { color: theme.textSubtle }]}>
               {headerSubtitle}
             </Text>
           </View>
@@ -1103,7 +962,28 @@ function FreeWallsMobile() {
           maxToRenderPerBatch={2}
           windowSize={5}
           removeClippedSubviews={Platform.OS === 'android'}
-          ListHeaderComponent={showFilterControls ? renderFilterHeader() : undefined}
+          ListHeaderComponent={
+            showFilterControls ? (
+              <ExploreListHeader
+                searchQuery={filters.searchQuery}
+                selectedTag={filters.selectedTag}
+                popularTags={popularTags}
+                hasSheetFilters={hasSheetFilters}
+                hasActiveFilters={hasActiveFilters}
+                resultCount={visibleWallpapers.length}
+                theme={theme}
+                onChangeSearchQuery={(q) =>
+                  setFilters((prev) => ({ ...prev, searchQuery: q }))
+                }
+                onClearSearch={() => setFilters((prev) => ({ ...prev, searchQuery: '' }))}
+                onOpenSortFilter={() => setSortFilterVisible(true)}
+                onSelectTag={(tag) => setFilters((prev) => ({ ...prev, selectedTag: tag }))}
+                onResetFilters={() =>
+                  setFilters((prev) => ({ ...DEFAULT_FILTERS, tab: prev.tab }))
+                }
+              />
+            ) : undefined
+          }
           refreshControl={
             <RefreshControl
               refreshing={pullRefreshing}
@@ -1389,61 +1269,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   signInBtnText: { fontSize: 12.5, fontWeight: '700' },
-  listHeader: { gap: 10, marginBottom: 14 },
-  searchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  searchBar: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    height: 44,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
-  },
-  searchInput: { flex: 1, fontSize: 14 },
-  searchClearBtn: {
-    width: 44,
-    height: 44,
-    marginRight: -10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sortFilterBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  filterRow: { gap: 8, paddingVertical: 2, alignItems: 'center' },
-  tagChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  tagChipText: { fontSize: 12, fontWeight: '500' },
-  resultsBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 2,
-  },
-  resultsCount: { fontSize: 12, fontWeight: '500' },
-  clearFiltersBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  clearFiltersText: { fontSize: 11.5, fontWeight: '600' },
   listContent: { padding: 16, paddingBottom: 168 },
   masonryRow: {
     flexDirection: 'row',

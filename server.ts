@@ -52,14 +52,14 @@ const requireFirebaseAuth = createFirebaseAuthMiddleware(403);
 const requireAnalyzeImageAuth = createFirebaseAuthMiddleware(401);
 
 function sanitizeDownloadFilename(rawName: unknown, fallbackExt: string): string {
-  const base = typeof rawName === 'string' ? rawName.trim() : 'aperture-wallpaper';
+  const base = typeof rawName === 'string' ? rawName.trim() : 'freewalls-wallpaper';
   const cleaned = base
     .replace(/[^a-zA-Z0-9._-]/g, '-')
     .replace(/-+/g, '-')
     .replace(/^[-.]+|[-.]+$/g, '')
     .slice(0, 72);
 
-  const safeBase = cleaned || 'aperture-wallpaper';
+  const safeBase = cleaned || 'freewalls-wallpaper';
   const hasMatchingExt = new RegExp(`\\.${fallbackExt}$`, 'i').test(safeBase);
   return hasMatchingExt ? safeBase : `${safeBase}.${fallbackExt}`;
 }
@@ -246,11 +246,11 @@ async function startServer(): Promise<void> {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Aperture server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Free Walls server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start Aperture server:', err);
+  console.error('Failed to start Free Walls server:', err);
   process.exit(1);
 });

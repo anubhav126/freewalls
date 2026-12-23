@@ -17,7 +17,6 @@ import {
   HOME_SHARE_LINKS,
   normalizeSeoTagSlug,
   type EditorialAction,
-  type EditorialPillarIcon,
   type EditorialSegment,
   type SocialShareLink,
 } from '../src/data/seoContent.js';
@@ -183,15 +182,6 @@ function sanitizeDownloadHref(rawUrl: string): string {
   return '#';
 }
 
-const PILLAR_ICON_SVGS: Record<EditorialPillarIcon, string> = {
-  download:
-    '<svg viewBox="0 0 24 24" class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>',
-  shield:
-    '<svg viewBox="0 0 24 24" class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>',
-  aperture:
-    '<svg viewBox="0 0 24 24" class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m14.31 8 5.74 9.94"/><path d="M9.69 8h11.48"/><path d="m7.38 12 5.74-9.94"/><path d="M9.69 16 3.95 6.06"/><path d="M14.31 16H2.83"/><path d="m16.62 12-5.74 9.94"/></svg>',
-};
-
 const SOCIAL_SHORT_LABELS: Record<SocialShareLink['id'], string> = {
   x: 'X',
   reddit: 'Reddit',
@@ -208,15 +198,6 @@ const SOCIAL_ICON_SVGS: Record<SocialShareLink['id'], string> = {
   facebook:
     '<svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0" fill="currentColor" aria-hidden="true"><path d="M22 12c0-5.523-4.477-10-10-10S2 6.477 2 12c0 4.991 3.657 9.128 8.438 9.878v-6.987h-2.54V12h2.54V9.797c0-2.506 1.492-3.89 3.777-3.89 1.094 0 2.238.195 2.238.195v2.46h-1.26c-1.243 0-1.63.771-1.63 1.562V12h2.773l-.443 2.89h-2.33v6.988C18.343 21.128 22 16.991 22 12z"/></svg>',
 };
-
-const SHARE_BADGE_SVG =
-  '<svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/></svg>';
-
-const ARROW_RIGHT_SVG =
-  '<svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0 text-zinc-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
-
-const ARROW_UP_RIGHT_SVG =
-  '<svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0 text-zinc-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>';
 
 function renderEditorialSegmentsHtml(segments: EditorialSegment[]): string {
   return segments
@@ -235,58 +216,45 @@ function renderEditorialSegmentsHtml(segments: EditorialSegment[]): string {
 
 function renderEditorialActionHtml(action: EditorialAction): string {
   const baseClass =
-    'flex items-center justify-between gap-2 rounded-xl border border-zinc-200/90 dark:border-zinc-800/90 bg-zinc-50/75 dark:bg-zinc-900/50 px-3.5 py-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 transition-colors no-underline';
+    'inline-flex items-center gap-1.5 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-zinc-50 transition-colors no-underline';
   if (action.type === 'internal') {
-    return `<a href="${escapeHtml(action.path)}" class="${baseClass}"><span>${escapeHtml(action.label)}</span>${ARROW_RIGHT_SVG}</a>`;
+    return `<a href="${escapeHtml(action.path)}" class="${baseClass}">${escapeHtml(action.label)}</a>`;
   }
-  return `<a href="${escapeHtml(action.href)}" target="_blank" rel="noopener noreferrer" class="${baseClass}"><span>${escapeHtml(action.label)}</span>${ARROW_UP_RIGHT_SVG}</a>`;
+  return `<a href="${escapeHtml(action.href)}" target="_blank" rel="noopener noreferrer" class="${baseClass}">${escapeHtml(action.label)}</a>`;
 }
 
 function renderShareLinksHtml(links: ReturnType<typeof getShareLinks>, promptText: string): string {
   const anchors = links
     .map(
       (item) =>
-        `<a href="${escapeHtml(item.href)}" target="_blank" rel="noopener noreferrer" aria-label="${escapeHtml(item.label)}" title="${escapeHtml(item.label)}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/75 dark:bg-zinc-900/60 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 transition-colors no-underline">${SOCIAL_ICON_SVGS[item.id]}<span>${escapeHtml(SOCIAL_SHORT_LABELS[item.id])}</span></a>`,
+        `<a href="${escapeHtml(item.href)}" target="_blank" rel="noopener noreferrer" aria-label="${escapeHtml(item.label)}" title="${escapeHtml(item.label)}" class="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 transition-colors no-underline">${SOCIAL_ICON_SVGS[item.id]}<span>${escapeHtml(SOCIAL_SHORT_LABELS[item.id])}</span></a>`,
     )
     .join('');
 
   return `
-    <div class="social-share rounded-2xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-[#111114] px-5 py-4 sm:px-6 sm:py-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-      <div class="flex items-center gap-3">
-        <div class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/80 text-zinc-700 dark:text-zinc-300">${SHARE_BADGE_SVG}</div>
-        <p class="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400">${escapeHtml(promptText)}</p>
-      </div>
-      <div aria-label="Share on social media" class="flex flex-wrap items-center gap-2">${anchors}</div>
+    <div class="social-share pt-6 border-t border-zinc-200/80 dark:border-zinc-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <p class="text-xs text-zinc-500 dark:text-zinc-400">${escapeHtml(promptText)}</p>
+      <div aria-label="Share on social media" class="flex flex-wrap items-center gap-3">${anchors}</div>
     </div>`;
 }
 
 function renderEditorialSsrHtml(): string {
   const introHtml = renderEditorialSegmentsHtml(EDITORIAL_CONTENT.intro);
   const pillarsHtml = EDITORIAL_CONTENT.pillars
-    .map((pillar, index) => {
-      const iconSvg = PILLAR_ICON_SVGS[pillar.icon];
-      const indexBadge = String(index + 1).padStart(2, '0');
+    .map((pillar) => {
       const actionsHtml =
         pillar.actions.length > 0
-          ? `<div class="pt-4 mt-5 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-col gap-2">${pillar.actions.map(renderEditorialActionHtml).join('')}</div>`
+          ? `<div class="pt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">${pillar.actions.map(renderEditorialActionHtml).join('')}</div>`
           : '';
       return `
-        <article class="flex flex-col justify-between rounded-2xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-[#111114] p-6 sm:p-7 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_8px_24px_-12px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_0_rgba(255,255,255,0.03)_inset,0_12px_32px_-16px_rgba(0,0,0,0.6)]">
-          <div class="space-y-4">
-            <div class="flex items-center justify-between gap-3">
-              <div class="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/80 text-zinc-900 dark:text-zinc-100">${iconSvg}</div>
-              <span aria-hidden="true" class="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500">${indexBadge}</span>
-            </div>
-            <div class="space-y-2.5">
-              <h3 class="font-display text-base sm:text-[17px] font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-snug">${escapeHtml(pillar.heading)}</h3>
-              ${pillar.paragraphs
-                .map(
-                  (p) =>
-                    `<p class="text-[13.5px] sm:text-sm text-zinc-600 dark:text-zinc-400 leading-[1.65]">${renderEditorialSegmentsHtml(p)}</p>`,
-                )
-                .join('')}
-            </div>
-          </div>
+        <article class="space-y-2.5">
+          <h3 class="font-display text-sm sm:text-base font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-snug">${escapeHtml(pillar.heading)}</h3>
+          ${pillar.paragraphs
+            .map(
+              (p) =>
+                `<p class="text-xs sm:text-[13.5px] text-zinc-600 dark:text-zinc-400 leading-[1.65]">${renderEditorialSegmentsHtml(p)}</p>`,
+            )
+            .join('')}
           ${actionsHtml}
         </article>`;
     })
@@ -294,17 +262,17 @@ function renderEditorialSsrHtml(): string {
 
   const shareBarHtml = renderShareLinksHtml(
     HOME_SHARE_LINKS,
-    'Like sharing ad-free photography? Spread Free Walls with photographers and setup enthusiasts.',
+    'Share Free Walls with photographers:',
   );
 
   return `
   <section aria-label="About Free Walls" class="border-t border-zinc-200 dark:border-zinc-800 bg-[#FAFAFA] dark:bg-[#09090B]">
-    <div class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 space-y-10">
-      <div class="max-w-3xl space-y-3.5">
-        <h2 class="font-display text-2xl sm:text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-tight">${escapeHtml(EDITORIAL_CONTENT.heading)}</h2>
-        <p class="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed">${introHtml}</p>
+    <div class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 space-y-8">
+      <div class="max-w-3xl space-y-2.5">
+        <h2 class="font-display text-xl sm:text-2xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-tight">${escapeHtml(EDITORIAL_CONTENT.heading)}</h2>
+        <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">${introHtml}</p>
       </div>
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6">${pillarsHtml}</div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-8 lg:gap-10">${pillarsHtml}</div>
       ${shareBarHtml}
     </div>
   </section>`;
@@ -371,11 +339,12 @@ function renderGallerySsrHtml(params: {
 <div class="min-h-screen flex flex-col bg-[#FAFAFA] text-[#111113] dark:bg-[#09090B] dark:text-[#F4F4F5]">
   ${renderNavHtml()}
   <main class="flex-1">
-    <section class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-5 sm:pt-10 sm:pb-7">
-      <div class="max-w-2xl space-y-2.5 pb-6 border-b border-zinc-200 dark:border-zinc-800">
-        <p class="text-xs font-medium text-zinc-500 dark:text-zinc-400">Community wallpaper archive · Free forever · Zero watermarks · Original quality</p>
-        <h1 class="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">${escapeHtml(heading)}</h1>
-        <p class="text-sm sm:text-base text-zinc-600 dark:text-zinc-400">${escapeHtml(subheading)}</p>
+    <section class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-3 pb-3 sm:pt-5 sm:pb-4">
+      <div class="pb-3 sm:pb-4 border-b border-zinc-200 dark:border-zinc-800">
+        <div class="max-w-2xl space-y-1.5">
+          <h1 class="font-display text-2xl sm:text-3xl lg:text-4xl font-semibold tracking-tight leading-[1.15] text-zinc-950 dark:text-zinc-50">${escapeHtml(heading)}</h1>
+          <p class="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-snug max-w-xl">${escapeHtml(subheading)}</p>
+        </div>
       </div>
     </section>
     ${tagLinks ? `<nav aria-label="Popular wallpaper tags" class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-5 flex flex-wrap gap-1.5">${tagLinks}</nav>` : ''}
@@ -428,10 +397,10 @@ function renderWallpaperSsrHtml(params: {
         <img src="${escapeHtml(preview)}" alt="${escapeHtml(alt)}" width="${wallpaper.width}" height="${wallpaper.height}" class="max-w-full h-auto object-contain rounded-lg" />
       </figure>
       <div class="space-y-5">
-        <p class="text-xs text-zinc-500 dark:text-zinc-400 capitalize">${escapeHtml(wallpaper.orientation)} wallpaper · ${escapeHtml(tier)} · Free forever</p>
+        <p class="text-xs text-zinc-500 dark:text-zinc-400 capitalize">${escapeHtml(wallpaper.orientation)} wallpaper · ${escapeHtml(tier)}</p>
         <h1 class="font-display text-3xl font-semibold text-zinc-950 dark:text-zinc-50">${escapeHtml(wallpaper.title)}</h1>
         ${wallpaper.description ? `<p class="text-sm text-zinc-600 dark:text-zinc-400">${escapeHtml(wallpaper.description)}</p>` : ''}
-        <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">Download &ldquo;${escapeHtml(wallpaper.title)}&rdquo; as an original ${escapeHtml(tier)} ${escapeHtml(wallpaper.orientation)} wallpaper shot on ${escapeHtml(wallpaper.deviceModel)} by ${escapeHtml(wallpaper.uploaderName)}, free forever with zero watermarks.</p>
+        <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">Download &ldquo;${escapeHtml(wallpaper.title)}&rdquo; as an original ${escapeHtml(tier)} ${escapeHtml(wallpaper.orientation)} wallpaper shot on ${escapeHtml(wallpaper.deviceModel)} by ${escapeHtml(wallpaper.uploaderName)}, with zero watermarks.</p>
         <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">All camera EXIF telemetry below is extracted directly from the original upload, while embedded GPS coordinates and location tags are stripped before publishing.</p>
         <dl class="grid grid-cols-2 gap-3 text-sm">
           <div class="col-span-2"><dt class="text-xs text-zinc-500">Device</dt><dd>${escapeHtml(wallpaper.deviceModel)}</dd></div>
@@ -448,7 +417,7 @@ function renderWallpaperSsrHtml(params: {
     <section class="pt-6 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
       <h2 class="text-sm font-semibold text-zinc-950 dark:text-zinc-100">Full-Resolution File &amp; Capture Details</h2>
       <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">This original ${wallpaper.width} &times; ${wallpaper.height} photograph is served without compression or paywalls for personal desktop, laptop, tablet, and smartphone screens. Selecting Download Full Resolution retrieves the contributor&rsquo;s clean, full-quality image file rather than a cropped preview thumbnail, preserving fine tonal detail across 4K, Retina, and OLED panels.</p>
-      <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">Technical capture fields above follow the <a href="${escapeHtml(EXIF_SPEC_URL)}" target="_blank" rel="noopener noreferrer" class="underline">EXIF photography standard</a> while keeping shooting coordinates strictly private through lossless metadata sanitization. You can also save favorites or publish full-resolution shots from web or mobile. Continue exploring framed shots in the <a href="/desktop" class="underline">Desktop 4K Wallpaper Gallery</a> or browse portrait backgrounds in the <a href="/phone" class="underline">Vertical Phone Wallpaper Collection</a>.</p>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">Technical capture fields above follow the <a href="${escapeHtml(EXIF_SPEC_URL)}" target="_blank" rel="noopener noreferrer" class="underline">EXIF photography standard</a> while keeping shooting coordinates strictly private through lossless metadata sanitization. You can also save favorites or publish full-resolution shots from web or mobile. Continue exploring framed shots in the <a href="/desktop" class="underline">Desktop Wallpapers</a> gallery or browse portrait backgrounds in the <a href="/phone" class="underline">Vertical Phone Wallpaper Collection</a>.</p>
     </section>
     ${shareBarHtml}
     ${relatedLinks ? `<section class="pt-6 border-t border-zinc-200 dark:border-zinc-800 space-y-3"><h2 class="text-sm font-semibold">More wallpapers on Free Walls</h2><div class="flex flex-wrap gap-4">${relatedLinks}</div></section>` : ''}

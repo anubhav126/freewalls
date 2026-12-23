@@ -4,12 +4,11 @@ Central index for all architecture guides, audits, engineering rules, handoffs, 
 
 ## Current Baseline & Active Branch
 
-- **Workspace Branch:** `hotfix` (branched cleanly from `main` @ `276d5dc` = `P1_SHA`).
+- **Workspace Branch:** `miscellaneous` (branched cleanly from `main` / `hotfix` @ `91d6564` = `P2_SHA`).
 - **Completed & Pushed Checkpoints:**
-  - `main` (`276d5dc`, Phase 1 complete) — `FW-01`–`FW-19` integrated and fast-forward merged into `main`.
-  - `hotfix` (`823fe5b`, Judge `95/100`) — `R8` eligibility/recovery, `R2` EXIF details, `R1` photographer profiles (`R4` removed).
-  - `hotfix` (`c26565d`, Judge `96/100`) — `R6` palette extraction/URL filters & `R7` related photographs.
-- **Sibling Active Branch:** `feature` (`2ffe94a` in `D:/Study/freewalls/freewalls-feature` — another agent's workspace; keep disjoint).
+  - `main` (`276d5dc` = `P1_SHA`) — Phase 1 (`FW-01`–`FW-19`) integrated and fast-forward merged into `main`.
+  - `hotfix` -> `main` (`823fe5b`, `c26565d`, `91d6564` = `P2_SHA`) — Phase 2 (`R1`–`R3`, `R5`–`R8`; `R4` removed) integrated and fast-forward merged into `main` and `miscellaneous`.
+- **Sibling Active Branch:** `feature` (`b28afc8` in `D:/Study/freewalls/freewalls-feature` — another agent's workspace; keep disjoint).
 - **Active Handoff Guide:** [`docs/handoff.md`](./handoff.md)
 
 ## Phase Plans ([`docs/phases/`](./phases/phase-1-audit-fixes.md))
@@ -17,8 +16,8 @@ Central index for all architecture guides, audits, engineering rules, handoffs, 
 | Phase | Document | Scope | Execution Status |
 | :--- | :--- | :--- | :--- |
 | **Phase 1** | [`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md) | Fix 19 web/media/accessibility/discovery/SEO audit issues (`FW-01` – `FW-19`) | **19/19 Implemented & Merged to `main` (`276d5dc` / `P1_SHA`)** |
-| **Phase 2** | [`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md) | Implement 7 roadmap features (`R1`–`R3`, `R5`–`R8`: profiles, EXIF, download details, crops, color filters, related photos, publication lifecycle; `R4` removed) | **7/7 Done on `hotfix` (`R1`, `R2`, `R3`, `R5`, `R6`, `R7`, `R8`; pending final `R3`+`R5` commit / `P2_SHA`)** |
-| **Phase 3** | [`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md) | De-vibe-code UI/UX, copy, leftover starter branding/assets, and oversized monoliths (`VC-01` – `VC-10`) | **Pending (`0/10`; queued after `hotfix` -> `main` merge / `P2_SHA`)** |
+| **Phase 2** | [`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md) | Implement 7 roadmap features (`R1`–`R3`, `R5`–`R8`: profiles, EXIF, download details, crops, color filters, related photos, publication lifecycle; `R4` removed) | **7/7 Implemented & Merged to `main` (`91d6564` / `P2_SHA`)** |
+| **Phase 3** | [`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md) | De-vibe-code UI/UX, copy, leftover starter branding/assets, and oversized monoliths (`VC-01` – `VC-10`) | **10/10 Implemented on `miscellaneous` (pending commit & Judge review; automated Light/Dark verified, Chrome remote debugging unavailable)** |
 
 ## Architecture, Handoff & Audits
 
@@ -38,7 +37,7 @@ Central index for all architecture guides, audits, engineering rules, handoffs, 
 | :--- | :--- |
 | [`AGENTS.md`](../AGENTS.md) | Canonical rules shared by Antigravity & Codex: memory + branch/worktree pre-flight, live phase checklists, disjoint sharding, edge cases, 6 verify checks, Judge (`>= 85`), and Human Review Gate |
 | [`CLAUDE.md`](../CLAUDE.md) | Client routing note connecting Antigravity's `dev-orchestrator` plugin and Codex roles/scripts to `AGENTS.md` |
-| [`.agent-memory/mistakes.md`](../.agent-memory/mistakes.md) | Persistent ledger (`M-0001`–`M-0011`+) queried before planning work and updated on every verify/judge failure |
+| [`.agent-memory/mistakes.md`](../.agent-memory/mistakes.md) | Persistent ledger (`M-0001`–`M-0012`+) queried before planning work and updated on every verify/judge failure |
 | [`.agents/skills/orchestrate/SKILL.md`](../.agents/skills/orchestrate/SKILL.md) | Multi-worker sharding, bounded repairs, and integration workflow skill |
 | [`.agents/skills/eval-and-judge/SKILL.md`](../.agents/skills/eval-and-judge/SKILL.md) | Rubric judging (`>= 85/100`) and human sign-off procedure |
 | [`.agents/skills/memory-loop/SKILL.md`](../.agents/skills/memory-loop/SKILL.md) | CLI usage for querying and logging deduplicated engineering lessons |

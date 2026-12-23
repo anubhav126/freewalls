@@ -93,8 +93,8 @@ export function getGallerySeoCopy(
             ? compactTitle
             : clipUtf16Safe(`${displayTag} Wallpapers — Free Walls`, 68);
 
-      const rawDesc = `Browse original full-resolution ${displayTag} wallpapers for desktop and phone — free forever with EXIF data and no watermarks.`;
-      const shortDesc = `Browse original full-resolution ${displayTag} wallpapers for desktop and phone — free forever.`;
+      const rawDesc = `Browse original full-resolution ${displayTag} wallpapers for desktop and phone with EXIF data and no watermarks.`;
+      const shortDesc = `Browse original full-resolution ${displayTag} wallpapers for desktop and phone.`;
       const description =
         rawDesc.length <= 145
           ? rawDesc
@@ -106,7 +106,7 @@ export function getGallerySeoCopy(
         title,
         description,
         heading: `${displayTag} wallpapers`,
-        subheading: `Browse full-resolution ${displayTag} wallpapers shared free forever by photographers on Free Walls, complete with original camera EXIF metadata and zero watermarks.`,
+        subheading: `Browse full-resolution ${displayTag} wallpapers shared by photographers on Free Walls, complete with original camera EXIF metadata and no watermarks.`,
         canonicalPath: `/tag/${encodeURIComponent(cleanTag)}`,
       };
     }
@@ -116,33 +116,33 @@ export function getGallerySeoCopy(
     return {
       title: 'Free Desktop Wallpapers — Free Walls',
       description:
-        'Download original full-resolution desktop wallpapers captured on cameras and smartphones — free forever with camera EXIF data.',
-      heading: 'Full-resolution desktop wallpapers, free forever.',
+        'Download original full-resolution desktop wallpapers shot on cameras and smartphones, with camera EXIF data and no watermarks.',
+      heading: 'Full-resolution desktop wallpapers',
       subheading:
-        'Discover full-resolution desktop wallpapers, free forever for Mac, Windows, and ultrawide displays, captured on cameras and smartphones with photographer credits and EXIF metadata.',
+        'Discover full-resolution desktop wallpapers for Mac, Windows, and ultrawide displays, captured on cameras and smartphones with photographer credits and EXIF metadata.',
       canonicalPath: '/desktop',
     };
   }
 
   if (orientation === 'portrait') {
     return {
-      title: 'Free Phone Wallpapers (iPhone & Android 4K) — Free Walls',
+      title: 'Free Phone Wallpapers (iPhone & Android) — Free Walls',
       description:
-        'Download original full-resolution vertical phone wallpapers for iPhone and Android displays — free forever with EXIF metadata.',
-      heading: 'Full-resolution phone wallpapers, free forever.',
+        'Download original full-resolution vertical phone wallpapers for iPhone and Android displays, with EXIF metadata and no watermarks.',
+      heading: 'Full-resolution phone wallpapers',
       subheading:
-        'Discover full-resolution phone wallpapers, free forever for iPhone and Android OLED displays, captured on cameras and smartphones with photographer credits and EXIF metadata.',
+        'Discover full-resolution phone wallpapers for iPhone and Android OLED displays, captured on cameras and smartphones with photographer credits and EXIF metadata.',
       canonicalPath: '/phone',
     };
   }
 
   return {
-    title: 'Free Walls — Original Full-Resolution Wallpapers, Free Forever',
+    title: 'Free Walls — Original Full-Resolution Wallpapers',
     description:
-      'Free Walls shares original full-resolution desktop and phone wallpapers shot on cameras and smartphones — free forever with EXIF data.',
-    heading: 'Original photography for every screen, free forever.',
+      'Free Walls shares original full-resolution desktop and phone wallpapers shot on cameras and smartphones, with EXIF data and no watermarks.',
+    heading: 'Original photography for every screen',
     subheading:
-      'Explore original photography made for every screen, free forever. Browse full-resolution landscape and portrait wallpapers captured on cameras and smartphones with photographer credits and automatic EXIF metadata.',
+      'Explore original photography for every screen — full-resolution landscape and portrait wallpapers captured on cameras and smartphones with photographer credits and automatic EXIF metadata.',
     canonicalPath: '/',
   };
 }
@@ -214,7 +214,7 @@ export function buildWallpaperMetaDescription(
     .filter(Boolean)
     .join(' ');
   const specParens = specPart ? ` (${specPart})` : '';
-  const base = `Download "${cleanTitle}"${specParens} shot on ${cleanDevice} by ${cleanUploader} — free forever on Free Walls.`;
+  const base = `Download "${cleanTitle}"${specParens} shot on ${cleanDevice} by ${cleanUploader} on Free Walls.`;
   const full = cleanExif ? `${base} EXIF: ${cleanExif}.` : base;
 
   if (full.length <= 145) return full;
@@ -227,39 +227,39 @@ export const EDITORIAL_CONTENT: {
   intro: EditorialSegment[];
   pillars: EditorialPillar[];
 } = {
-  heading: 'About Free Walls: Original Photography for Every Screen',
+  heading: 'About Free Walls',
   intro: [
-    { type: 'text', value: 'Free Walls brings together ' },
+    { type: 'text', value: 'Free Walls is an archive of ' },
     { type: 'strong', value: 'original photography' },
     {
       type: 'text',
       value:
-        ' for your phone or desktop, free forever. Photographers share crisp landscape desktop scenes and vertical portrait smartphone backgrounds directly from mirrorless cameras, DSLRs, and mobile phones with zero paywalls, forced sign-ups, or distracting watermarks. Download the original file or open any photo to inspect its camera settings.',
+        ' sized for desktop monitors and phones. Contributors upload uncropped landscape and portrait photographs straight from mirrorless cameras, DSLRs, and smartphones without paywalls, forced sign-ups, or watermarks. You can filter by orientation, camera model, dominant color tone, or tag, then inspect exposure settings or download the unmodified source file directly.',
     },
   ],
   pillars: [
     {
       id: 'full-resolution',
       icon: 'download',
-      heading: 'Full-Resolution Downloads Without Watermarks',
+      heading: 'Original Files Without Recompression',
       paragraphs: [
         [
           {
             type: 'text',
-            value: 'Every published wallpaper keeps the contributor’s ',
+            value: 'Every published upload keeps the contributor’s ',
           },
           { type: 'strong', value: 'full-resolution file' },
           {
             type: 'text',
             value:
-              ' intact so desktop monitors, laptops, and mobile displays get the sharpest version uploaded. One-click downloads save original uncropped pixels with full tonal detail rather than compressed social-media thumbnails.',
+              ' intact so monitors, laptops, and mobile displays receive the exact pixel dimensions submitted. One-click downloads save the original asset directly rather than a compressed social thumbnail.',
           },
         ],
         [
           {
             type: 'text',
             value:
-              'Browse landscape photography suited for desktop workspaces or vertical portrait compositions framed specifically for tall phone displays. Lightweight edge previews keep the gallery fast and smoothly upgrade to full quality when you open any photo up close.',
+              'Browse wide landscape frames suited to desktop workspaces alongside vertical portrait compositions framed for handheld screens. HEIC and wide-gamut uploads are transcoded safely into lightweight edge previews for fast browsing, upgrading to full quality when opened in the viewer.',
           },
         ],
       ],
@@ -271,7 +271,7 @@ export const EDITORIAL_CONTENT: {
         },
         {
           type: 'internal',
-          label: 'Vertical Phone Wallpaper Collection',
+          label: 'Phone Wallpapers',
           path: '/phone',
         },
       ],
@@ -279,32 +279,32 @@ export const EDITORIAL_CONTENT: {
     {
       id: 'exif-privacy',
       icon: 'shield',
-      heading: 'Automatic EXIF Metadata & GPS Privacy Protection',
+      heading: 'EXIF Metadata & Location Scrubbing',
       paragraphs: [
         [
           {
             type: 'text',
             value:
-              'Uploads automatically extract technical camera settings structured around the EXIF photography standard — presenting camera or phone model, focal length, aperture, shutter speed, and ISO as ',
+              'Uploads parse technical exposure settings structured around the EXIF photography standard — presenting camera body, lens focal length, aperture, shutter speed, and ISO as ',
           },
           { type: 'strong', value: 'automatic EXIF metadata' },
           {
             type: 'text',
-            value: ' on detail views so enthusiasts can study how each shot was captured.',
+            value: ' on detail views so enthusiasts can study how each frame was captured.',
           },
         ],
         [
           {
             type: 'text',
             value:
-              'Before any JPEG, HEIC, PNG, or WebP upload becomes public, a lossless server sanitizer strips embedded GPS coordinates, XMP location tags, and IPTC location fields, then re-verifies the clean output file so contributors never expose private shooting locations or sensitive geographic coordinates.',
+              'Before any JPEG, HEIC, PNG, or WebP upload becomes public, a lossless server sanitizer strips embedded GPS coordinates, XMP location tags, and IPTC location fields, then re-verifies the clean output file so contributors never expose private shooting locations or geographic coordinates.',
           },
         ],
       ],
       actions: [
         {
           type: 'external',
-          label: 'EXIF Photography Standard',
+          label: 'EXIF photography standard',
           href: EXIF_SPEC_URL,
         },
       ],
@@ -312,27 +312,27 @@ export const EDITORIAL_CONTENT: {
     {
       id: 'web-mobile',
       icon: 'aperture',
-      heading: 'Built for Photographers Across Web & Mobile',
+      heading: 'Built for Web & iOS',
       paragraphs: [
         [
           {
             type: 'text',
             value:
-              'Visitors can discover curated photography, filter by camera gear, tags, or orientation, and save full-resolution wallpapers instantly without registration. Signing in with Google on the web (or Apple and Google in the iOS app) unlocks cross-device favorites and direct full-quality uploads.',
+              'Visitors can browse curated photography, filter by camera gear, tags, or orientation, and download original files without registration. Signing in with Google on the web (or Apple and Google in the iOS app) unlocks synced favorites and direct uploads.',
           },
         ],
         [
           {
             type: 'text',
             value:
-              'When uploading new work, smart visual analysis suggests descriptive titles and search tags without exposing location data. Explore how lossless metadata scrubbing, edge thumbnail rendering, and native Expo mobile uploads work together across web and mobile.',
+              'When uploading new work, optional visual analysis suggests a concise title and descriptive tags from the frame while keeping location data excluded. Lossless metadata scrubbing, on-demand edge thumbnail rendering, and native Expo mobile uploads work together across web and mobile.',
           },
         ],
       ],
       actions: [
         {
           type: 'external',
-          label: 'Free Walls GitHub Repository',
+          label: 'Free Walls on GitHub',
           href: GITHUB_REPO_URL,
         },
       ],
@@ -361,7 +361,7 @@ export function getShareLinks(url: string, title: string): SocialShareLink[] {
   const safeUrl = sanitizeShareUrl(url);
   const safeTitle = cleanSingleLine(
     title,
-    'Free Walls — Original Full-Resolution Wallpapers, Free Forever',
+    'Free Walls — Original Full-Resolution Wallpapers',
   );
   const encodedUrl = encodeURIComponent(safeUrl);
   const encodedTitle = encodeURIComponent(safeTitle);
@@ -391,5 +391,5 @@ export function getShareLinks(url: string, title: string): SocialShareLink[] {
 
 export const HOME_SHARE_LINKS: SocialShareLink[] = getShareLinks(
   `${CANONICAL_ORIGIN}/`,
-  'Free Walls — Original Full-Resolution Wallpapers, Free Forever',
+  'Free Walls — Original Full-Resolution Wallpapers',
 );

@@ -661,66 +661,38 @@ export function UploadModal({
                   </View>
                 )}
 
-                {/* 2. Title (prefilled & editable, with honest detection source + Re-detect) */}
+                {/* 2. Title (prefilled & editable, with quiet analysis status + Re-detect) */}
                 <View style={styles.field}>
                   <View style={styles.labelRow}>
                     <View style={styles.titleLabelMeta}>
                       <Text style={[styles.label, { color: theme.text }]}>Title</Text>
-                      {analyzingImage ? (
-                        <View
-                          style={[
-                            styles.sourceBadge,
-                            { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
-                          ]}
-                        >
+                      {analyzingImage && (
+                        <View accessibilityLiveRegion="polite" style={styles.analyzingInline}>
                           <ActivityIndicator size="small" color={theme.textSubtle} />
-                          <Text style={[styles.sourceBadgeText, { color: theme.textSubtle }]}>
-                            Detecting…
+                          <Text style={[styles.analyzingText, { color: theme.textSubtle }]}>
+                            Analyzing photo...
                           </Text>
                         </View>
-                      ) : analysisSource ? (
-                        <View
-                          style={[
-                            styles.sourceBadge,
-                            { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
-                          ]}
-                        >
-                          <Ionicons
-                            name={
-                              analysisSource === 'ai-vision'
-                                ? 'sparkles-outline'
-                                : 'camera-outline'
-                            }
-                            size={11}
-                            color={theme.textMuted}
-                          />
-                          <Text style={[styles.sourceBadgeText, { color: theme.textMuted }]}>
-                            {analysisSource === 'ai-vision'
-                              ? 'AI vision'
-                              : user
-                                ? 'EXIF fallback'
-                                : 'EXIF · Sign in for AI'}
-                          </Text>
-                        </View>
-                      ) : null}
+                      )}
                     </View>
 
                     <Pressable
                       onPress={handleRedetect}
                       disabled={isBusy || analyzingImage}
+                      hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                       accessibilityRole="button"
                       accessibilityLabel="Re-detect title and tags from photo"
                       style={[
                         styles.redetectBtn,
                         {
-                          backgroundColor: theme.surfaceElevated,
-                          borderColor: theme.border,
-                          opacity: isBusy || analyzingImage ? 0.5 : 1,
+                          opacity: isBusy || analyzingImage ? 0.45 : 1,
                         },
                       ]}
                     >
-                      <Ionicons name="refresh-outline" size={13} color={theme.text} />
-                      <Text style={[styles.redetectText, { color: theme.text }]}>Re-detect</Text>
+                      <Ionicons name="refresh-outline" size={13} color={theme.textMuted} />
+                      <Text style={[styles.redetectText, { color: theme.textMuted }]}>
+                        Re-detect
+                      </Text>
                     </Pressable>
                   </View>
                   <TextInput
@@ -998,21 +970,6 @@ export function UploadModal({
                   )}
                 </View>
 
-                {/* 5. "Credited as {name}" once signed in */}
-                {user && (
-                  <View
-                    style={[
-                      styles.creditRow,
-                      { backgroundColor: theme.surface, borderColor: theme.border },
-                    ]}
-                  >
-                    <Ionicons name="person-circle-outline" size={18} color={theme.textMuted} />
-                    <Text style={[styles.creditText, { color: theme.text }]}>
-                      Credited as <Text style={{ fontWeight: '700' }}>{creditedName}</Text>
-                    </Text>
-                  </View>
-                )}
-
                 {/* Inline sign-in chooser if signed out & user taps Sign in to publish */}
                 {!user && authPromptOpen && (
                   <View
@@ -1059,10 +1016,20 @@ export function UploadModal({
                   </View>
                 )}
 
-                {/* 6. Rights confirmation text */}
-                <Text style={[styles.legalCopy, { color: theme.textSubtle }]}>
-                  By publishing, you confirm you took this photo and that anyone can download it for free.
-                </Text>
+                {/* 5 & 6. Subtle photographer credit + rights confirmation text */}
+                <View style={styles.footerNotes}>
+                  {user && (
+                    <Text style={[styles.creditNote, { color: theme.textSubtle }]}>
+                      Credited as{' '}
+                      <Text style={{ color: theme.textMuted, fontWeight: '600' }}>
+                        {creditedName}
+                      </Text>
+                    </Text>
+                  )}
+                  <Text style={[styles.legalCopy, { color: theme.textSubtle }]}>
+                    By publishing, you confirm you took this photo and that anyone can download it for free.
+                  </Text>
+                </View>
 
                 {/* Upload progress / worker processing state */}
                 {isBusy && (
@@ -1278,31 +1245,26 @@ const styles = StyleSheet.create({
     gap: 8,
     flex: 1,
   },
-  sourceBadge: {
+  analyzingInline: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 99,
-    borderWidth: StyleSheet.hairlineWidth,
+    gap: 6,
   },
-  sourceBadgeText: {
-    fontSize: 11,
+  analyzingText: {
+    fontSize: 11.5,
     fontWeight: '500',
   },
   redetectBtn: {
     minHeight: 30,
-    paddingHorizontal: 10,
+    paddingHorizontal: 6,
     borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
   },
   redetectText: {
-    fontSize: 11.5,
-    fontWeight: '600',
+    fontSize: 12,
+    fontWeight: '500',
   },
   label: { fontSize: 13, fontWeight: '600' },
   smallLabel: { fontSize: 11, fontWeight: '500', marginBottom: 4 },
@@ -1373,16 +1335,15 @@ const styles = StyleSheet.create({
   segmentText: { fontSize: 13, fontWeight: '600' },
   gridRow: { flexDirection: 'row', gap: 10 },
   gridCol: { flex: 1 },
-  creditRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
+  footerNotes: {
+    gap: 4,
+    paddingHorizontal: 8,
   },
-  creditText: { fontSize: 13 },
+  creditNote: {
+    fontSize: 12,
+    lineHeight: 17,
+    textAlign: 'center',
+  },
   authInlineCard: {
     padding: 14,
     borderRadius: 12,
@@ -1407,7 +1368,6 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     lineHeight: 16,
     textAlign: 'center',
-    paddingHorizontal: 8,
   },
   progressCard: {
     padding: 12,

@@ -9,9 +9,9 @@ Execute **Phase 2** on top of [Phase 1](./phase-1-audit-fixes.md) (`P1_SHA` = `2
 
 - [x] **R1** — Shareable photographer profiles (`/photographer/:uid`) & unified credit link (`PhotographerLink.tsx`, `PhotographerProfileView.tsx`, `photographerProfile.ts`, `r1PhotographerProfile.test.ts`) — `hotfix` (`823fe5b`)
 - [x] **R2** — Richer verified EXIF details (raw focal length, EXIF `0xa405` / verified 35mm equiv only, format, orientation-correct ratio; `exifParser.ts`, `exifDetails.ts`, `r2ExifDetails.test.ts`) — `hotfix` (`823fe5b`)
-- [x] **R3** — File details at download across Original, JPEG, and `R5` crop (`downloadDetails.ts`, `DownloadVariantPanel.tsx`, `WallpaperDetailModal.tsx`, `r3DownloadDetails.test.ts`) — `hotfix` (pending commit; `159/159` web tests, `15/15` mobile tests, `5/5` rules tests)
+- [x] **R3** — File details at download across Original, JPEG, and `R5` crop (`downloadDetails.ts`, `DownloadVariantPanel.tsx`, `WallpaperDetailModal.tsx`, `r3DownloadDetails.test.ts`) — `hotfix` / `main` (`91d6564`)
 - [~] **R4** — *Removed from Phase 2 per user request*
-- [x] **R5** — Opt-in locked-ratio crop & sanitized resize export (`9:19.5`, `16:9`, `16:10`, `21:9`) (`cropExport.ts`, `CropExportPanel.tsx`, `WallpaperDetailModal.tsx`, `r5CropExport.test.ts`) — `hotfix` (pending commit; `159/159` web tests, `15/15` mobile tests, `5/5` rules tests)
+- [x] **R5** — Opt-in locked-ratio crop & sanitized resize export (`9:19.5`, `16:9`, `16:10`, `21:9`) (`cropExport.ts`, `CropExportPanel.tsx`, `WallpaperDetailModal.tsx`, `r5CropExport.test.ts`) — `hotfix` / `main` (`91d6564`)
 - [x] **R6** — Deterministic palette extraction, accessible color/tone filter swatches & idempotent dry-run backfill (`paletteExtraction.ts`, `ColorToneFilter.tsx`, `wallpaperFilters.ts`, `FilterToolbar.tsx`, `UploadModal.tsx`, `r6PaletteFilter.test.ts`) — `hotfix` (`c26565d`)
 - [x] **R7** — Bounded deterministic related-photographs selector & viewer panel (`relatedWallpapers.ts`, `RelatedWallpapersSection.tsx`, `WallpaperDetailModal.tsx`, `r7RelatedWallpapers.test.ts`) — `hotfix` (`c26565d`)
 - [x] **R8** — Public catalog eligibility, legacy compatibility & owner-checked recovery lifecycle (`wallpaperEligibility.ts`, `api/_lib/publicWallpapers.ts`, `wallpaperFilters.ts`, `r8PublicationLifecycle.test.ts`) — `hotfix` (`823fe5b`)

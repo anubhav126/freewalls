@@ -21,6 +21,10 @@ import type { WallpaperItem } from '../types/wallpaper';
 import type { AppTheme } from '../theme';
 import { getWallpaperDetailUrl, getWallpaperPreviewUrl } from '../lib/firebase';
 import { formatFileSize, formatResolution } from '../utils/wallpaperFilters';
+import {
+  formatDetailEyebrow,
+  formatDownloadActionLabel,
+} from '../utils/phase3Display';
 import { hapticLight, hapticMedium, hapticSelection, hapticWarning } from '../utils/haptics';
 
 interface WallpaperDetailModalProps {
@@ -315,11 +319,48 @@ export function WallpaperDetailModal({
     resetZoom(false);
   };
 
-  const formattedDate = new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  }).format(new Date(wallpaper.createdAtMs));
+  const rawUploaderName = typeof wallpaper.uploaderName === 'string' ? wallpaper.uploaderName.trim() : '';
+  const uploaderLabel = rawUploaderName || 'Photographer';
+  const rawDeviceModel = typeof wallpaper.deviceModel === 'string' ? wallpaper.deviceModel.trim() : '';
+  const deviceModelLabel = rawDeviceModel || 'Not recorded';
+  const safeFavoritesCount = Number.isFinite(wallpaper.favoritesCount)
+    ? Math.max(0, Math.floor(wallpaper.favoritesCount))
+    : 0;
+  const formattedDate =
+    Number.isFinite(wallpaper.createdAtMs) && wallpaper.createdAtMs > 0
+      ? new Intl.DateTimeFormat('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+        }).format(new Date(wallpaper.createdAtMs))
+      : 'Recently';
+
+  const detailEyebrow = formatDetailEyebrow(
+    wallpaper.orientation,
+    wallpaper.width,
+    wallpaper.height,
+  );
+  const downloadLabel = formatDownloadActionLabel(wallpaper.imageUrl, wallpaper.fileSizeBytes);
+  const exifRows: { label: string; value: string; onPress?: () => void }[] = [
+    {
+      label: 'Device',
+      value: deviceModelLabel,
+      onPress:
+        onSelectQuery && rawDeviceModel
+          ? () => {
+              hapticSelection();
+              onSelectQuery(rawDeviceModel);
+              onClose();
+            }
+          : undefined,
+    },
+    { label: 'Shutter Speed', value: wallpaper.shutterSpeed || 'Not recorded' },
+    { label: 'ISO', value: wallpaper.iso || 'Not recorded' },
+    { label: 'Aperture', value: wallpaper.aperture || 'Not recorded' },
+    { label: 'Focal Length', value: wallpaper.focalLength || 'Not recorded' },
+    { label: 'Resolution', value: formatResolution(wallpaper.width, wallpaper.height) },
+    { label: 'Original Size', value: formatFileSize(wallpaper.fileSizeBytes) },
+  ];
 
   const handleConfirmDelete = () => {
     hapticWarning();
@@ -342,7 +383,7 @@ export function WallpaperDetailModal({
     const meta = [wallpaper.deviceModel, wallpaper.captureSettings].filter(Boolean).join(' · ');
     try {
       await Share.share({
-        message: `${wallpaper.title} by ${wallpaper.uploaderName}${meta ? ` (${meta})` : ''}\n${wallpaper.imageUrl}`,
+        message: `${wallpaper.title} by ${uploaderLabel}${meta ? ` (${meta})` : ''}\n${wallpaper.imageUrl}`,
         url: wallpaper.imageUrl,
       });
     } catch {
@@ -370,7 +411,7 @@ export function WallpaperDetailModal({
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
           <View style={styles.headerMeta}>
             <Text style={[styles.eyebrow, { color: theme.textSubtle }]}>
-              {wallpaper.orientation.toUpperCase()} · FREE FOREVER
+              {detailEyebrow}
             </Text>
             <Text numberOfLines={1} style={[styles.headerTitle, { color: theme.text }]}>
               {wallpaper.title}
@@ -491,26 +532,26 @@ export function WallpaperDetailModal({
               ) : (
                 <View style={[styles.avatar, { backgroundColor: theme.accentBg }]}>
                   <Text style={[styles.avatarLetter, { color: theme.accentText }]}>
-                    {wallpaper.uploaderName.charAt(0).toUpperCase()}
+                    {uploaderLabel.charAt(0).toUpperCase()}
                   </Text>
                 </View>
               )}
               <View style={styles.authorInfo}>
-                {onSelectQuery ? (
+                {onSelectQuery && rawUploaderName ? (
                   <Pressable
                     onPress={() => {
                       hapticSelection();
-                      onSelectQuery(wallpaper.uploaderName);
+                      onSelectQuery(rawUploaderName);
                       onClose();
                     }}
                   >
                     <Text style={[styles.authorName, { color: theme.text }]}>
-                      {wallpaper.uploaderName}
+                      {uploaderLabel}
                     </Text>
                   </Pressable>
                 ) : (
                   <Text style={[styles.authorName, { color: theme.text }]}>
-                    {wallpaper.uploaderName}
+                    {uploaderLabel}
                   </Text>
                 )}
                 <Text style={[styles.uploadDate, { color: theme.textSubtle }]}>
@@ -572,61 +613,16 @@ export function WallpaperDetailModal({
                 </View>
               </View>
 
-              <View
-                style={[
-                  styles.exifBox,
-                  { backgroundColor: theme.surface, borderColor: theme.border },
-                ]}
-              >
-                <View style={[styles.exifFullRow, { borderBottomColor: theme.border }]}>
-                  <Text style={[styles.exifLabel, { color: theme.textSubtle }]}>Device</Text>
-                  {onSelectQuery ? (
-                    <Pressable
-                      onPress={() => {
-                        hapticSelection();
-                        onSelectQuery(wallpaper.deviceModel);
-                        onClose();
-                      }}
-                    >
-                      <Text style={[styles.exifDeviceValue, { color: theme.text }]}>
-                        {wallpaper.deviceModel}
-                      </Text>
-                    </Pressable>
-                  ) : (
-                    <Text style={[styles.exifDeviceValue, { color: theme.text }]}>
-                      {wallpaper.deviceModel}
-                    </Text>
-                  )}
-                </View>
-
-                <View style={styles.exifGrid}>
-                  <ExifCell
-                    label="Shutter Speed"
-                    value={wallpaper.shutterSpeed || 'Not recorded'}
+              <View style={[styles.exifList, { borderTopColor: theme.border }]}>
+                {exifRows.map((row) => (
+                  <ExifRow
+                    key={row.label}
+                    label={row.label}
+                    value={row.value}
                     theme={theme}
+                    onPress={row.onPress}
                   />
-                  <ExifCell label="ISO" value={wallpaper.iso || 'Not recorded'} theme={theme} />
-                  <ExifCell
-                    label="Aperture"
-                    value={wallpaper.aperture || 'Not recorded'}
-                    theme={theme}
-                  />
-                  <ExifCell
-                    label="Focal Length"
-                    value={wallpaper.focalLength || 'Not recorded'}
-                    theme={theme}
-                  />
-                  <ExifCell
-                    label="Resolution"
-                    value={formatResolution(wallpaper.width, wallpaper.height)}
-                    theme={theme}
-                  />
-                  <ExifCell
-                    label="Original Size"
-                    value={formatFileSize(wallpaper.fileSizeBytes)}
-                    theme={theme}
-                  />
-                </View>
+                ))}
               </View>
             </View>
 
@@ -713,8 +709,12 @@ export function WallpaperDetailModal({
             ) : (
               <Ionicons name="arrow-down-outline" size={18} color={theme.accentText} />
             )}
-            <Text style={[styles.downloadText, { color: theme.accentText }]}>
-              {saving ? 'Downloading...' : 'Download'}
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={[styles.downloadText, { color: theme.accentText }]}
+            >
+              {saving ? 'Downloading...' : downloadLabel}
             </Text>
           </Pressable>
 
@@ -744,7 +744,7 @@ export function WallpaperDetailModal({
                 { color: isFavorited ? theme.rose : theme.text },
               ]}
             >
-              {wallpaper.favoritesCount}
+              {safeFavoritesCount}
             </Text>
           </Pressable>
         </View>
@@ -838,11 +838,42 @@ export function WallpaperDetailModal({
   );
 }
 
-function ExifCell({ label, value, theme }: { label: string; value: string; theme: AppTheme }) {
+function ExifRow({
+  label,
+  value,
+  theme,
+  onPress,
+}: {
+  label: string;
+  value: string;
+  theme: AppTheme;
+  onPress?: () => void;
+}) {
   return (
-    <View style={styles.exifCell}>
+    <View
+      style={[
+        styles.exifRow,
+        { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border },
+      ]}
+    >
       <Text style={[styles.exifLabel, { color: theme.textSubtle }]}>{label}</Text>
-      <Text style={[styles.exifValue, { color: theme.text }]}>{value}</Text>
+      {onPress ? (
+        <Pressable
+          onPress={onPress}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel={`Filter by ${value}`}
+          style={styles.exifValuePressable}
+        >
+          <Text numberOfLines={2} style={[styles.exifValue, { color: theme.text }]}>
+            {value}
+          </Text>
+        </Pressable>
+      ) : (
+        <Text numberOfLines={2} style={[styles.exifValue, styles.exifValueStatic, { color: theme.text }]}>
+          {value}
+        </Text>
+      )}
     </View>
   );
 }
@@ -978,29 +1009,32 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 13, fontWeight: '700' },
   deviceBadge: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   deviceBadgeText: { fontSize: 12, fontWeight: '500' },
-  exifBox: {
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
+  exifList: {
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
-  exifFullRow: {
-    padding: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 3,
-  },
-  exifDeviceValue: { fontSize: 15, fontWeight: '600' },
-  exifGrid: {
+  exifRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    padding: 6,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 11,
+    gap: 16,
   },
-  exifCell: {
-    width: '50%',
-    padding: 8,
-    gap: 3,
+  exifLabel: {
+    fontSize: 13,
   },
-  exifLabel: { fontSize: 11 },
-  exifValue: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  exifValuePressable: {
+    flex: 1,
+    alignItems: 'flex-end',
+  },
+  exifValueStatic: {
+    flex: 1,
+  },
+  exifValue: {
+    fontSize: 13,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+    textAlign: 'right',
+  },
   tagsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tagBtn: {
     paddingHorizontal: 10,
@@ -1054,13 +1088,14 @@ const styles = StyleSheet.create({
   downloadBtn: {
     flex: 1,
     height: 46,
+    paddingHorizontal: 14,
     borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
   },
-  downloadText: { fontSize: 14, fontWeight: '600' },
+  downloadText: { fontSize: 14, fontWeight: '600', flexShrink: 1 },
   favFooterBtn: {
     height: 46,
     paddingHorizontal: 16,

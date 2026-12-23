@@ -90,3 +90,11 @@ Every agent reads matching entries before starting new work.
 - **Prevention Rule:** Decode in a worker, transfer pixels to a bounded DOM canvas and preserve original dimensions
 - **Verify Check:** Test HEIC file selection on WebKit, Firefox and Chromium
 
+## M-0012: Left pure formatting helpers inline inside React/RN .tsx files and tested only happy paths and source substrings instead of runtime edge boundaries
+- **Date:** 2026-12-23T15:23:46.109Z
+- **Domain:** testing-edge-cases | **Caught by:** judge
+- **Files:** `src/utils/vc10Phase3Craft.test.ts`, `mobile/src/utils/phase3Display.ts`, `mobile/src/utils/phase3Display.test.ts`
+- **Root Cause:** UI cleanup shards placed new formatting helpers inline inside mobile .tsx components and omitted empty/0/negative/NaN/fallback runtime assertions in web tests
+- **Prevention Rule:** Extract pure display/format helpers into src/utils/ or mobile/src/utils/ modules and test empty, 0, 1, 2, negative, NaN, malformed encoding, and fallback/loading states directly
+- **Verify Check:** npx.cmd tsx --test src/utils/*.test.ts; npx.cmd tsx --test mobile/src/utils/*.test.ts
+

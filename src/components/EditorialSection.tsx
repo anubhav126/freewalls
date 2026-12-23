@@ -1,19 +1,14 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
-  Aperture,
   ArrowRight,
   ArrowUpRight,
   Check,
   Copy,
-  Download,
-  Share2,
-  ShieldCheck,
 } from 'lucide-react';
 import {
   EDITORIAL_CONTENT,
   HOME_SHARE_LINKS,
   type EditorialAction,
-  type EditorialPillarIcon,
   type EditorialSegment,
   type SocialShareLink,
 } from '../data/seoContent';
@@ -22,12 +17,6 @@ interface EditorialSectionProps {
   onSelectOrientation: (orientation: 'landscape' | 'portrait') => void;
   onCopySiteLink: () => void;
 }
-
-const PILLAR_ICONS: Record<EditorialPillarIcon, typeof Download> = {
-  download: Download,
-  shield: ShieldCheck,
-  aperture: Aperture,
-};
 
 const SOCIAL_SHORT_LABELS: Record<SocialShareLink['id'], string> = {
   x: 'X',
@@ -97,7 +86,7 @@ function renderSegments(
           key={idx}
           href={seg.path}
           onClick={(e) => handleInternalNavClick(e, seg.path, onSelectOrientation)}
-          className="font-medium text-zinc-950 dark:text-zinc-100 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors no-underline"
+          className="font-medium text-zinc-950 dark:text-zinc-100 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors no-underline"
         >
           {seg.label}
         </a>
@@ -109,7 +98,7 @@ function renderSegments(
         href={seg.href}
         target="_blank"
         rel="noopener noreferrer"
-        className="font-medium text-zinc-950 dark:text-zinc-100 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors no-underline"
+        className="font-medium text-zinc-950 dark:text-zinc-100 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors no-underline"
       >
         {seg.label}
       </a>
@@ -122,7 +111,7 @@ function renderActionLink(
   onSelectOrientation: (orientation: 'landscape' | 'portrait') => void,
 ) {
   const baseClass =
-    'group/link flex items-center justify-between gap-2 rounded-xl border border-zinc-200/90 dark:border-zinc-800/90 bg-zinc-50/75 dark:bg-zinc-900/50 px-3.5 py-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors no-underline';
+    'group/link inline-flex items-center gap-1 py-1 text-xs font-medium text-zinc-900 dark:text-zinc-100 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors no-underline';
 
   if (action.type === 'internal') {
     return (
@@ -134,7 +123,7 @@ function renderActionLink(
       >
         <span>{action.label}</span>
         <ArrowRight
-          className="w-3.5 h-3.5 shrink-0 text-zinc-400 group-hover/link:text-zinc-900 dark:group-hover/link:text-zinc-100 group-hover/link:translate-x-0.5 transition-all"
+          className="w-3 h-3 shrink-0 text-zinc-400 group-hover/link:text-zinc-700 dark:group-hover/link:text-zinc-300 group-hover/link:translate-x-0.5 transition-all"
           aria-hidden="true"
         />
       </a>
@@ -151,13 +140,17 @@ function renderActionLink(
     >
       <span>{action.label}</span>
       <ArrowUpRight
-        className="w-3.5 h-3.5 shrink-0 text-zinc-400 group-hover/link:text-zinc-900 dark:group-hover/link:text-zinc-100 group-hover/link:-translate-y-0.5 group-hover/link:translate-x-0.5 transition-all"
+        className="w-3 h-3 shrink-0 text-zinc-400 group-hover/link:text-zinc-700 dark:group-hover/link:text-zinc-300 group-hover/link:-translate-y-0.5 group-hover/link:translate-x-0.5 transition-all"
         aria-hidden="true"
       />
     </a>
   );
 }
 
+/**
+ * Quiet typographic editorial footer band detailing image provenance,
+ * EXIF privacy scrubbing, cross-platform support, and inline sharing links.
+ */
 export function EditorialSection({
   onSelectOrientation,
   onCopySiteLink,
@@ -190,75 +183,49 @@ export function EditorialSection({
       aria-label="About Free Walls"
       className="border-t border-zinc-200 dark:border-zinc-800 bg-[#FAFAFA] dark:bg-[#09090B]"
     >
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 space-y-10">
-        <div className="max-w-3xl space-y-3.5">
-          <h2 className="font-display text-2xl sm:text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-tight">
+      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-10">
+        <div className="max-w-3xl space-y-3">
+          <h2 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-tight">
             {EDITORIAL_CONTENT.heading}
           </h2>
-          <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed">
+          <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
             {renderSegments(EDITORIAL_CONTENT.intro, onSelectOrientation)}
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6">
-          {EDITORIAL_CONTENT.pillars.map((pillar, index) => {
-            const Icon = PILLAR_ICONS[pillar.icon];
-            const indexBadge = String(index + 1).padStart(2, '0');
-            return (
-              <article
-                key={pillar.id}
-                className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-[#111114] p-6 sm:p-7 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_8px_24px_-12px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_0_rgba(255,255,255,0.03)_inset,0_12px_32px_-16px_rgba(0,0,0,0.6)] transition-colors"
-              >
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/80 text-zinc-900 dark:text-zinc-100">
-                      <Icon className="w-[18px] h-[18px]" strokeWidth={1.75} aria-hidden="true" />
-                    </div>
-                    <span
-                      aria-hidden="true"
-                      className="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500"
-                    >
-                      {indexBadge}
-                    </span>
-                  </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 lg:gap-12 pt-8 border-t border-zinc-200/80 dark:border-zinc-800/80">
+          {EDITORIAL_CONTENT.pillars.map((pillar) => (
+            <article key={pillar.id} className="flex flex-col justify-between space-y-4">
+              <div className="space-y-2.5">
+                <h3 className="font-display text-sm sm:text-[15px] font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-snug">
+                  {pillar.heading}
+                </h3>
+                {pillar.paragraphs.map((paragraph, pIdx) => (
+                  <p
+                    key={pIdx}
+                    className="text-[13.5px] text-zinc-600 dark:text-zinc-400 leading-relaxed"
+                  >
+                    {renderSegments(paragraph, onSelectOrientation)}
+                  </p>
+                ))}
+              </div>
 
-                  <div className="space-y-2.5">
-                    <h3 className="font-display text-base sm:text-[17px] font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-snug">
-                      {pillar.heading}
-                    </h3>
-                    {pillar.paragraphs.map((paragraph, pIdx) => (
-                      <p
-                        key={pIdx}
-                        className="text-[13.5px] sm:text-sm text-zinc-600 dark:text-zinc-400 leading-[1.65]"
-                      >
-                        {renderSegments(paragraph, onSelectOrientation)}
-                      </p>
-                    ))}
-                  </div>
+              {pillar.actions.length > 0 && (
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1">
+                  {pillar.actions.map((action) => renderActionLink(action, onSelectOrientation))}
                 </div>
-
-                {pillar.actions.length > 0 && (
-                  <div className="pt-4 mt-5 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-col gap-2">
-                    {pillar.actions.map((action) => renderActionLink(action, onSelectOrientation))}
-                  </div>
-                )}
-              </article>
-            );
-          })}
+              )}
+            </article>
+          ))}
         </div>
 
-        <div className="social-share rounded-2xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-[#111114] px-5 py-4 sm:px-6 sm:py-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/80 text-zinc-700 dark:text-zinc-300">
-              <Share2 className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
-            </div>
-            <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400">
-              Like sharing ad-free photography? Spread Free Walls with photographers and setup enthusiasts.
-            </p>
-          </div>
+        <div className="social-share pt-6 border-t border-zinc-200/80 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-4">
+          <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+            Share
+          </span>
           <div
             aria-label="Share Free Walls on social media"
-            className="flex flex-wrap items-center gap-2"
+            className="flex flex-wrap items-center gap-x-5 gap-y-2"
           >
             {HOME_SHARE_LINKS.map((item) => (
               <a
@@ -268,7 +235,7 @@ export function EditorialSection({
                 rel="noopener noreferrer"
                 aria-label={item.label}
                 title={item.label}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/75 dark:bg-zinc-900/60 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-100 transition-colors no-underline"
+                className="inline-flex items-center gap-1.5 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 transition-colors no-underline"
               >
                 <SocialBrandIcon id={item.id} />
                 <span>{SOCIAL_SHORT_LABELS[item.id]}</span>
@@ -280,8 +247,8 @@ export function EditorialSection({
               aria-live="polite"
               className={
                 copied
-                  ? 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-50/80 dark:border-emerald-500/30 dark:bg-emerald-950/40 text-xs font-medium text-emerald-700 dark:text-emerald-300 transition-colors cursor-pointer'
-                  : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-100 transition-colors cursor-pointer'
+                  ? 'inline-flex items-center gap-1.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-400 transition-colors cursor-pointer'
+                  : 'inline-flex items-center gap-1.5 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 transition-colors cursor-pointer'
               }
             >
               {copied ? (

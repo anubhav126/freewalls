@@ -19,10 +19,12 @@ export function HeroMasthead({
   orientation = 'all',
   selectedTag = null,
 }: HeroMastheadProps) {
+  const safeOrientation =
+    orientation === 'landscape' || orientation === 'portrait' ? orientation : 'all';
   const normalizedTag = normalizeSeoTagSlug(selectedTag);
-  const isDefaultExplore = orientation === 'all' && !normalizedTag;
+  const isDefaultExplore = safeOrientation === 'all' && !normalizedTag;
   const seoCopy = getGallerySeoCopy({
-    orientation,
+    orientation: safeOrientation,
     selectedTag,
   });
 

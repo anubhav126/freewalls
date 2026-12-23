@@ -1,4 +1,4 @@
-# Security Specification — Aperture Firestore Rules
+# Security Specification — Free Walls Firestore Rules
 
 ## 1. Data Invariants
 

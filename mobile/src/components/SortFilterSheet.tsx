@@ -26,22 +26,94 @@ const SORT_ITEMS: { key: SortOption; label: string; icon: keyof typeof Ionicons.
   { key: 'downloads', label: 'Most Downloaded', icon: 'arrow-down-outline' },
 ];
 
-const GEAR_ITEMS: { key: 'all' | DeviceType; label: string; icon: keyof typeof Ionicons.glyphMap }[] =
-  [
-    { key: 'all', label: 'All', icon: 'albums-outline' },
-    { key: 'camera', label: 'Camera', icon: 'camera-outline' },
-    { key: 'phone', label: 'Phone', icon: 'phone-portrait-outline' },
-  ];
+const CAPTURED_WITH_ITEMS: readonly {
+  key: 'all' | DeviceType;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  { key: 'all', label: 'All', icon: 'albums-outline' },
+  { key: 'camera', label: 'Camera', icon: 'camera-outline' },
+  { key: 'phone', label: 'Phone', icon: 'phone-portrait-outline' },
+];
 
-const SCREEN_ITEMS: {
+const ORIENTATION_ITEMS: readonly {
   key: WallpaperFilterState['orientation'];
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
 }[] = [
   { key: 'all', label: 'All', icon: 'apps-outline' },
-  { key: 'portrait', label: 'Phone', icon: 'phone-portrait-outline' },
-  { key: 'landscape', label: 'Desktop', icon: 'desktop-outline' },
+  { key: 'portrait', label: 'Portrait', icon: 'phone-portrait-outline' },
+  { key: 'landscape', label: 'Landscape', icon: 'desktop-outline' },
 ];
+
+interface FilterOptionGroupProps<T extends string> {
+  label: string;
+  items: readonly { key: T; label: string; icon: keyof typeof Ionicons.glyphMap }[];
+  value: T;
+  equalWidth?: boolean;
+  theme: AppTheme;
+  onSelect: (next: T) => void;
+}
+
+function FilterOptionGroup<T extends string>({
+  label,
+  items,
+  value,
+  equalWidth = false,
+  theme,
+  onSelect,
+}: FilterOptionGroupProps<T>) {
+  return (
+    <View style={styles.group}>
+      <Text style={[styles.groupLabel, { color: theme.textSubtle }]}>{label}</Text>
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel={label}
+        style={styles.optionsRow}
+      >
+        {items.map((opt) => {
+          const active = value === opt.key;
+          return (
+            <Pressable
+              key={opt.key}
+              onPress={() => {
+                if (!active) {
+                  hapticSelection();
+                  onSelect(opt.key);
+                }
+              }}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: active, checked: active }}
+              accessibilityLabel={opt.label}
+              style={[
+                styles.optionChip,
+                equalWidth && styles.optionEqual,
+                {
+                  backgroundColor: active ? theme.accentBg : theme.surfaceElevated,
+                  borderColor: active ? theme.accentBg : theme.border,
+                },
+              ]}
+            >
+              <Ionicons
+                name={opt.icon}
+                size={14}
+                color={active ? theme.accentText : theme.textMuted}
+              />
+              <Text
+                style={[
+                  styles.optionText,
+                  { color: active ? theme.accentText : theme.textMuted },
+                ]}
+              >
+                {opt.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
 
 export function SortFilterSheet({
   visible,
@@ -58,6 +130,7 @@ export function SortFilterSheet({
 }: SortFilterSheetProps) {
   const insets = useSafeAreaInsets();
   const hasActive = sortBy !== 'newest' || deviceType !== 'all' || orientation !== 'all';
+  const safeResultCount = Number.isFinite(resultCount) ? Math.max(0, Math.floor(resultCount)) : 0;
 
   return (
     <Modal
@@ -119,143 +192,43 @@ export function SortFilterSheet({
           </View>
 
           <View style={styles.body}>
-            {/* Sort */}
-            <View style={styles.group}>
-              <Text style={[styles.groupLabel, { color: theme.textSubtle }]}>Sort by</Text>
-              <View style={styles.optionsRow}>
-                {SORT_ITEMS.map((opt) => {
-                  const active = sortBy === opt.key;
-                  return (
-                    <Pressable
-                      key={opt.key}
-                      onPress={() => {
-                        if (!active) {
-                          hapticSelection();
-                          onChangeSort(opt.key);
-                        }
-                      }}
-                      style={[
-                        styles.optionChip,
-                        {
-                          backgroundColor: active ? theme.accentBg : theme.surfaceElevated,
-                          borderColor: active ? theme.accentBg : theme.border,
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name={opt.icon}
-                        size={14}
-                        color={active ? theme.accentText : theme.textMuted}
-                      />
-                      <Text
-                        style={[
-                          styles.optionText,
-                          { color: active ? theme.accentText : theme.textMuted },
-                        ]}
-                      >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
+            <FilterOptionGroup
+              label="Sort by"
+              items={SORT_ITEMS}
+              value={sortBy}
+              theme={theme}
+              onSelect={onChangeSort}
+            />
 
-            {/* Gear */}
-            <View style={styles.group}>
-              <Text style={[styles.groupLabel, { color: theme.textSubtle }]}>Shot on</Text>
-              <View style={styles.optionsRow}>
-                {GEAR_ITEMS.map((opt) => {
-                  const active = deviceType === opt.key;
-                  return (
-                    <Pressable
-                      key={opt.key}
-                      onPress={() => {
-                        if (!active) {
-                          hapticSelection();
-                          onChangeDeviceType(opt.key);
-                        }
-                      }}
-                      style={[
-                        styles.optionChip,
-                        styles.optionEqual,
-                        {
-                          backgroundColor: active ? theme.accentBg : theme.surfaceElevated,
-                          borderColor: active ? theme.accentBg : theme.border,
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name={opt.icon}
-                        size={14}
-                        color={active ? theme.accentText : theme.textMuted}
-                      />
-                      <Text
-                        style={[
-                          styles.optionText,
-                          { color: active ? theme.accentText : theme.textMuted },
-                        ]}
-                      >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
+            <FilterOptionGroup
+              label="Captured with"
+              items={CAPTURED_WITH_ITEMS}
+              value={deviceType}
+              equalWidth
+              theme={theme}
+              onSelect={onChangeDeviceType}
+            />
 
-            {/* Aspect Ratio / Screen */}
-            <View style={styles.group}>
-              <Text style={[styles.groupLabel, { color: theme.textSubtle }]}>Screen Ratio</Text>
-              <View style={styles.optionsRow}>
-                {SCREEN_ITEMS.map((opt) => {
-                  const active = orientation === opt.key;
-                  return (
-                    <Pressable
-                      key={opt.key}
-                      onPress={() => {
-                        if (!active) {
-                          hapticSelection();
-                          onChangeOrientation(opt.key);
-                        }
-                      }}
-                      style={[
-                        styles.optionChip,
-                        styles.optionEqual,
-                        {
-                          backgroundColor: active ? theme.accentBg : theme.surfaceElevated,
-                          borderColor: active ? theme.accentBg : theme.border,
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name={opt.icon}
-                        size={14}
-                        color={active ? theme.accentText : theme.textMuted}
-                      />
-                      <Text
-                        style={[
-                          styles.optionText,
-                          { color: active ? theme.accentText : theme.textMuted },
-                        ]}
-                      >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
+            <FilterOptionGroup
+              label="Orientation"
+              items={ORIENTATION_ITEMS}
+              value={orientation}
+              equalWidth
+              theme={theme}
+              onSelect={onChangeOrientation}
+            />
 
             <Pressable
               onPress={() => {
                 hapticLight();
                 onClose();
               }}
+              accessibilityRole="button"
+              accessibilityLabel={`Show ${safeResultCount} ${safeResultCount === 1 ? 'wallpaper' : 'wallpapers'}`}
               style={[styles.applyBtn, { backgroundColor: theme.accentBg }]}
             >
               <Text style={[styles.applyText, { color: theme.accentText }]}>
-                Show {resultCount} {resultCount === 1 ? 'wallpaper' : 'wallpapers'}
+                Show {safeResultCount} {safeResultCount === 1 ? 'wallpaper' : 'wallpapers'}
               </Text>
             </Pressable>
           </View>
