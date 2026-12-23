@@ -8,7 +8,9 @@ import {
 } from './utils/wallpaperFilters';
 import {
   buildFilterPath,
+  buildSearchRouteUrl,
   parseLocationToRouteState,
+  resolveHistoryNavigationMode,
   syncDocumentSeo,
 } from './utils/seo';
 import {
@@ -187,6 +189,15 @@ function FreeWallsApp() {
     initialRouteRef.current.legalDoc,
   );
   const skipHistoryPushRef = useRef(true);
+  const prevHistoryRouteRef = useRef<{
+    pathname: string;
+    wallpaperId: string | null;
+    legalDoc: LegalDocKind | null;
+  }>({
+    pathname: buildFilterPath(initialRouteRef.current.filters, initialRouteRef.current.legalDoc),
+    wallpaperId: initialRouteRef.current.wallpaperId,
+    legalDoc: initialRouteRef.current.legalDoc,
+  });
   const selectedWallpaperIdRef = useRef<string | null>(selectedWallpaperId);
   selectedWallpaperIdRef.current = selectedWallpaperId;
   const uploadTrigger = useRef<HTMLElement | null>(null);
@@ -383,21 +394,53 @@ function FreeWallsApp() {
     });
 
     if (typeof window === 'undefined') return;
-    const targetPath = selectedWallpaperId
-      ? `/wallpaper/${encodeURIComponent(selectedWallpaperId)}`
-      : buildFilterPath(filters, legalDoc);
+    const nextBasePath = buildFilterPath(filters, legalDoc);
+    const targetFullUrl = buildSearchRouteUrl({
+      filters,
+      legalDoc,
+      selectedWallpaperId,
+      currentSearch: window.location.search,
+    });
 
     if (skipHistoryPushRef.current) {
       skipHistoryPushRef.current = false;
-      if (window.location.search && new URLSearchParams(window.location.search).has('w') && selectedWallpaperId) {
-        window.history.replaceState(null, '', targetPath);
+      prevHistoryRouteRef.current = {
+        pathname: nextBasePath,
+        wallpaperId: selectedWallpaperId,
+        legalDoc,
+      };
+      if (
+        window.location.search &&
+        new URLSearchParams(window.location.search).has('w') &&
+        selectedWallpaperId
+      ) {
+        window.history.replaceState(null, '', targetFullUrl);
       }
       return;
     }
 
-    const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
-    if (currentPath !== targetPath || window.location.search) {
-      window.history.pushState(null, '', targetPath);
+    const currentFullUrl = `${window.location.pathname.replace(/\/+$/, '') || '/'}${window.location.search}`;
+    const mode = resolveHistoryNavigationMode({
+      currentFullUrl,
+      targetFullUrl,
+      prevPathname: prevHistoryRouteRef.current.pathname,
+      nextPathname: nextBasePath,
+      prevWallpaperId: prevHistoryRouteRef.current.wallpaperId,
+      nextWallpaperId: selectedWallpaperId,
+      prevLegalDoc: prevHistoryRouteRef.current.legalDoc,
+      nextLegalDoc: legalDoc,
+    });
+
+    prevHistoryRouteRef.current = {
+      pathname: nextBasePath,
+      wallpaperId: selectedWallpaperId,
+      legalDoc,
+    };
+
+    if (mode === 'replace') {
+      window.history.replaceState(null, '', targetFullUrl);
+    } else if (mode === 'push') {
+      window.history.pushState(null, '', targetFullUrl);
     }
   }, [selectedWallpaper, selectedWallpaperId, legalDoc, filters, visibleWallpapers, allWallpapers]);
 

@@ -120,6 +120,72 @@ export function buildFilterPath(
   return '/';
 }
 
+export function buildSearchRouteUrl(params: {
+  filters: Pick<WallpaperFilterState, 'tab' | 'orientation' | 'selectedTag' | 'searchQuery'>;
+  legalDoc?: LegalDocKind | null;
+  selectedWallpaperId?: string | null;
+  currentSearch?: string;
+}): string {
+  const { filters, legalDoc, selectedWallpaperId, currentSearch } = params;
+
+  if (legalDoc === 'privacy') return '/privacy';
+  if (legalDoc === 'terms') return '/terms';
+
+  const trimmedWallpaperId = selectedWallpaperId?.trim();
+  if (trimmedWallpaperId) {
+    return `/wallpaper/${encodeURIComponent(trimmedWallpaperId)}`;
+  }
+
+  const basePath = buildFilterPath(filters, legalDoc);
+  const searchParams = new URLSearchParams(currentSearch ?? '');
+  searchParams.delete('w');
+  searchParams.delete('q');
+
+  const trimmedQuery = filters.searchQuery.trim();
+  if (filters.tab === 'explore' && trimmedQuery) {
+    searchParams.set('q', trimmedQuery);
+  }
+
+  const qs = searchParams.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
+}
+
+export function resolveHistoryNavigationMode(params: {
+  currentFullUrl: string;
+  targetFullUrl: string;
+  prevPathname: string;
+  nextPathname: string;
+  prevWallpaperId: string | null;
+  nextWallpaperId: string | null;
+  prevLegalDoc: LegalDocKind | null;
+  nextLegalDoc: LegalDocKind | null;
+}): 'none' | 'replace' | 'push' {
+  const {
+    currentFullUrl,
+    targetFullUrl,
+    prevPathname,
+    nextPathname,
+    prevWallpaperId,
+    nextWallpaperId,
+    prevLegalDoc,
+    nextLegalDoc,
+  } = params;
+
+  if (currentFullUrl === targetFullUrl) {
+    return 'none';
+  }
+
+  if (
+    prevPathname === nextPathname &&
+    prevWallpaperId === nextWallpaperId &&
+    prevLegalDoc === nextLegalDoc
+  ) {
+    return 'replace';
+  }
+
+  return 'push';
+}
+
 function setMetaContent(selector: string, attrName: 'name' | 'property', attrValue: string, content: string): void {
   let el = document.head.querySelector<HTMLMetaElement>(selector);
   if (!el) {

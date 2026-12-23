@@ -19,23 +19,21 @@ Use this document when continuing work in a new session or another AI model (Cod
 
 ## 2. Live Progress Summary
 
-- **Phase 1 ([`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md)):** **`7 / 19` Done (`FW-01`–`FW-07`)**, **`12` Queued (`FW-08`–`FW-19`)**.
+- **Phase 1 ([`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md)):** **`9 / 19` Done (`FW-01`–`FW-09`)**, **`10` Queued (`FW-10`–`FW-19`)**.
 - **Phase 2 ([`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md)):** **`0 / 8` Pending (`R1`–`R8`)** — blocked until `FW-06`–`FW-19` pass Phase 1 verification, Judge (`>= 85`), and `P1_SHA` Human Review Gate.
 - **Phase 3 ([`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md)):** **`0 / 10` Pending (`VC-01`–`VC-10`)** — blocked until `P2_SHA` passes.
 
-### Remaining Phase 1 Queue (`FW-08` – `FW-19`)
-1. `FW-08` — Remove duplicate search clear (`×`) / reset controls while keeping focus & filter separation
-2. `FW-09` — Shareable `?q=...` search URL history sync (Back/reload without per-keystroke history churn)
-5. `FW-10` — Theme toggle aria semantics (`Switch to light mode` vs pressed state), `currentColor` SVGs, singular/plural download grammar
-6. `FW-11` — Standardize `thumbnailUrl` + `previewUrl` delivery & idempotent dry-run backfill for legacy records
-7. `FW-12` — Cross-browser original download verification & tests (single count, readable filename)
-8. `FW-13` — Narrow `"Search wallpapers…"` placeholder + fading/chevron tag scroll cue + keyboard scroll-into-view
-9. `FW-14` — Align About editorial copy honestly with web vs. mobile features (e.g. Google vs. Apple Sign-In)
-10. `FW-15` — Viewer usage summary + `#terms-use` link + keyboard-accessible `Report issue` control
-11. `FW-16` — `"Skip to gallery"` focus link, global visible focus rings, and filtered `index / total` viewer indicator
-12. `FW-17` — Floating back-to-top clearance above Legal footer links
-13. `FW-18` — Initial & dynamic `<meta name="theme-color">` matching resolved Light/Dark theme
-14. `FW-19` — Dedicated `1200×630` landscape home social image (`og-default`) preserving photo previews on detail URLs
+### Remaining Phase 1 Queue (`FW-10` – `FW-19`)
+1. `FW-10` — Theme toggle aria semantics (`Switch to light mode` vs pressed state), `currentColor` SVGs, singular/plural download grammar
+2. `FW-11` — Standardize `thumbnailUrl` + `previewUrl` delivery & idempotent dry-run backfill for legacy records
+3. `FW-12` — Cross-browser original download verification & tests (single count, readable filename)
+4. `FW-13` — Narrow `"Search wallpapers…"` placeholder + fading/chevron tag scroll cue + keyboard scroll-into-view
+5. `FW-14` — Align About editorial copy honestly with web vs. mobile features (e.g. Google vs. Apple Sign-In)
+6. `FW-15` — Viewer usage summary + `#terms-use` link + keyboard-accessible `Report issue` control
+7. `FW-16` — `"Skip to gallery"` focus link, global visible focus rings, and filtered `index / total` viewer indicator
+8. `FW-17` — Floating back-to-top clearance above Legal footer links
+9. `FW-18` — Initial & dynamic `<meta name="theme-color">` matching resolved Light/Dark theme
+10. `FW-19` — Dedicated `1200×630` landscape home social image (`og-default`) preserving photo previews on detail URLs
 
 ---
 

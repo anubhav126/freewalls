@@ -71,6 +71,17 @@ export const RESET_SHEET_FILTERS: Pick<
   orientation: 'all',
 };
 
+/**
+ * Clears the search query while preserving all other filters, and restores focus to the search input.
+ */
+export function clearSearchQueryAndFocus(
+  onChangeFilters: (patch: Partial<WallpaperFilterState>) => void,
+  input: { focus: () => void } | null | undefined
+): void {
+  onChangeFilters({ searchQuery: '' });
+  input?.focus();
+}
+
 export interface RadioKeyEventLike {
   key: string;
   altKey?: boolean;
@@ -287,6 +298,9 @@ export function FilterToolbar({
     filters.selectedTag !== null ||
     hasSheetFilters;
 
+  const showSummaryResetAll =
+    hasActiveFilters && (resultCount > 0 || filters.tab !== 'explore');
+
   useEffect(() => {
     if (!showFilterControls && sheetOpen) {
       setSheetOpen(false);
@@ -442,14 +456,14 @@ export function FilterToolbar({
                 value={filters.searchQuery}
                 onChange={(e) => onChangeFilters({ searchQuery: e.target.value })}
                 placeholder="Search wallpapers, cameras, tags…"
-                className="w-full h-11 pl-10 pr-12 text-sm rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-600/30 dark:focus:ring-blue-400/30 focus:border-blue-600 dark:focus:border-blue-400 transition-colors"
+                className="w-full h-11 pl-10 pr-12 text-sm rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-600/30 dark:focus:ring-blue-400/30 focus:border-blue-600 dark:focus:border-blue-400 transition-colors [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden [&::-ms-clear]:hidden"
               />
               {filters.searchQuery ? (
                 <button
                   type="button"
-                  onClick={() => onChangeFilters({ searchQuery: '' })}
+                  onClick={() => clearSearchQueryAndFocus(onChangeFilters, searchInputRef.current)}
                   aria-label="Clear search query"
-                  className="absolute right-0.5 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 rounded-lg"
+                  className="absolute right-0.5 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -611,13 +625,14 @@ export function FilterToolbar({
               <span className="font-mono tabular-nums" data-testid="results-count">
                 {resultCount} {resultCount === 1 ? 'wallpaper' : 'wallpapers'}
               </span>
-              {hasActiveFilters && (
+              {showSummaryResetAll && (
                 <button
                   type="button"
                   onClick={onClearFilters}
+                  aria-label="Reset all filters"
                   className="font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
                 >
-                  Reset filters
+                  Reset all
                 </button>
               )}
             </div>

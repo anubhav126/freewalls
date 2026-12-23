@@ -7,21 +7,21 @@ Execute **Phase 1** inside Free Walls using Antigravity's **`dev-orchestrator`**
 
 ---
 
-## Live Phase 1 Ticket Checklist (`7 / 19 Done`)
+## Live Phase 1 Ticket Checklist (`9 / 19 Done`)
 
-### Done (`FW-01` – `FW-07` — On `phase-1/audit-fixes`)
+### Done (`FW-01` – `FW-09` — On `phase-1/audit-fixes`)
 
 - [x] **FW-01** — Restore Midnight Frame HEIC decode/preview (`api/_lib/heicDecoder.ts`, `api/_lib/previewRepair.ts`, `src/utils/viewerMedia.ts`, `src/utils/uploadPreview.ts`, manual Retry UX) — `fix/fw01-fw02-recovery` (`49c4a63`, Judge `98/100`)
 - [x] **FW-02** — Keep keyboard focus inside dialogs (`src/utils/modalFocus.ts`, `inert` background, Escape/focus restoration across Detail, Lightbox, Upload & Filter Sheet) — `fix/fw01-fw02-recovery` (`49c4a63`, Judge `98/100`)
 - [x] **FW-03** — Contain long titles (`min-width: 0`, `overflow-wrap: anywhere`), filename-like default detection & descriptive title suggestions (`fw03CardLayout.test.ts`, `fw03Title.test.ts`) — `fix/fw03-fw05-audit` (`919bab3` / `659138b`, Judge `100/100`, `52/52` web + `15/15` mobile tests)
 - [x] **FW-04** — Align Desktop resolution copy (`Desktop Wallpapers`), exact card dimensions/aspect ratio & crop guidance (`fw04Card.test.ts`, `fw04Resolution.test.ts`) — `fix/fw03-fw05-audit` (`919bab3` / `659138b`, Judge `100/100`)
 - [x] **FW-05** — Sticky download info near preview with original format, dimensions, size (`getDownloadInfo`) & gated JPEG-copy action (`fw05DownloadInfo.test.ts`) — `fix/fw03-fw05-audit` (`919bab3` / `659138b`, Judge `100/100`)
-- [x] **FW-06** — Unambiguous radio-group filter semantics (`Captured with`, `Orientation`), arrow-key navigation, single-row 3-option desktop sort, and updated chips (`FilterToolbar.tsx`, `fw06Filter.test.ts`) — `phase-1/audit-fixes` (pending commit)
-- [x] **FW-07** — Slim `HeroMasthead.tsx` (removed eyebrow & CSS `capitalize`, concise Explore copy), moved Theme toggle & Sign-in into `Header.tsx`, and added 1-tap mobile `Desktop`/`Phone`/`Favorites` nav (`fw07Layout.test.ts`) — `phase-1/audit-fixes` (pending commit)
+- [x] **FW-06** — Unambiguous radio-group filter semantics (`Captured with`, `Orientation`), arrow-key navigation, single-row 3-option desktop sort, and updated chips (`FilterToolbar.tsx`, `fw06Filter.test.ts`) — `phase-1/audit-fixes` (`60fa5b8`, Judge `100/100`, `61/61` web tests)
+- [x] **FW-07** — Slim `HeroMasthead.tsx` (removed eyebrow & CSS `capitalize`, concise Explore copy), moved Theme toggle & Sign-in into `Header.tsx`, and added 1-tap mobile `Desktop`/`Phone`/`Favorites` nav (`fw07Layout.test.ts`) — `phase-1/audit-fixes` (`60fa5b8`, Judge `100/100`)
+- [x] **FW-08** — Suppress duplicate native search clear `×`, restore search focus while preserving other filters on clear, and deduplicate Reset controls (`FilterToolbar.tsx`, `WallpaperGrid.tsx`, `fw08SearchControls.test.ts`) — `phase-1/audit-fixes` (pending commit)
+- [x] **FW-09** — Shareable `?q=...` search URL parameter with `replaceState` for query edits and `pushState` for route/viewer transitions (`src/utils/seo.ts`, `src/App.tsx`, `fw09SearchUrl.test.ts`) — `phase-1/audit-fixes` (pending commit)
 
-### Queued (`FW-08` – `FW-19` — Remaining 12 Tickets)
-- [ ] **FW-08** — Remove duplicate search clear (`×`) / reset buttons; distinguish clearing text (keeping focus & filters) from full Reset
-- [ ] **FW-09** — Make search queries shareable via `?q=...` URL param cleanly across Back & reload without per-keystroke history churn
+### Queued (`FW-10` – `FW-19` — Remaining 10 Tickets)
 - [ ] **FW-10** — Polish theme button accessibility semantics (remove misleading `aria-pressed` on action button / match toggle), `currentColor` SVGs, and singular/plural download count grammar (`1 full-res download` vs `2 full-res downloads`)
 - [ ] **FW-11** — Standardize `thumbnailUrl` + `previewUrl` delivery & idempotent `--dry-run` repair script across remaining legacy records (disposable tests only)
 - [ ] **FW-12** — Verify cross-browser original download behavior (Chrome/Safari/Firefox click, keyboard, middle-click, Save Link As), readable filenames, and single download count (`0` on previews)
