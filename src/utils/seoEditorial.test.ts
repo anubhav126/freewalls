@@ -241,12 +241,16 @@ test('EDITORIAL_CONTENT meets >= 300 words, <= 6 strong tags, unique safe links,
   assert.ok(wordsAll.length >= wordsProseOnly.length);
 
   let strongCount = 0;
+  const strongValues = new Set<string>();
   const allUrls = new Set<string>();
   const allLinks: string[] = [];
 
   const checkSegments = (segments: EditorialSegment[]) => {
     for (const seg of segments) {
-      if (seg.type === 'strong') strongCount += 1;
+      if (seg.type === 'strong') {
+        strongCount += 1;
+        strongValues.add(seg.value.trim().toLowerCase());
+      }
       if (seg.type === 'internal') {
         allLinks.push(seg.path);
         allUrls.add(seg.path);
@@ -286,9 +290,19 @@ test('EDITORIAL_CONTENT meets >= 300 words, <= 6 strong tags, unique safe links,
   }
 
   assert.ok(strongCount >= 1 && strongCount <= 6, `Expected <= 6 <strong> tags, got ${strongCount}`);
+  assert.equal(strongValues.size, strongCount, 'Editorial <strong> highlights should not repeat');
   assert.equal(allLinks.length, allUrls.size, 'Editorial links must all be unique');
   assert.ok(allUrls.has('/desktop'));
   assert.ok(allUrls.has('/phone'));
+
+  // FW-14: Align About copy with shipped web vs. mobile features
+  const fullEditorialText = wordsProseOnly.join(' ');
+  assert.ok(!/\b4K monitors\b/i.test(fullEditorialText), 'Avoid overclaiming 4K monitors for all uploads');
+  assert.ok(!/\bpersonal collections\b/i.test(fullEditorialText), 'Avoid claiming unshipped personal collections');
+  assert.ok(
+    /Google on the web/i.test(fullEditorialText) && /Apple and Google in the iOS app/i.test(fullEditorialText),
+    'Qualify Apple Sign-In as iOS app only and Google Sign-In on the web',
+  );
 });
 
 test('getShareLinks and HOME_SHARE_LINKS sanitize URLs and generate unique HTTPS share intents', () => {

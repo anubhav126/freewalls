@@ -117,7 +117,7 @@ test('FW-07 Header keeps primary nav reachable on mobile and groups theme and si
   // Theme toggle and Google Sign-in live in Header with >= 44px touch targets
   assert.match(
     lightSignedOutMarkup,
-    /aria-label="Switch to dark mode"[^>]*aria-pressed="false"[^>]*class="[^"]*\bmin-h-\[44px\][^"]*\bmin-w-\[44px\]/,
+    /aria-label="Switch to dark mode"[^>]*class="[^"]*\bmin-h-\[44px\][^"]*\bmin-w-\[44px\]/,
   );
   assert.match(lightSignedOutMarkup, /Sign in with Google/);
   assert.match(lightSignedOutMarkup, /Upload Photo/);
@@ -138,7 +138,8 @@ test('FW-07 Header keeps primary nav reachable on mobile and groups theme and si
       onToggleTheme: noop,
     }),
   );
-  assert.match(loadingMarkup, /aria-label="Switch to light mode"[^>]*aria-pressed="true"/);
+  assert.match(loadingMarkup, /aria-label="Switch to light mode"/);
+  assert.doesNotMatch(loadingMarkup, /aria-label="Switch to light mode"[^>]*aria-pressed=/);
   assert.match(loadingMarkup, /Signing in\.\.\./);
 });
 

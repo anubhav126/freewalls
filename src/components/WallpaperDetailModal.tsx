@@ -38,6 +38,14 @@ import {
 } from '../utils/wallpaperFilters';
 import { downloadWallpaperFile } from '../utils/wallpaperDownload';
 
+/**
+ * Formats the wallpaper download count with singular/plural grammar.
+ */
+export function formatDownloadCountLabel(count: number): string {
+  const safeCount = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  return `${safeCount.toLocaleString('en-US')} ${safeCount === 1 ? 'full-res download' : 'full-res downloads'}`;
+}
+
 interface WallpaperDetailModalProps {
   wallpaper: WallpaperItem | null;
   isFavorited: boolean;
@@ -1042,7 +1050,7 @@ export function WallpaperDetailModal({
 
             <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
               <span className="font-mono tabular-nums">
-                {wallpaper.downloadsCount.toLocaleString()} full-res downloads
+                {formatDownloadCountLabel(wallpaper.downloadsCount)}
               </span>
 
               {canDelete && (

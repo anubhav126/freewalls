@@ -7,9 +7,9 @@ Execute **Phase 1** inside Free Walls using Antigravity's **`dev-orchestrator`**
 
 ---
 
-## Live Phase 1 Ticket Checklist (`9 / 19 Done`)
+## Live Phase 1 Ticket Checklist (`13 / 19 Done`)
 
-### Done (`FW-01` – `FW-09` — On `phase-1/audit-fixes`)
+### Done (`FW-01` – `FW-12`, `FW-14` — On `phase-1/audit-fixes`)
 
 - [x] **FW-01** — Restore Midnight Frame HEIC decode/preview (`api/_lib/heicDecoder.ts`, `api/_lib/previewRepair.ts`, `src/utils/viewerMedia.ts`, `src/utils/uploadPreview.ts`, manual Retry UX) — `fix/fw01-fw02-recovery` (`49c4a63`, Judge `98/100`)
 - [x] **FW-02** — Keep keyboard focus inside dialogs (`src/utils/modalFocus.ts`, `inert` background, Escape/focus restoration across Detail, Lightbox, Upload & Filter Sheet) — `fix/fw01-fw02-recovery` (`49c4a63`, Judge `98/100`)
@@ -18,15 +18,15 @@ Execute **Phase 1** inside Free Walls using Antigravity's **`dev-orchestrator`**
 - [x] **FW-05** — Sticky download info near preview with original format, dimensions, size (`getDownloadInfo`) & gated JPEG-copy action (`fw05DownloadInfo.test.ts`) — `fix/fw03-fw05-audit` (`919bab3` / `659138b`, Judge `100/100`)
 - [x] **FW-06** — Unambiguous radio-group filter semantics (`Captured with`, `Orientation`), arrow-key navigation, single-row 3-option desktop sort, and updated chips (`FilterToolbar.tsx`, `fw06Filter.test.ts`) — `phase-1/audit-fixes` (`60fa5b8`, Judge `100/100`, `61/61` web tests)
 - [x] **FW-07** — Slim `HeroMasthead.tsx` (removed eyebrow & CSS `capitalize`, concise Explore copy), moved Theme toggle & Sign-in into `Header.tsx`, and added 1-tap mobile `Desktop`/`Phone`/`Favorites` nav (`fw07Layout.test.ts`) — `phase-1/audit-fixes` (`60fa5b8`, Judge `100/100`)
-- [x] **FW-08** — Suppress duplicate native search clear `×`, restore search focus while preserving other filters on clear, and deduplicate Reset controls (`FilterToolbar.tsx`, `WallpaperGrid.tsx`, `fw08SearchControls.test.ts`) — `phase-1/audit-fixes` (pending commit)
-- [x] **FW-09** — Shareable `?q=...` search URL parameter with `replaceState` for query edits and `pushState` for route/viewer transitions (`src/utils/seo.ts`, `src/App.tsx`, `fw09SearchUrl.test.ts`) — `phase-1/audit-fixes` (pending commit)
+- [x] **FW-08** — Suppress duplicate native search clear `×`, restore search focus while preserving other filters on clear, and deduplicate Reset controls (`FilterToolbar.tsx`, `WallpaperGrid.tsx`, `fw08SearchControls.test.ts`) — `phase-1/audit-fixes` (`496cea1`, Judge `100/100`, `74/74` web tests)
+- [x] **FW-09** — Shareable `?q=...` search URL parameter with `replaceState` for query edits and `pushState` for route/viewer transitions (`src/utils/seo.ts`, `src/App.tsx`, `fw09SearchUrl.test.ts`) — `phase-1/audit-fixes` (`496cea1`, Judge `100/100`)
+- [x] **FW-10** — Action `aria-label` theme button without misleading `aria-pressed`, decorative button SVGs, and singular/plural download count grammar (`Header.tsx`, `WallpaperDetailModal.tsx`, `fw10IconsGrammar.test.ts`) — `phase-1/audit-fixes` (pending commit)
+- [x] **FW-11** — Hardened `thumbnailUrl` + `previewUrl` delivery parity across web & mobile and idempotent `--dry-run` repair validation (`previewRepair.ts`, `wallpaperUrls.ts`, `fw11ThumbDelivery.test.ts`) — `phase-1/audit-fixes` (pending commit)
+- [x] **FW-12** — Hardened original file downloads with readable filenames, AbortController timeout, 0-byte checks, reliable blob URL revocation, and fallback handling (`wallpaperDownload.ts`, `fw12Downloads.test.ts`) — `phase-1/audit-fixes` (pending commit)
+- [x] **FW-14** — Aligned About editorial copy honestly with shipped web vs. iOS features, reduced repeated `<strong>` highlights, and kept `>= 300` semantic words (`seoContent.ts`, `seoEditorial.test.ts`) — `phase-1/audit-fixes` (pending commit)
 
-### Queued (`FW-10` – `FW-19` — Remaining 10 Tickets)
-- [ ] **FW-10** — Polish theme button accessibility semantics (remove misleading `aria-pressed` on action button / match toggle), `currentColor` SVGs, and singular/plural download count grammar (`1 full-res download` vs `2 full-res downloads`)
-- [ ] **FW-11** — Standardize `thumbnailUrl` + `previewUrl` delivery & idempotent `--dry-run` repair script across remaining legacy records (disposable tests only)
-- [ ] **FW-12** — Verify cross-browser original download behavior (Chrome/Safari/Firefox click, keyboard, middle-click, Save Link As), readable filenames, and single download count (`0` on previews)
+### Queued (`FW-13`, `FW-15` – `FW-19` — Remaining 6 Tickets)
 - [ ] **FW-13** — Use `"Search wallpapers…"` on narrow `320`/`390` screens, add fading/chevron tag strip scroll cue (hidden at end), and scroll keyboard-focused tags into view
-- [ ] **FW-14** — Align About editorial claims (`seoContent.ts`) honestly with web vs. mobile capabilities (remove web Apple Sign-In claim & reduce bold repetition)
 - [ ] **FW-15** — Add short permitted-use summary beside Download linking to verified `#terms-use` anchor in `LegalPage.tsx` + keyboard-accessible `Report issue` flow
 - [ ] **FW-16** — Extend keyboard access: visible-on-focus `"Skip to gallery"` link targeting `#gallery-results`, visible focus rings in both themes, and `index / total` viewer position indicator within filtered results (aligning cleanly with `resolveViewerKeyShortcut` added in `FW-01`/`FW-02`)
 - [ ] **FW-17** — Dock or reserve space so the floating back-to-top button never crowds footer `Privacy` / `Terms` links

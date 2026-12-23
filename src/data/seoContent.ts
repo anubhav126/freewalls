@@ -231,12 +231,10 @@ export const EDITORIAL_CONTENT: {
   intro: [
     { type: 'text', value: 'Free Walls brings together ' },
     { type: 'strong', value: 'original photography' },
-    { type: 'text', value: ' made ' },
-    { type: 'strong', value: 'for every screen, free forever' },
     {
       type: 'text',
       value:
-        '. Photographers share crisp landscape desktop scenes and vertical portrait smartphone backgrounds directly from mirrorless cameras, DSLRs, and mobile phones with zero paywalls, forced sign-ups, artificial re-compression, or distracting watermarks. Every image remains freely accessible for personal desktop, tablet, and smartphone setups.',
+        ' for your phone or desktop, free forever. Photographers share crisp landscape desktop scenes and vertical portrait smartphone backgrounds directly from mirrorless cameras, DSLRs, and mobile phones with zero paywalls, forced sign-ups, or distracting watermarks. Download the original file or open any photo to inspect its camera settings.',
     },
   ],
   pillars: [
@@ -254,14 +252,14 @@ export const EDITORIAL_CONTENT: {
           {
             type: 'text',
             value:
-              ' intact so 4K monitors, Retina laptops, ultrawide setups, and high-density OLED panels stay razor-sharp. One-click downloads save original uncropped pixels with full tonal detail rather than compressed social-media thumbnails.',
+              ' intact so desktop monitors, laptops, and mobile displays get the sharpest version uploaded. One-click downloads save original uncropped pixels with full tonal detail rather than compressed social-media thumbnails.',
           },
         ],
         [
           {
             type: 'text',
             value:
-              'Browse widescreen photography curated for desktop workspaces or vertical portrait compositions framed specifically for tall mobile displays. Lightweight edge previews keep browsing fast and smoothly upgrade to full quality when inspecting any wallpaper up close.',
+              'Browse landscape photography suited for desktop workspaces or vertical portrait compositions framed specifically for tall phone displays. Lightweight edge previews keep the gallery fast and smoothly upgrade to full quality when you open any photo up close.',
           },
         ],
       ],
@@ -292,7 +290,7 @@ export const EDITORIAL_CONTENT: {
           { type: 'strong', value: 'automatic EXIF metadata' },
           {
             type: 'text',
-            value: ' on every detail view so enthusiasts can study how each shot was captured.',
+            value: ' on detail views so enthusiasts can study how each shot was captured.',
           },
         ],
         [
@@ -320,7 +318,7 @@ export const EDITORIAL_CONTENT: {
           {
             type: 'text',
             value:
-              'Visitors can discover curated photography, filter by camera gear, tags, or orientation, and save full-resolution wallpapers instantly without registration or tracking cookies. Signing in with Google or Apple unlocks cross-device favorites, personal collections, and direct full-quality uploads.',
+              'Visitors can discover curated photography, filter by camera gear, tags, or orientation, and save full-resolution wallpapers instantly without registration. Signing in with Google on the web (or Apple and Google in the iOS app) unlocks cross-device favorites and direct full-quality uploads.',
           },
         ],
         [

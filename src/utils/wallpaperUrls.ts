@@ -7,7 +7,7 @@ function clean(url: unknown): string {
 }
 
 function isWallpaperBlob(url: string): boolean {
-  return /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\/wallpapers\//i.test(url);
+  return /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\/wallpapers\/[^\s?#]+/i.test(url);
 }
 
 /** A proxy URL is WebP even when its query names a HEIC original. */
