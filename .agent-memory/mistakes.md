@@ -122,3 +122,11 @@ Every agent reads matching entries before starting new work.
 - **Prevention Rule:** Use buildViewerHistoryStep + resolveViewerCloseTransition (viewerNavigation.ts) so closing unwinds -depth to gallery scrollY while tag/query/photographer/terms links suppress unwind.
 - **Verify Check:** npx.cmd tsx --test src/utils/viewerNavigation.test.ts
 
+## M-0016: WallpaperGrid cache-to-live hydration (30->80) reset restored visibleCount to 18 and IntersectionObserver final-batch load unmounted focused Load more without rescuing focus; direct fetch swallowed offline/error vs not-found and unmounted modal on retry
+- **Date:** 2026-12-23T20:01:44.262Z
+- **Domain:** gallery-navigation | **Caught by:** judge
+- **Files:** `src/components/WallpaperGrid.tsx`, `src/App.tsx`, `src/lib/firebase.ts`, `src/components/UnavailableWallpaperModal.tsx`
+- **Root Cause:** WallpaperGrid inferred filter changes from list length/head ID instead of explicit filterKey/resetSeq, observer omitted activeElement check on Load more button, and fetchPublicWallpaperById returned null on errors
+- **Prevention Rule:** Key grid pagination resets on explicit filterKey + monotonic restoreSeq rather than array length hydration; rescue focus before IntersectionObserver removes focused Load more on final batch; distinguish lookup network failure from not-found and keep recovery dialog mounted while retrying
+- **Verify Check:** npx.cmd tsx --test src/utils/task10GridOrder.test.ts src/utils/viewerNavigation.test.ts src/utils/modalFocus.test.ts
+

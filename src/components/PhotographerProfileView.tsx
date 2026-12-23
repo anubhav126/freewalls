@@ -4,6 +4,7 @@ import type { PhotographerProfileSummary } from '../utils/photographerProfile';
 import { WallpaperCard } from './WallpaperCard';
 
 export interface PhotographerProfileViewProps {
+  resultsId?: string;
   profile: PhotographerProfileSummary;
   favoriteIds: ReadonlySet<string>;
   onBackToGallery: () => void;
@@ -16,6 +17,7 @@ export interface PhotographerProfileViewProps {
  * Shareable photographer profile view displaying public uploads, stats, and camera gear.
  */
 export function PhotographerProfileView({
+  resultsId = 'gallery-results',
   profile,
   favoriteIds,
   onBackToGallery,
@@ -23,14 +25,17 @@ export function PhotographerProfileView({
   onToggleFavorite,
   onTrackDownload,
 }: PhotographerProfileViewProps) {
+  const safeResultsId = resultsId.trim() || 'gallery-results';
   const displayName = profile.displayName || 'Photographer';
   const initial = (displayName.charAt(0) || 'P').toUpperCase();
   const hasItems = profile.found && profile.items.length > 0;
 
   return (
     <section
+      id={safeResultsId}
+      tabIndex={-1}
       aria-label={hasItems ? `${displayName} photographer profile` : 'Photographer profile'}
-      className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8"
+      className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 rounded-2xl"
     >
       <div>
         <button

@@ -454,15 +454,38 @@ export async function fetchPublicWallpapers(initialFeed: WallpaperItem[] = []): 
   }
 }
 
-export async function fetchPublicWallpaperById(id: string): Promise<WallpaperItem | null> {
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return null;
+export type PublicWallpaperLookupResult =
+  | { status: 'found'; wallpaper: WallpaperItem }
+  | { status: 'not-found' }
+  | { status: 'offline' }
+  | { status: 'error' };
+
+export async function fetchPublicWallpaperLookup(
+  id: string,
+): Promise<PublicWallpaperLookupResult> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return { status: 'not-found' };
   try {
     const snap = await getDoc(doc(db, 'wallpapers', id));
-    if (!snap.exists()) return null;
-    return publicDocToWallpaper(snap.id, snap.data());
-  } catch {
-    return null;
+    if (!snap.exists()) return { status: 'not-found' };
+    const wallpaper = publicDocToWallpaper(snap.id, snap.data());
+    if (!wallpaper) return { status: 'not-found' };
+    return { status: 'found', wallpaper };
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code ?? '')
+        : '';
+    const offline =
+      (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+      code === 'unavailable' ||
+      code === 'firestore/unavailable';
+    return { status: offline ? 'offline' : 'error' };
   }
+}
+
+export async function fetchPublicWallpaperById(id: string): Promise<WallpaperItem | null> {
+  const result = await fetchPublicWallpaperLookup(id);
+  return result.status === 'found' ? result.wallpaper : null;
 }
 
 export async function fetchUserFavoriteIds(uid: string): Promise<string[]> {

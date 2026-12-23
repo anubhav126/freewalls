@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { UnavailableWallpaperModal } from '../components/UnavailableWallpaperModal';
 import { activateAccessibleDialog, isEditableElement } from './modalFocus';
 
 test('arrow shortcuts ignore editing targets and tolerate non-element event targets', () => {
@@ -76,18 +79,27 @@ function fixture(t: test.TestContext) {
     return event.defaultPrevented;
   }
   const closed: Item[] = [];
-  function open(dialog: Item, initial?: Item, restore?: Item) {
+  function open(
+    dialog: Item,
+    initial?: Item,
+    restore?: Item,
+    resolveFallbackFocus?: (
+      docArg: Document,
+      canFocusEl: (el: HTMLElement | null | undefined) => boolean,
+    ) => HTMLElement | null,
+  ) {
     const release = activateAccessibleDialog(asEl(dialog), () => ({
       open: true,
       onClose: () => closed.push(dialog),
       containerRef: { current: asEl(dialog) },
       initialFocusRef: { current: initial ? asEl(initial) : null },
       restoreFocusRef: { current: restore ? asEl(restore) : null },
+      resolveFallbackFocus,
     }));
     t.after(release);
     return release;
   }
-  return { Item, doc, body, root, gallery, trigger, detail, close, open, press, closed };
+  return { Item, doc, body, root, gallery, trigger, detail, close, open, press, closed, asEl };
 }
 
 test('open, wrap, recover lost focus, and cope with disappearing or disabled controls', t => {
@@ -188,4 +200,75 @@ test('direct entry falls back to gallery; simultaneous layer teardown returns to
   assert.equal(gallery.attrs.has('inert'), true);
   inner();
   assert.equal(doc.activeElement, trigger);
+});
+
+test('resolveFallbackFocus recovers remounted card trigger after reload or falls back safely to #gallery-results', t => {
+  const { Item, doc, body, gallery, trigger, detail, close, open, asEl } = fixture(t);
+  const remountedTrigger = new Item(gallery);
+  body.focus();
+  open(detail, close, undefined, (_d, canFocusEl) =>
+    canFocusEl(asEl(remountedTrigger)) ? asEl(remountedTrigger) : null,
+  )();
+  assert.equal(doc.activeElement, remountedTrigger);
+
+  // If resolved trigger is disabled/unfocusable, fall back cleanly to #gallery-results
+  remountedTrigger.setAttribute('disabled', '');
+  trigger.isConnected = false;
+  body.focus();
+  open(detail, close, trigger, (_d, canFocusEl) =>
+    canFocusEl(asEl(remountedTrigger)) ? asEl(remountedTrigger) : null,
+  )();
+  assert.equal(doc.activeElement, gallery);
+});
+
+test('UnavailableWallpaperModal renders accessible recovery markup for not-found and offline states', () => {
+  const noop = () => {};
+  const notFoundHtml = renderToStaticMarkup(
+    createElement(UnavailableWallpaperModal, {
+      status: 'not-found',
+      wallpaperId: 'missing-wp',
+      onClose: noop,
+    }),
+  );
+  assert.match(notFoundHtml, /role="dialog"/);
+  assert.match(notFoundHtml, /aria-modal="true"/);
+  assert.match(notFoundHtml, /Wallpaper unavailable/);
+  assert.match(notFoundHtml, /Browse gallery/);
+  assert.doesNotMatch(notFoundHtml, /Try again/);
+
+  const offlineHtml = renderToStaticMarkup(
+    createElement(UnavailableWallpaperModal, {
+      status: 'offline',
+      wallpaperId: 'offline-wp',
+      onClose: noop,
+      onRetry: noop,
+    }),
+  );
+  assert.match(offlineHtml, /Unable to load wallpaper offline/);
+  assert.match(offlineHtml, /Browse gallery/);
+  assert.match(offlineHtml, /Try again/);
+
+  const errorHtml = renderToStaticMarkup(
+    createElement(UnavailableWallpaperModal, {
+      status: 'error',
+      wallpaperId: 'err-wp',
+      onClose: noop,
+      onRetry: noop,
+    }),
+  );
+  assert.match(errorHtml, /Could not load wallpaper right now/);
+  assert.match(errorHtml, /Try again/);
+
+  const retryingHtml = renderToStaticMarkup(
+    createElement(UnavailableWallpaperModal, {
+      status: 'error',
+      retrying: true,
+      wallpaperId: 'err-wp',
+      onClose: noop,
+      onRetry: noop,
+    }),
+  );
+  assert.match(retryingHtml, /Retrying…/);
+  assert.match(retryingHtml, /aria-busy="true"/);
+  assert.match(retryingHtml, /disabled=""/);
 });

@@ -7,6 +7,10 @@ interface DialogOptions {
   initialFocusRef?: RefObject<HTMLElement | null>;
   restoreFocusRef?: RefObject<HTMLElement | null>;
   fallbackFocusSelector?: string;
+  resolveFallbackFocus?: (
+    doc: Document,
+    canFocusElement: (el: HTMLElement | null | undefined) => boolean,
+  ) => HTMLElement | null;
   trapFocus?: boolean;
   closeOnEscape?: boolean;
 }
@@ -143,8 +147,13 @@ export function activateAccessibleDialog(container: HTMLElement, options: () => 
     } else if (outer) {
       (tabStops(outer.container)[0] ?? outer.container).focus({ preventScroll: true });
     } else {
-      const gallery = doc.querySelector<HTMLElement>(options().fallbackFocusSelector ?? '#gallery-results');
-      if (canFocus(gallery)) gallery.focus({ preventScroll: true });
+      const resolved = options().resolveFallbackFocus?.(doc, canFocus);
+      if (canFocus(resolved)) {
+        resolved.focus({ preventScroll: true });
+      } else {
+        const gallery = doc.querySelector<HTMLElement>(options().fallbackFocusSelector ?? '#gallery-results');
+        if (canFocus(gallery)) gallery.focus({ preventScroll: true });
+      }
     }
     if (outer) outer.release = isolate(outer.container);
   };

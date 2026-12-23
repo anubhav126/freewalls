@@ -142,7 +142,7 @@ export const WallpaperCard = memo(function WallpaperCard({
   return (
     <article
       data-testid="wallpaper-card"
-      className="break-inside-avoid mb-7 group min-w-0"
+      className="group min-w-0"
     >
       {/* Image stage with natural landscape or portrait aspect ratio */}
       <div
@@ -152,6 +152,7 @@ export const WallpaperCard = memo(function WallpaperCard({
         {isProcessing || isFailed ? (
           <button
             type="button"
+            data-wallpaper-trigger={wallpaper.id}
             onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); onOpenDetail(wallpaper); }}
             aria-label={`Inspect ${wallpaper.title} by ${wallpaper.uploaderName}`}
             className="block w-full h-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
@@ -161,6 +162,7 @@ export const WallpaperCard = memo(function WallpaperCard({
         ) : (
           <a
             ref={openerRef}
+            data-wallpaper-trigger={wallpaper.id}
             href={detailHref}
             onClick={(e) => {
               if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
@@ -221,14 +223,14 @@ export const WallpaperCard = memo(function WallpaperCard({
 
         {!isProcessing && !isFailed && (
           <>
-            {/* Subtle scrim on hover for action legibility */}
+            {/* Subtle scrim on hover for action legibility; always visible on touch/coarse-pointer devices */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/45 via-black/15 to-transparent opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-within:opacity-100 transition-opacity duration-200"
+              className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/45 via-black/15 to-transparent opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 transition-opacity duration-200"
             />
 
             {/* Quick actions: Favorite + Full-Quality Download (44px tap targets) */}
-            <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
+            <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
               <button
                 type="button"
                 onClick={() => onToggleFavorite(wallpaper)}

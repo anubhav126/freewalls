@@ -16,7 +16,7 @@ import {
   auth,
   deleteWallpaperInFirestore,
   ensureUserProfile,
-  fetchPublicWallpaperById,
+  fetchPublicWallpaperLookup,
   getWallpaperPreviewUrl,
   incrementWallpaperDownloadsInFirestore,
   readFavoriteWallpaperIds,
@@ -48,11 +48,18 @@ import { WallpaperGrid } from './components/WallpaperGrid';
 import { EditorialSection } from './components/EditorialSection';
 import { BackToTopButton, SkipToGalleryLink } from './components/FooterBackToTop';
 import { PhotographerProfileView } from './components/PhotographerProfileView';
+import { UnavailableWallpaperModal } from './components/UnavailableWallpaperModal';
 import { summarizePhotographerProfile } from './utils/photographerProfile';
 import { selectRelatedWallpapers } from './utils/relatedWallpapers';
 import {
   buildViewerHistoryStep,
+  mergeInitialRouteStateWithHistory,
+  resolveGalleryReturnFocusTarget,
+  resolveUnavailableCloseAction,
   resolveViewerCloseTransition,
+  resolveWallpaperSelectionStatus,
+  sanitizeSavedFilterState,
+  serializeFilterResetKey,
   type ViewerHistorySnapshot,
 } from './utils/viewerNavigation';
 import { syncThemeColorMeta } from './utils/themeColor';
@@ -144,22 +151,32 @@ function readInitialRouteState(): {
   wallpaperId: string | null;
   legalDoc: LegalDocKind | null;
   photographerUid: string | null;
+  initialScrollY: number | null;
+  initialVisibleCount: number | null;
 } {
   if (typeof window === 'undefined') {
-    return { filters: DEFAULT_FILTERS, wallpaperId: null, legalDoc: null, photographerUid: null };
+    return {
+      filters: DEFAULT_FILTERS,
+      wallpaperId: null,
+      legalDoc: null,
+      photographerUid: null,
+      initialScrollY: null,
+      initialVisibleCount: null,
+    };
   }
   const parsed = parseLocationToRouteState(window.location.pathname, window.location.search);
+  const merged = mergeInitialRouteStateWithHistory({
+    parsed,
+    historyState: window.history.state,
+    defaultFilters: DEFAULT_FILTERS,
+  });
   return {
-    filters: {
-      ...DEFAULT_FILTERS,
-      orientation: parsed.orientation,
-      selectedTag: parsed.selectedTag,
-      searchQuery: parsed.searchQuery,
-      colorTone: parsed.colorTone ?? 'all',
-    },
+    filters: merged.filters,
     wallpaperId: parsed.wallpaperId,
     legalDoc: parsed.legalDoc,
     photographerUid: parsed.photographerUid ?? null,
+    initialScrollY: merged.initialScrollY,
+    initialVisibleCount: merged.initialVisibleCount,
   };
 }
 
@@ -194,6 +211,11 @@ function FreeWallsApp() {
   const [firestoreWallpapers, setFirestoreWallpapers] = useState<WallpaperItem[]>(readInitialFeed);
   const [ownWallpapers, setOwnWallpapers] = useState<WallpaperItem[]>([]);
   const [directPhoto, setDirectPhoto] = useState<WallpaperItem | null>(null);
+  const [directFetchState, setDirectFetchState] = useState<
+    'idle' | 'loading' | 'loaded' | 'not-found' | 'offline' | 'error'
+  >('idle');
+  const [lastRecoveryStatus, setLastRecoveryStatus] = useState<'offline' | 'error' | null>(null);
+  const [directFetchAttempt, setDirectFetchAttempt] = useState(0);
 
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => new Set(readGuestFavorites()));
   const userRef = useRef<User | null>(user);
@@ -213,7 +235,20 @@ function FreeWallsApp() {
   const [photographerUid, setPhotographerUid] = useState<string | null>(
     initialRouteRef.current.photographerUid,
   );
+  const [gridVisibleCount, setGridVisibleCount] = useState<number | undefined>(
+    () => initialRouteRef.current.initialVisibleCount ?? undefined,
+  );
+  const [gridRestoreRevision, setGridRestoreRevision] = useState(0);
+  const visibleCountRef = useRef<number>(initialRouteRef.current.initialVisibleCount ?? 18);
+  const pendingRestoreScrollYRef = useRef<number | null>(initialRouteRef.current.initialScrollY);
+  const filtersRef = useRef<WallpaperFilterState>(filters);
+  filtersRef.current = filters;
+  const legalDocRef = useRef<LegalDocKind | null>(legalDoc);
+  legalDocRef.current = legalDoc;
+  const photographerUidRef = useRef<string | null>(photographerUid);
+  photographerUidRef.current = photographerUid;
   const skipHistoryPushRef = useRef(true);
+  const replaceHistoryNextRef = useRef(false);
   const prevHistoryRouteRef = useRef<{
     pathname: string;
     wallpaperId: string | null;
@@ -352,20 +387,39 @@ function FreeWallsApp() {
 
   // A direct wallpaper link may point outside the limited gallery query. Keep it
   // separate so it never makes a confirmed empty catalog appear populated.
-  const selectionInFeed = firestoreWallpapers.some((photo) => photo.id === selectedWallpaperId);
+  const selectionInFeedOrOwn =
+    firestoreWallpapers.some((photo) => photo.id === selectedWallpaperId) ||
+    ownWallpapers.some((photo) => photo.id === selectedWallpaperId);
   useEffect(() => {
-    if (!selectedWallpaperId || selectionInFeed) {
+    if (!selectedWallpaperId || selectionInFeedOrOwn) {
       setDirectPhoto(null);
+      setDirectFetchState(selectionInFeedOrOwn ? 'loaded' : 'idle');
+      setLastRecoveryStatus(null);
       return;
     }
     let active = true;
-    void fetchPublicWallpaperById(selectedWallpaperId).then((photo) => {
-      if (active) setDirectPhoto(photo);
+    setDirectFetchState('loading');
+    void fetchPublicWallpaperLookup(selectedWallpaperId).then((result) => {
+      if (!active) return;
+      if (result.status === 'found') {
+        setDirectPhoto(result.wallpaper);
+        setDirectFetchState('loaded');
+        setLastRecoveryStatus(null);
+        return;
+      }
+      setDirectPhoto(null);
+      if (result.status === 'not-found') {
+        setDirectFetchState('not-found');
+        setLastRecoveryStatus(null);
+        return;
+      }
+      setDirectFetchState(result.status);
+      setLastRecoveryStatus(result.status);
     });
     return () => {
       active = false;
     };
-  }, [selectedWallpaperId, selectionInFeed, publicFeed.status]);
+  }, [selectedWallpaperId, selectionInFeedOrOwn, directFetchAttempt]);
 
   const allWallpapers = firestoreWallpapers;
 
@@ -421,6 +475,30 @@ function FreeWallsApp() {
     [allWallpapers, ownWallpapers, selectedWallpaperId, directPhoto],
   );
 
+  const selectionStatus = useMemo(
+    () =>
+      resolveWallpaperSelectionStatus({
+        selectedWallpaperId,
+        inFeedOrOwn: Boolean(
+          selectedWallpaperId &&
+            [...allWallpapers, ...ownWallpapers].some((w) => w.id === selectedWallpaperId),
+        ),
+        directPhotoId: directPhoto?.id ?? null,
+        directFetchState,
+        publicFeedStatus: publicFeed.status,
+        stickyRecoveryStatus: lastRecoveryStatus,
+      }),
+    [
+      selectedWallpaperId,
+      allWallpapers,
+      ownWallpapers,
+      directPhoto,
+      directFetchState,
+      publicFeed.status,
+      lastRecoveryStatus,
+    ],
+  );
+
   const relatedWallpapers = useMemo(
     () => selectRelatedWallpapers(allWallpapers, selectedWallpaper),
     [allWallpapers, selectedWallpaper],
@@ -446,28 +524,133 @@ function FreeWallsApp() {
       setPhotographerUid(parsed.photographerUid ?? null);
       const saved = (
         event.state as {
-          freewallsGallery?: { filters?: WallpaperFilterState; scrollY?: number };
+          freewallsGallery?: {
+            filters?: WallpaperFilterState;
+            scrollY?: number;
+            visibleCount?: number;
+          };
         } | null
       )?.freewallsGallery;
       if (saved?.filters && !parsed.legalDoc && !parsed.photographerUid) {
-        setFilters(saved.filters);
-        if (!parsed.wallpaperId && typeof saved.scrollY === 'number' && Number.isFinite(saved.scrollY)) {
-          requestAnimationFrame(() => window.scrollTo({ top: saved.scrollY, behavior: 'instant' }));
+        const sanitized = sanitizeSavedFilterState(saved.filters, DEFAULT_FILTERS);
+        setFilters(
+          parsed.wallpaperId
+            ? sanitized
+            : {
+                ...sanitized,
+                tab: sanitized.tab,
+                orientation: parsed.orientation,
+                selectedTag: parsed.selectedTag,
+                searchQuery: parsed.searchQuery,
+                colorTone: parsed.colorTone ?? 'all',
+              },
+        );
+        setGridVisibleCount(
+          typeof saved.visibleCount === 'number' &&
+            Number.isFinite(saved.visibleCount) &&
+            saved.visibleCount >= 18
+            ? Math.floor(saved.visibleCount)
+            : undefined,
+        );
+        setGridRestoreRevision((rev) => rev + 1);
+        if (!parsed.wallpaperId && typeof saved.scrollY === 'number' && Number.isFinite(saved.scrollY) && saved.scrollY >= 0) {
+          pendingRestoreScrollYRef.current = saved.scrollY;
         }
         return;
       }
-      setFilters((prev) => ({
-        ...prev,
-        tab: 'explore',
-        orientation: parsed.orientation,
-        selectedTag: parsed.selectedTag,
-        searchQuery: parsed.searchQuery,
-        colorTone: parsed.colorTone ?? 'all',
-      }));
+      setGridVisibleCount(undefined);
+      setGridRestoreRevision((rev) => rev + 1);
+      if (!parsed.legalDoc && !parsed.photographerUid) {
+        setFilters({
+          ...DEFAULT_FILTERS,
+          tab: 'explore',
+          orientation: parsed.orientation,
+          selectedTag: parsed.selectedTag,
+          searchQuery: parsed.searchQuery,
+          colorTone: parsed.colorTone ?? 'all',
+        });
+        if (!parsed.wallpaperId && typeof saved?.scrollY === 'number' && Number.isFinite(saved.scrollY) && saved.scrollY >= 0) {
+          pendingRestoreScrollYRef.current = saved.scrollY;
+        }
+      }
+    };
+    const handlePageHide = () => {
+      if (
+        selectedWallpaperIdRef.current ||
+        legalDocRef.current ||
+        photographerUidRef.current
+      ) {
+        return;
+      }
+      const existing =
+        typeof window.history.state === 'object' && window.history.state !== null
+          ? (window.history.state as Record<string, unknown>)
+          : {};
+      window.history.replaceState(
+        {
+          ...existing,
+          freewallsGallery: {
+            filters: filtersRef.current,
+            scrollY: window.scrollY,
+            viewerDepth: 0,
+            visibleCount: visibleCountRef.current,
+          },
+        },
+        '',
+      );
     };
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
   }, []);
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      legalDoc ||
+      photographerUid ||
+      selectedWallpaperId ||
+      pendingRestoreScrollYRef.current === null
+    ) {
+      return;
+    }
+    if (visibleWallpapers.length === 0 && activeFeedStatus === 'loading') {
+      return;
+    }
+    const targetY = pendingRestoreScrollYRef.current;
+    pendingRestoreScrollYRef.current = null;
+    const raf = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: targetY, behavior: 'instant' });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [legalDoc, photographerUid, selectedWallpaperId, visibleWallpapers.length, activeFeedStatus]);
+
+  const wasShowingSubpageRef = useRef(Boolean(legalDoc || photographerUid));
+  useEffect(() => {
+    const isShowingSubpage = Boolean(legalDoc || photographerUid);
+    const leftSubpageToGallery = wasShowingSubpageRef.current && !isShowingSubpage;
+    wasShowingSubpageRef.current = isShowingSubpage;
+    if (!leftSubpageToGallery || selectedWallpaperId || typeof document === 'undefined') {
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active.isConnected) return;
+      const target = resolveGalleryReturnFocusTarget({
+        doc: document,
+        opener: null,
+        wallpaperId: null,
+        fallbackSelector: '#gallery-results',
+        canFocusElement: (el): el is HTMLElement =>
+          Boolean(el && el.isConnected && el.getClientRects().length > 0),
+      });
+      target?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [legalDoc, photographerUid, selectedWallpaperId]);
 
   useEffect(() => {
     syncDocumentSeo({
@@ -500,13 +683,16 @@ function FreeWallsApp() {
         new URLSearchParams(window.location.search).has('w') &&
         selectedWallpaperId
       ) {
-        window.history.replaceState(null, '', targetFullUrl);
+        window.history.replaceState(window.history.state, '', targetFullUrl);
       }
       return;
     }
 
+    const forceReplace = replaceHistoryNextRef.current;
+    replaceHistoryNextRef.current = false;
+
     const currentFullUrl = `${window.location.pathname.replace(/\/+$/, '') || '/'}${window.location.search}`;
-    const mode = resolveHistoryNavigationMode({
+    const computedMode = resolveHistoryNavigationMode({
       currentFullUrl,
       targetFullUrl,
       prevPathname: prevHistoryRouteRef.current.pathname,
@@ -516,6 +702,7 @@ function FreeWallsApp() {
       prevLegalDoc: prevHistoryRouteRef.current.legalDoc,
       nextLegalDoc: legalDoc,
     });
+    const mode = forceReplace && computedMode !== 'none' ? 'replace' : computedMode;
     const previousWallpaperId = prevHistoryRouteRef.current.wallpaperId;
     const previousPhotographerUid = prevHistoryRouteRef.current.photographerUid;
     const { nextState, replaceBaseState } = buildViewerHistoryStep({
@@ -523,6 +710,7 @@ function FreeWallsApp() {
       mode,
       filters,
       scrollY: window.scrollY,
+      visibleCount: visibleCountRef.current,
       prevWallpaperId: previousWallpaperId,
       nextWallpaperId: selectedWallpaperId,
       prevPhotographerUid: previousPhotographerUid,
@@ -730,7 +918,15 @@ function FreeWallsApp() {
         });
         setOwnWallpapers((prev) => prev.filter((item) => item.id !== wallpaper.id));
         setDirectPhoto((photo) => (photo?.id === wallpaper.id ? null : photo));
-        setSelectedWallpaperId(null);
+        const action = resolveUnavailableCloseAction({
+          historyState: typeof window !== 'undefined' ? window.history.state : null,
+        });
+        if (action.action === 'history-go' && typeof window !== 'undefined') {
+          window.history.go(action.delta);
+        } else {
+          replaceHistoryNextRef.current = true;
+          setSelectedWallpaperId(null);
+        }
         showNotice('Wallpaper deleted');
       } catch (err) {
         console.error('Could not delete wallpaper:', err);
@@ -850,14 +1046,44 @@ function FreeWallsApp() {
   };
 
   const updateFilters = (patch: Partial<WallpaperFilterState>) => {
+    setGridVisibleCount(undefined);
     setFilters((prev) => ({ ...prev, ...patch }));
   };
 
   const clearFilters = useCallback(() => {
+    setGridVisibleCount(undefined);
     setFilters((prev) => ({
       ...DEFAULT_FILTERS,
       tab: prev.tab,
     }));
+  }, []);
+
+  const handleVisibleCountChange = useCallback((count: number) => {
+    visibleCountRef.current = count;
+    if (
+      typeof window === 'undefined' ||
+      selectedWallpaperIdRef.current ||
+      legalDocRef.current ||
+      photographerUidRef.current
+    ) {
+      return;
+    }
+    const existing =
+      typeof window.history.state === 'object' && window.history.state !== null
+        ? (window.history.state as Record<string, unknown>)
+        : {};
+    window.history.replaceState(
+      {
+        ...existing,
+        freewallsGallery: {
+          filters: filtersRef.current,
+          scrollY: window.scrollY,
+          viewerDepth: 0,
+          visibleCount: count,
+        },
+      },
+      '',
+    );
   }, []);
 
   const handleOpenUpload = useCallback((event?: React.MouseEvent<HTMLElement>) => {
@@ -891,7 +1117,22 @@ function FreeWallsApp() {
     }
     setSelectedWallpaperId(null);
   }, []);
-  const handleSwitchToExplore = useCallback(() => setFilters(DEFAULT_FILTERS), []);
+  const handleCloseUnavailableViewer = useCallback(() => {
+    const action = resolveUnavailableCloseAction({
+      historyState: typeof window !== 'undefined' ? window.history.state : null,
+    });
+    if (action.action === 'history-go' && typeof window !== 'undefined') {
+      window.history.go(action.delta);
+      return;
+    }
+    replaceHistoryNextRef.current = true;
+    setSelectedWallpaperId(null);
+  }, []);
+  const handleSwitchToExplore = useCallback(() => {
+    pendingRestoreScrollYRef.current = null;
+    setGridVisibleCount(undefined);
+    setFilters(DEFAULT_FILTERS);
+  }, []);
   const handleToggleFavoriteSync = useCallback(
     (item: WallpaperItem) => {
       void handleToggleFavorite(item);
@@ -916,6 +1157,8 @@ function FreeWallsApp() {
         authLoading={authLoading}
         isDark={isDark}
         onSelectExplore={() => {
+          pendingRestoreScrollYRef.current = null;
+          setGridVisibleCount(undefined);
           setLegalDoc(null);
           setPhotographerUid(null);
           setFilters((prev) => ({
@@ -926,6 +1169,8 @@ function FreeWallsApp() {
           }));
         }}
         onSelectOrientation={(orientation) => {
+          pendingRestoreScrollYRef.current = null;
+          setGridVisibleCount(undefined);
           setLegalDoc(null);
           setPhotographerUid(null);
           setFilters((prev) => ({
@@ -936,11 +1181,15 @@ function FreeWallsApp() {
           }));
         }}
         onSelectFavorites={() => {
+          pendingRestoreScrollYRef.current = null;
+          setGridVisibleCount(undefined);
           setLegalDoc(null);
           setPhotographerUid(null);
           setFilters((prev) => ({ ...prev, tab: 'favorites' }));
         }}
         onSelectUploads={() => {
+          pendingRestoreScrollYRef.current = null;
+          setGridVisibleCount(undefined);
           setLegalDoc(null);
           setPhotographerUid(null);
           setFilters((prev) => ({ ...prev, tab: 'uploads' }));
@@ -1039,7 +1288,11 @@ function FreeWallsApp() {
               loadStatus={activeFeedStatus}
               onRetryLoad={retryActiveFeed}
               activeTab={filters.tab}
+              filterKey={serializeFilterResetKey(filters)}
+              restoreRevision={gridRestoreRevision}
               favoriteIds={favoriteIds}
+              initialVisibleCount={gridVisibleCount}
+              onVisibleCountChange={handleVisibleCountChange}
               onOpenDetail={handleOpenDetailOrStatus}
               onToggleFavorite={handleToggleFavoriteSync}
               onTrackDownload={handleTrackDownload}
@@ -1057,14 +1310,16 @@ function FreeWallsApp() {
 
             {filters.tab === 'explore' && (
               <EditorialSection
-                onSelectOrientation={(orientation) =>
+                onSelectOrientation={(orientation) => {
+                  pendingRestoreScrollYRef.current = null;
+                  setGridVisibleCount(undefined);
                   setFilters((prev) => ({
                     ...prev,
                     tab: 'explore',
                     orientation,
                     selectedTag: null,
-                  }))
-                }
+                  }));
+                }}
                 onCopySiteLink={() => {
                   if (
                     typeof navigator !== 'undefined' &&
@@ -1168,11 +1423,14 @@ function FreeWallsApp() {
             onTrackDownload={handleTrackDownload}
             onSelectTag={(tag) => {
               suppressCloseUnwindOnce();
+              pendingRestoreScrollYRef.current = null;
+              setGridVisibleCount(undefined);
               setSelectedWallpaperId(null);
               setFilters((prev) => ({ ...prev, tab: 'explore', selectedTag: tag }));
             }}
             onSelectPhotographer={(uid) => {
               suppressCloseUnwindOnce();
+              pendingRestoreScrollYRef.current = null;
               setLegalDoc(null);
               setSelectedWallpaperId(null);
               setPhotographerUid(uid);
@@ -1181,6 +1439,8 @@ function FreeWallsApp() {
             onSelectRelated={(item) => setSelectedWallpaperId(item.id)}
             onSelectQuery={(queryText) => {
               suppressCloseUnwindOnce();
+              pendingRestoreScrollYRef.current = null;
+              setGridVisibleCount(undefined);
               setSelectedWallpaperId(null);
               setFilters({
                 ...DEFAULT_FILTERS,
@@ -1193,6 +1453,26 @@ function FreeWallsApp() {
           />
         </Suspense>
       )}
+
+      {!selectedWallpaper &&
+        selectedWallpaperId &&
+        (selectionStatus === 'not-found' ||
+          selectionStatus === 'offline' ||
+          selectionStatus === 'error') && (
+          <UnavailableWallpaperModal
+            status={selectionStatus}
+            retrying={directFetchState === 'loading'}
+            wallpaperId={selectedWallpaperId}
+            restoreFocusRef={detailTrigger}
+            onClose={handleCloseUnavailableViewer}
+            onRetry={() => {
+              setDirectFetchAttempt((n) => n + 1);
+              if (publicFeed.status === 'offline' || publicFeed.status === 'failed') {
+                publicFeed.retry();
+              }
+            }}
+          />
+        )}
 
       {uploadOpen && (
         <Suspense fallback={null}>

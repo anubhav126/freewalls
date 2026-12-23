@@ -25,6 +25,7 @@ import type { WallpaperItem } from '../types/wallpaper';
 import { LEGAL_CONTACT_EMAIL } from '../data/legalContent';
 import { useViewerMedia } from '../utils/viewerMedia';
 import { useAccessibleDialog } from '../utils/modalFocus';
+import { resolveGalleryReturnFocusTarget } from '../utils/viewerNavigation';
 import {
   LightboxOverlay,
   QualityBadge,
@@ -249,6 +250,10 @@ export function WallpaperDetailModal({
 
   const inFlightDownloadRef = useRef(false);
   const downloadGenerationRef = useRef(0);
+  const lastWallpaperIdRef = useRef<string | null>(wallpaperId);
+  if (wallpaperId) {
+    lastWallpaperIdRef.current = wallpaperId;
+  }
   const detailDialogRef = useRef<HTMLDivElement | null>(null);
   const detailCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const zoomTriggerBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -267,6 +272,14 @@ export function WallpaperDetailModal({
     initialFocusRef: detailCloseBtnRef,
     restoreFocusRef,
     fallbackFocusSelector: '#gallery-results',
+    resolveFallbackFocus: (doc, canFocusEl) =>
+      resolveGalleryReturnFocusTarget({
+        doc,
+        opener: null,
+        wallpaperId: lastWallpaperIdRef.current,
+        fallbackSelector: '#gallery-results',
+        canFocusElement: canFocusEl,
+      }),
     trapFocus: !isLightboxActive,
     closeOnEscape: !isLightboxActive,
   });

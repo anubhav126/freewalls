@@ -4,13 +4,176 @@ import type { GalleryTab, WallpaperItem } from '../types/wallpaper';
 import { WallpaperCard } from './WallpaperCard';
 import type { GalleryLoadStatus } from '../utils/galleryLoad';
 
-const INITIAL_VISIBLE_COUNT = 18;
-const LOAD_MORE_STEP = 18;
+export const INITIAL_VISIBLE_COUNT = 18;
+export const LOAD_MORE_STEP = 18;
 
-interface MasonryBlock {
-  key: string;
-  startIndex: number;
-  columns: WallpaperItem[][];
+export function sanitizeVisibleCount(value?: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return INITIAL_VISIBLE_COUNT;
+  }
+  return Math.max(INITIAL_VISIBLE_COUNT, Math.floor(value));
+}
+
+export function getWallpaperGridClassName(columnCount: number): string {
+  if (columnCount === 2) return 'grid grid-cols-2 gap-6 items-start min-w-0';
+  if (columnCount === 1) return 'grid grid-cols-1 gap-6 items-start min-w-0';
+  return 'grid grid-cols-3 gap-6 items-start min-w-0';
+}
+
+export interface LoadMoreTransition {
+  currentVisible: number;
+  nextCount: number;
+  firstNewIndex: number;
+  isFinalBatch: boolean;
+}
+
+export function computeLoadMoreTransition(
+  visibleCount: number,
+  totalCount: number,
+  step = LOAD_MORE_STEP,
+): LoadMoreTransition {
+  const safeTotal = Number.isFinite(totalCount) && totalCount > 0 ? Math.floor(totalCount) : 0;
+  const currentVisible = Math.min(sanitizeVisibleCount(visibleCount), safeTotal);
+  const safeStep = Number.isFinite(step) && step > 0 ? Math.floor(step) : LOAD_MORE_STEP;
+  const nextCount = Math.min(safeTotal, currentVisible + safeStep);
+  return {
+    currentVisible,
+    nextCount,
+    firstNewIndex: currentVisible,
+    isFinalBatch: nextCount >= safeTotal,
+  };
+}
+
+export function resolveNextVisibleCount(params: {
+  prevVisibleCount: number;
+  sanitizedInitialVisibleCount: number;
+  filterKeyChanged: boolean;
+  restoreChanged: boolean;
+}): number {
+  if (params.restoreChanged) {
+    return params.sanitizedInitialVisibleCount;
+  }
+  if (params.filterKeyChanged) {
+    return INITIAL_VISIBLE_COUNT;
+  }
+  return params.prevVisibleCount;
+}
+
+export interface LoadMoreBatchTriggerParams {
+  currentVisibleCount: number;
+  wallpapers: ReadonlyArray<{ id: string }>;
+  triggerSource: 'button' | 'observer';
+  loadMoreButton: Element | null;
+  gridContainer: ParentNode | null;
+  scheduleFrame?: (callback: () => void) => number | null;
+  applyVisibleCount: (nextCount: number) => void;
+  restoreFocus?: typeof restoreFocusAfterLoadMore;
+  doc?: { activeElement: Element | null; body: Element | null } | null;
+}
+
+export function triggerLoadMoreBatch(params: LoadMoreBatchTriggerParams): number | null {
+  const {
+    currentVisibleCount,
+    wallpapers,
+    triggerSource,
+    loadMoreButton,
+    gridContainer,
+    scheduleFrame = scheduleAnimationFrame,
+    applyVisibleCount,
+    restoreFocus = restoreFocusAfterLoadMore,
+  } = params;
+  const { currentVisible, nextCount, firstNewIndex, isFinalBatch } = computeLoadMoreTransition(
+    currentVisibleCount,
+    wallpapers.length,
+  );
+  if (nextCount <= currentVisible) {
+    return null;
+  }
+  const activeDoc =
+    params.doc ??
+    (loadMoreButton as { ownerDocument?: { activeElement: Element | null; body: Element | null } } | null)
+      ?.ownerDocument ??
+    (typeof document !== 'undefined' ? document : null);
+  const observerWithButtonFocus =
+    triggerSource === 'observer' && Boolean(loadMoreButton && activeDoc?.activeElement === loadMoreButton);
+  const shouldRescueFocus =
+    isFinalBatch && (triggerSource === 'button' || observerWithButtonFocus);
+  const firstNewWallpaperId = wallpapers[firstNewIndex]?.id ?? '';
+
+  applyVisibleCount(nextCount);
+
+  if (shouldRescueFocus && firstNewWallpaperId) {
+    return scheduleFrame(() => {
+      restoreFocus({
+        container: gridContainer,
+        firstNewWallpaperId,
+        loadMoreButton,
+        doc: activeDoc,
+      });
+    });
+  }
+  return null;
+}
+
+export function findWallpaperTrigger(
+  container: ParentNode | null,
+  wallpaperId: string,
+): HTMLElement | null {
+  if (!container || !wallpaperId) return null;
+  const triggers = container.querySelectorAll<HTMLElement>('[data-wallpaper-trigger]');
+  for (const el of triggers) {
+    if (el.getAttribute('data-wallpaper-trigger') === wallpaperId) {
+      return el;
+    }
+  }
+  return null;
+}
+
+export function restoreFocusAfterLoadMore(params: {
+  container: ParentNode | null;
+  firstNewWallpaperId: string;
+  loadMoreButton: Element | null;
+  doc?: { activeElement: Element | null; body: Element | null } | null;
+}): boolean {
+  const { container, firstNewWallpaperId, loadMoreButton } = params;
+  if (!container || !firstNewWallpaperId) return false;
+  const doc =
+    params.doc ??
+    (container as { ownerDocument?: { activeElement: Element | null; body: Element | null } })
+      .ownerDocument ??
+    (typeof document !== 'undefined' ? document : null);
+  const active = doc?.activeElement ?? null;
+  const body = doc?.body ?? null;
+  const activeConnected =
+    active && 'isConnected' in active ? Boolean((active as Element).isConnected) : true;
+  if (active && active !== body && activeConnected && active !== loadMoreButton) {
+    return false;
+  }
+  const trigger = findWallpaperTrigger(container, firstNewWallpaperId);
+  if (!trigger) return false;
+  trigger.focus();
+  return true;
+}
+
+function scheduleAnimationFrame(callback: () => void): number | null {
+  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    return window.requestAnimationFrame(callback);
+  }
+  if (typeof requestAnimationFrame === 'function') {
+    return requestAnimationFrame(callback);
+  }
+  return null;
+}
+
+function cancelScheduledAnimationFrame(handle: number | null): void {
+  if (handle === null) return;
+  if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+    window.cancelAnimationFrame(handle);
+    return;
+  }
+  if (typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(handle);
+  }
 }
 
 function getColumnCount(): number {
@@ -29,7 +192,11 @@ interface WallpaperGridProps {
   onRetryLoad?: () => void;
   hasSavedFavorites?: boolean;
   activeTab: GalleryTab;
+  filterKey?: string;
+  restoreRevision?: number;
   favoriteIds: ReadonlySet<string>;
+  initialVisibleCount?: number;
+  onVisibleCountChange?: (count: number) => void;
   onOpenDetail: (wallpaper: WallpaperItem) => void;
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
   onTrackDownload: (wallpaper: WallpaperItem) => void;
@@ -50,7 +217,11 @@ export function WallpaperGrid({
   onRetryLoad,
   hasSavedFavorites = false,
   activeTab,
+  filterKey,
+  restoreRevision = 0,
   favoriteIds,
+  initialVisibleCount,
+  onVisibleCountChange,
   onOpenDetail,
   onToggleFavorite,
   onTrackDownload,
@@ -61,9 +232,22 @@ export function WallpaperGrid({
   onOpenUpload,
   onSwitchToExplore,
 }: WallpaperGridProps) {
+  const sanitizedInitialVisibleCount = sanitizeVisibleCount(initialVisibleCount);
+  const effectiveFilterKey = filterKey ?? activeTab;
   const [columnCount, setColumnCount] = useState<number>(getColumnCount);
-  const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_COUNT);
+  const [visibleCount, setVisibleCount] = useState<number>(sanitizedInitialVisibleCount);
+  const visibleCountRef = useRef<number>(visibleCount);
+  visibleCountRef.current = visibleCount;
+  const gridRef = useRef<HTMLDivElement | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreButtonRef = useRef<HTMLButtonElement | null>(null);
+  const loadMoreRafRef = useRef<number | null>(null);
+  const prevInitialRef = useRef<number>(sanitizedInitialVisibleCount);
+  const prevFilterKeyRef = useRef<string>(effectiveFilterKey);
+  const prevRestoreRevisionRef = useRef<number>(restoreRevision);
+  const lastReportedCountRef = useRef<number>(sanitizedInitialVisibleCount);
+  const onVisibleCountChangeRef = useRef(onVisibleCountChange);
+  onVisibleCountChangeRef.current = onVisibleCountChange;
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -81,67 +265,100 @@ export function WallpaperGrid({
     };
   }, []);
 
-  const listSignature = `${activeTab}:${wallpapers.length}:${wallpapers[0]?.id ?? ''}`;
   useEffect(() => {
-    setVisibleCount(INITIAL_VISIBLE_COUNT);
-  }, [listSignature]);
+    const restoreChanged =
+      prevRestoreRevisionRef.current !== restoreRevision ||
+      prevInitialRef.current !== sanitizedInitialVisibleCount;
+    const filterKeyChanged = prevFilterKeyRef.current !== effectiveFilterKey;
+
+    prevInitialRef.current = sanitizedInitialVisibleCount;
+    prevRestoreRevisionRef.current = restoreRevision;
+    prevFilterKeyRef.current = effectiveFilterKey;
+
+    if (!restoreChanged && !filterKeyChanged) {
+      return;
+    }
+
+    const nextVisible = resolveNextVisibleCount({
+      prevVisibleCount: visibleCountRef.current,
+      sanitizedInitialVisibleCount,
+      filterKeyChanged,
+      restoreChanged,
+    });
+    if (restoreChanged) {
+      lastReportedCountRef.current = nextVisible;
+    }
+    visibleCountRef.current = nextVisible;
+    setVisibleCount(nextVisible);
+  }, [effectiveFilterKey, restoreRevision, sanitizedInitialVisibleCount]);
+
+  useEffect(() => {
+    if (visibleCount === lastReportedCountRef.current) return;
+    lastReportedCountRef.current = visibleCount;
+    onVisibleCountChangeRef.current?.(visibleCount);
+  }, [visibleCount]);
+
+  useEffect(() => {
+    return () => {
+      cancelScheduledAnimationFrame(loadMoreRafRef.current);
+    };
+  }, []);
 
   const hasMore = visibleCount < wallpapers.length;
+  const remainingCount = Math.max(0, wallpapers.length - visibleCount);
 
   useEffect(() => {
     const sentinel = loadMoreRef.current;
     if (!sentinel || !hasMore || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisibleCount((prev) => Math.min(wallpapers.length, prev + LOAD_MORE_STEP));
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        const raf = triggerLoadMoreBatch({
+          currentVisibleCount: visibleCountRef.current,
+          wallpapers,
+          triggerSource: 'observer',
+          loadMoreButton: loadMoreButtonRef.current,
+          gridContainer: gridRef.current,
+          applyVisibleCount: (nextCount) => {
+            visibleCountRef.current = nextCount;
+            setVisibleCount(nextCount);
+          },
+        });
+        if (raf !== null) {
+          cancelScheduledAnimationFrame(loadMoreRafRef.current);
+          loadMoreRafRef.current = raf;
         }
       },
       { rootMargin: '600px 0px' },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMore, wallpapers.length]);
+  }, [hasMore, wallpapers]);
 
   const renderedWallpapers = useMemo(
     () => wallpapers.slice(0, visibleCount),
     [wallpapers, visibleCount],
   );
 
-  // Chunk into balanced masonry blocks so off-screen blocks skip layout/paint and top cards stay in row order
-  const masonryBlocks = useMemo(() => {
-    const blockSize = columnCount === 3 ? 9 : 6;
-    const blocks: MasonryBlock[] = [];
-
-    for (let i = 0; i < renderedWallpapers.length; i += blockSize) {
-      const slice = renderedWallpapers.slice(i, i + blockSize);
-      const columns: WallpaperItem[][] = Array.from({ length: columnCount }, () => []);
-      const heights = new Array<number>(columnCount).fill(0);
-
-      for (const item of slice) {
-        const rawRatio = item.width > 0 && item.height > 0 ? item.width / item.height : 0.75;
-        const clampedRatio = Math.max(0.62, Math.min(1.5, rawRatio));
-        const weight = 1 / clampedRatio + 0.32;
-
-        let shortestCol = 0;
-        for (let c = 1; c < columnCount; c++) {
-          if (heights[c] < heights[shortestCol]) {
-            shortestCol = c;
-          }
-        }
-        columns[shortestCol].push(item);
-        heights[shortestCol] += weight;
-      }
-
-      blocks.push({
-        key: slice.map((w) => w.id).join('-'),
-        startIndex: i,
-        columns,
-      });
+  const handleLoadMore = () => {
+    const raf = triggerLoadMoreBatch({
+      currentVisibleCount: visibleCountRef.current,
+      wallpapers,
+      triggerSource: 'button',
+      loadMoreButton: loadMoreButtonRef.current,
+      gridContainer: gridRef.current,
+      applyVisibleCount: (nextCount) => {
+        visibleCountRef.current = nextCount;
+        setVisibleCount(nextCount);
+      },
+    });
+    if (raf !== null) {
+      cancelScheduledAnimationFrame(loadMoreRafRef.current);
+      loadMoreRafRef.current = raf;
     }
+  };
 
-    return blocks;
-  }, [renderedWallpapers, columnCount]);
+  const gridClassName = getWallpaperGridClassName(columnCount);
 
   const collectionName = activeTab === 'favorites' ? 'favorites'
     : activeTab === 'uploads' ? 'uploads' : 'wallpapers';
@@ -325,45 +542,40 @@ export function WallpaperGrid({
           Refreshing {collectionName}…
         </p>
       )}
-      <div data-testid="wallpaper-grid" className="space-y-0">
-        {masonryBlocks.map((block) => (
-          <div
-            key={block.key}
-            style={
-              block.startIndex > 0
-                ? { contentVisibility: 'auto', containIntrinsicSize: '1px 900px' }
-                : undefined
-            }
-            className={
-              columnCount === 3
-                ? 'grid grid-cols-3 gap-6 items-start min-w-0'
-                : columnCount === 2
-                  ? 'grid grid-cols-2 gap-6 items-start min-w-0'
-                  : 'grid grid-cols-1 gap-6 items-start min-w-0'
-            }
-          >
-            {block.columns.map((colItems, colIdx) => (
-              <div key={colIdx} className="min-w-0">
-                {colItems.map((wallpaper) => (
-                  <WallpaperCard
-                    key={wallpaper.id}
-                    wallpaper={wallpaper}
-                    isFavorited={favoriteIds.has(wallpaper.id)}
-                    priority={block.startIndex === 0 ? 'high' : 'normal'}
-                    onOpenDetail={onOpenDetail}
-                    onToggleFavorite={onToggleFavorite}
-                    onTrackDownload={onTrackDownload}
-                    onDeleteFailed={onDeleteFailed}
-                    onRetryFailed={onRetryFailed}
-                    onSelectPhotographer={onSelectPhotographer}
-                  />
-                ))}
-              </div>
-            ))}
-          </div>
+      <div
+        ref={gridRef}
+        data-testid="wallpaper-grid"
+        className={gridClassName}
+      >
+        {renderedWallpapers.map((wallpaper, index) => (
+          <WallpaperCard
+            key={wallpaper.id}
+            wallpaper={wallpaper}
+            isFavorited={favoriteIds.has(wallpaper.id)}
+            priority={index < columnCount ? 'high' : 'normal'}
+            onOpenDetail={onOpenDetail}
+            onToggleFavorite={onToggleFavorite}
+            onTrackDownload={onTrackDownload}
+            onDeleteFailed={onDeleteFailed}
+            onRetryFailed={onRetryFailed}
+            onSelectPhotographer={onSelectPhotographer}
+          />
         ))}
-        {hasMore && <div ref={loadMoreRef} aria-hidden="true" className="h-12" />}
       </div>
+      {hasMore && (
+        <div className="mt-8 flex flex-col items-center">
+          <button
+            ref={loadMoreButtonRef}
+            type="button"
+            data-testid="gallery-load-more"
+            onClick={handleLoadMore}
+            className="min-h-11 px-5 py-2.5 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm font-medium text-zinc-900 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-950"
+          >
+            Load more ({remainingCount} remaining)
+          </button>
+          <div ref={loadMoreRef} aria-hidden="true" className="h-6 w-full" />
+        </div>
+      )}
     </section>
   );
 }

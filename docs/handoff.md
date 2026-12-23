@@ -8,22 +8,24 @@ Use this document when continuing work in a new session or another AI model (Cod
 
 | Item | State |
 | :--- | :--- |
-| **Main Checkout (`d:\Study\freewalls\freewalls`)** | Checked out on **`miscellaneous`**, reconciling `cd72b28` (Phase 3 `VC-01`–`VC-10`) + `feature` (`dbab161`, including `9f5ea57` & `b28afc8`) ahead of `main` (`91d6564`). |
-| **Completed `main` Baseline (`P1_SHA` -> `P2_SHA`)** | `276d5dc` (Phase 1 `FW-01`–`FW-19`) -> `91d6564` (Phase 2 `R1`–`R3`, `R5`–`R8`; `R4` removed; fast-forward merged to `main` and `miscellaneous`). |
-| **Reconciled State on `miscellaneous`** | Includes Phase 3 (`VC-01`–`VC-10`), `firestore.rules` `M-0010`/`M-0013` fix, `api/process-upload.ts` `ownsWallpaperForUpload`, `/photographer/:id` SSR, `tools/palette-backfill.ts`, Task 9 (`galleryLoad.ts` recovery + Retry UI), `M-0011` replacement capture reset, `viewerNavigation` depth unwind (`M-0012`/`M-0015`), and mobile `retryWallpaper`/`Related photographs`/`focalLength35mm`/direct `View photo` parity. |
-| **Sibling Branch (`D:\Study\freewalls\freewalls-feature`)** | `feature` (`dbab161`) — source worktree inspected read-only during reconciliation. |
+| **Main Checkout (`d:\Study\freewalls\freewalls`)** | Checked out on **`miscellaneous`** (`fce74f4` == `main` == `origin/main` == `origin/miscellaneous`), with Task 10 implemented locally pending human review & commit. |
+| **Completed `main` Baseline (`P1_SHA` -> `P2_SHA` -> `fce74f4`)** | `276d5dc` (Phase 1 `FW-01`–`FW-19`) -> `91d6564` (Phase 2 `R1`–`R3`, `R5`–`R8`; `R4` removed) -> `fce74f4` (Phase 3 `VC-01`–`VC-10` + `feature` reconciliation + Task 9). |
+| **Reconciled State on `miscellaneous`** | Includes `fce74f4` baseline plus local Task 10 changes (`WallpaperGrid.tsx` row-ordered reading order, `filterKey`/`restoreRevision` hydration & final-batch Load more focus rescue, `WallpaperCard.tsx` fine-hover gating & `data-wallpaper-trigger`, `UnavailableWallpaperModal.tsx` not-found/offline/error recovery, `firebase.ts` `fetchPublicWallpaperLookup`, `viewerNavigation.ts` reload/vanished-card/focus helpers, `modalFocus.ts`, `App.tsx` wiring; `199/199` web tests, `31/31` mobile tests, `6/6` rules tests, `4/4` evals). |
+| **Sibling Branch (`D:\Study\freewalls\freewalls-feature`)** | `feature` (`dbab161`) — reconciled into `fce74f4`. |
 
 ---
 
 ## 2. Live Progress Summary
 
 - **Phase 1 ([`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md)):** **`19 / 19` Done (`FW-01`–`FW-19`)** — merged on `main` @ `276d5dc`.
-- **Phase 2 ([`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md)):** **`7 / 7` Done (`R1`, `R2`, `R3`, `R5`, `R6`, `R7`, `R8`; `R4` removed)** — web merged on `main` @ `91d6564`; mobile parity & `M-0011`/`M-0013`/rules fixes reconciled onto `miscellaneous`.
-- **Phase 3 ([`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md)):** **`10 / 10` Done (`VC-01`–`VC-10` on `miscellaneous` `cd72b28`)**.
-- **Audit Follow-ups ([`docs/ui-agent-tasks.md`](./ui-agent-tasks.md)):** **Task 9 Done** (`galleryLoad.ts` + retry recovery reconciled onto `miscellaneous`); **Tasks `10`–`12`** queued after `main` merge, `firestore.rules` deploy, and live browser verification.
+- **Phase 2 ([`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md)):** **`7 / 7` Done (`R1`, `R2`, `R3`, `R5`, `R6`, `R7`, `R8`; `R4` removed)** — web merged on `main` @ `91d6564`; mobile parity & `M-0011`/`M-0013`/rules fixes merged @ `fce74f4`.
+- **Phase 3 ([`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md)):** **`10 / 10` Done (`VC-01`–`VC-10` merged on `main` @ `fce74f4`)**.
+- **Audit Follow-ups ([`docs/ui-agent-tasks.md`](./ui-agent-tasks.md)):** **Task 9 Done** (`fce74f4`); **Task 10 Implemented & Verified** (`199/199` web tests, pending review/commit); **Tasks `11`–`12`** awaiting explicit product confirmation (Explore pagination > 80; merge vs separate guest Favorites).
 
 ### Next Step
-- Complete verification & Human Review Gate on reconciled `miscellaneous`, merge `miscellaneous` -> `main`, deploy updated `firestore.rules` & run live browser check (`VC-10`), then implement Tasks `10`–`12` in [`docs/ui-agent-tasks.md`](./ui-agent-tasks.md).
+- Complete Human Review Gate & commit/merge Task 10 on `miscellaneous`/`main`.
+- External user setup needed: publish `firestore.rules` in Firebase Console (or run `npx firebase login`) and enable `chrome://inspect/#remote-debugging` for live Chrome DevTools viewport verification (`VC-10`).
+- Confirm Task 11 (Explore pagination > 80) and Task 12 (guest Favorites merge policy) product decisions before starting Tasks 11–12 in [`docs/ui-agent-tasks.md`](./ui-agent-tasks.md).
 
 ---
 
