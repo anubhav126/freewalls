@@ -692,6 +692,9 @@ function FreeWallsApp() {
         activeTab={filters.tab}
         activeOrientation={filters.orientation}
         isSignedIn={Boolean(user)}
+        user={user}
+        authLoading={authLoading}
+        isDark={isDark}
         onSelectExplore={() => {
           setLegalDoc(null);
           setFilters((prev) => ({
@@ -719,6 +722,9 @@ function FreeWallsApp() {
           setFilters((prev) => ({ ...prev, tab: 'uploads' }));
         }}
         onOpenUpload={handleOpenUpload}
+        onSignIn={() => void handleSignIn()}
+        onSignOut={() => void handleSignOut()}
+        onToggleTheme={() => setIsDark((prev) => !prev)}
       />
 
       <main className="flex-1">
@@ -740,16 +746,9 @@ function FreeWallsApp() {
         ) : (
           <>
             <HeroMasthead
-              user={user}
-              authLoading={authLoading}
               authError={authError}
-              isDark={isDark}
-              totalCount={allWallpapers.length}
               orientation={filters.tab === 'explore' ? filters.orientation : 'all'}
               selectedTag={filters.tab === 'explore' ? filters.selectedTag : null}
-              onSignIn={() => void handleSignIn()}
-              onSignOut={() => void handleSignOut()}
-              onToggleTheme={() => setIsDark((prev) => !prev)}
             />
 
             <FilterToolbar

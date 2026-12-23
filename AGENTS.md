@@ -4,17 +4,38 @@ Work from the repository root. These rules apply even if hooks or subagents are 
 Antigravity uses its installed `dev-orchestrator` plugin as described in [CLAUDE.md](CLAUDE.md).
 Codex uses the project files below, not Antigravity's Python workflow or tool names.
 
-## Start with memory
+## Start with memory & branch pre-flight
 
-Before work, query relevant prior mistakes and carry applicable prevention rules into the plan:
+Before work, inspect all branches, worktrees, working-tree edits, and prior mistakes so work done
+on sibling branches or in another model session is never missed:
 
 ```sh
+git status --short
+git worktree list
+git log --all --oneline --decorate -n 15
 node tools/dev-orchestrator/scripts/memory_store.mjs query --cwd . --q "<domain or files>"
 ```
 
-Use [memory-loop](.agents/skills/memory-loop/SKILL.md) to record errors, regressions, missed edge
-cases and review corrections with their causes, prevention rules and repeatable checks. Both clients
-share [.agent-memory/mistakes.md](.agent-memory/mistakes.md) and the corresponding JSONL store.
+- Check out or branch from the latest active integration branch (or merge approved checkpoints)
+  instead of stranding `main` behind, and avoid running `git merge` in read-only checks (see `M-0009`).
+- Clear or isolate redundant aborted edits before dispatching workers, and prune retired temporary
+  worktrees once their branch is integrated.
+- Use [memory-loop](.agents/skills/memory-loop/SKILL.md) to record errors, regressions, missed edge
+  cases and review corrections with their causes, prevention rules and repeatable checks. Both clients
+  share [.agent-memory/mistakes.md](.agent-memory/mistakes.md) and the corresponding JSONL store.
+
+## Keep docs & live phase checklists synced
+
+Store architectural walkthroughs, audit reports, handoffs and phase plans ([Phase 1](docs/phases/phase-1-audit-fixes.md),
+[Phase 2](docs/phases/phase-2-roadmap.md), [Phase 3](docs/phases/phase-3-craft-cleanup.md),
+[Handoff](docs/handoff.md)) inside [docs/](docs/README.md) with repo-relative links, and register
+every new planning or audit Markdown file in [docs/README.md](docs/README.md). Keep ephemeral per-run
+worker logs in Antigravity artifacts.
+
+Treat the ticket checklists at the top of each file in `docs/phases/` and [docs/README.md](docs/README.md)
+as the live shared ledger across Antigravity and Codex: whenever a batch finishes (before running
+`verify_gate.mjs stamp`) or when switching sessions/models, mark finished tickets `[x]` with the
+branch, commit SHA, and verified test counts, and refresh [docs/handoff.md](docs/handoff.md).
 
 ## Divide, implement and verify
 
@@ -49,7 +70,9 @@ Never use `--no-verify`. Before `git merge`, `git rebase`, `git cherry-pick`, `g
 `gh pr merge`, follow [eval-and-judge](.agents/skills/eval-and-judge/SKILL.md). Require fresh
 verification and an independent [rubric](tools/dev-orchestrator/evals/rubric.json) PASS
 (≥85/100 with no automatic failures, including skipped edge cases, stale checks or repeated mistakes).
-Only then record the actual score, substituting it for SCORE:
+Before `verify_gate.mjs stamp`, update the live checklist in the active `docs/phases/` file (and
+[docs/README.md](docs/README.md) / [docs/handoff.md](docs/handoff.md) when handing off). Only then
+record the actual Judge score, substituting it for SCORE:
 
 ```sh
 node tools/dev-orchestrator/scripts/verify_gate.mjs stamp --cwd . --verify-passed --judge-passed --judge-score SCORE

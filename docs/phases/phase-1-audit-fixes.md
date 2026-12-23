@@ -1,0 +1,71 @@
+# Free Walls · Phase 1 Plan — Audit Fixes (`FW-01` – `FW-19`)
+
+Execute **Phase 1** inside Free Walls using Antigravity's **`dev-orchestrator`** / Codex system ([`AGENTS.md`](../../AGENTS.md), [`CLAUDE.md`](../../CLAUDE.md), [`docs/handoff.md`](../handoff.md), `shard_planner.mjs`, `memory_store.mjs`, `verifier`, `judge`, `verify_gate.mjs`). Preserve all completed `FW-01`–`FW-05` behavior and regression suites while completing `FW-06`–`FW-19`.
+
+> [!IMPORTANT]
+> **Checkpoint Rule:** Before running `verify_gate.mjs stamp`, update the **Live Ticket Checklist** below with finished tickets, branch, commit SHA, and test counts, then stop at the **Phase 1 Human Review Gate** before committing/merging `P1_SHA` or starting [Phase 2](./phase-2-roadmap.md). Do not push, deploy, touch production data, or use real user credentials.
+
+---
+
+## Live Phase 1 Ticket Checklist (`7 / 19 Done`)
+
+### Done (`FW-01` – `FW-07` — On `phase-1/audit-fixes`)
+
+- [x] **FW-01** — Restore Midnight Frame HEIC decode/preview (`api/_lib/heicDecoder.ts`, `api/_lib/previewRepair.ts`, `src/utils/viewerMedia.ts`, `src/utils/uploadPreview.ts`, manual Retry UX) — `fix/fw01-fw02-recovery` (`49c4a63`, Judge `98/100`)
+- [x] **FW-02** — Keep keyboard focus inside dialogs (`src/utils/modalFocus.ts`, `inert` background, Escape/focus restoration across Detail, Lightbox, Upload & Filter Sheet) — `fix/fw01-fw02-recovery` (`49c4a63`, Judge `98/100`)
+- [x] **FW-03** — Contain long titles (`min-width: 0`, `overflow-wrap: anywhere`), filename-like default detection & descriptive title suggestions (`fw03CardLayout.test.ts`, `fw03Title.test.ts`) — `fix/fw03-fw05-audit` (`919bab3` / `659138b`, Judge `100/100`, `52/52` web + `15/15` mobile tests)
+- [x] **FW-04** — Align Desktop resolution copy (`Desktop Wallpapers`), exact card dimensions/aspect ratio & crop guidance (`fw04Card.test.ts`, `fw04Resolution.test.ts`) — `fix/fw03-fw05-audit` (`919bab3` / `659138b`, Judge `100/100`)
+- [x] **FW-05** — Sticky download info near preview with original format, dimensions, size (`getDownloadInfo`) & gated JPEG-copy action (`fw05DownloadInfo.test.ts`) — `fix/fw03-fw05-audit` (`919bab3` / `659138b`, Judge `100/100`)
+- [x] **FW-06** — Unambiguous radio-group filter semantics (`Captured with`, `Orientation`), arrow-key navigation, single-row 3-option desktop sort, and updated chips (`FilterToolbar.tsx`, `fw06Filter.test.ts`) — `phase-1/audit-fixes` (pending commit)
+- [x] **FW-07** — Slim `HeroMasthead.tsx` (removed eyebrow & CSS `capitalize`, concise Explore copy), moved Theme toggle & Sign-in into `Header.tsx`, and added 1-tap mobile `Desktop`/`Phone`/`Favorites` nav (`fw07Layout.test.ts`) — `phase-1/audit-fixes` (pending commit)
+
+### Queued (`FW-08` – `FW-19` — Remaining 12 Tickets)
+- [ ] **FW-08** — Remove duplicate search clear (`×`) / reset buttons; distinguish clearing text (keeping focus & filters) from full Reset
+- [ ] **FW-09** — Make search queries shareable via `?q=...` URL param cleanly across Back & reload without per-keystroke history churn
+- [ ] **FW-10** — Polish theme button accessibility semantics (remove misleading `aria-pressed` on action button / match toggle), `currentColor` SVGs, and singular/plural download count grammar (`1 full-res download` vs `2 full-res downloads`)
+- [ ] **FW-11** — Standardize `thumbnailUrl` + `previewUrl` delivery & idempotent `--dry-run` repair script across remaining legacy records (disposable tests only)
+- [ ] **FW-12** — Verify cross-browser original download behavior (Chrome/Safari/Firefox click, keyboard, middle-click, Save Link As), readable filenames, and single download count (`0` on previews)
+- [ ] **FW-13** — Use `"Search wallpapers…"` on narrow `320`/`390` screens, add fading/chevron tag strip scroll cue (hidden at end), and scroll keyboard-focused tags into view
+- [ ] **FW-14** — Align About editorial claims (`seoContent.ts`) honestly with web vs. mobile capabilities (remove web Apple Sign-In claim & reduce bold repetition)
+- [ ] **FW-15** — Add short permitted-use summary beside Download linking to verified `#terms-use` anchor in `LegalPage.tsx` + keyboard-accessible `Report issue` flow
+- [ ] **FW-16** — Extend keyboard access: visible-on-focus `"Skip to gallery"` link targeting `#gallery-results`, visible focus rings in both themes, and `index / total` viewer position indicator within filtered results (aligning cleanly with `resolveViewerKeyShortcut` added in `FW-01`/`FW-02`)
+- [ ] **FW-17** — Dock or reserve space so the floating back-to-top button never crowds footer `Privacy` / `Terms` links
+- [ ] **FW-18** — Sync initial & toggled `<meta name="theme-color">` with resolved light/dark theme across loads
+- [ ] **FW-19** — Ensure home/gallery Open Graph cards use a dedicated `1200×630` landscape `public/og-default.png` (without letting `api/render.ts` / `src/utils/seo.ts` override it with a portrait `leadItem`/`leadWallpaper`) while keeping photo-specific previews on `/wallpaper/:id`
+
+---
+
+## 1. Phase 1 Workflow & Shared Contracts
+
+1. **Pre-Flight (`AGENTS.md`):** Run `git status --short`, `git worktree list`, `git log --all --oneline --decorate -n 15`, and `memory_store.mjs query` against `.agent-memory/mistakes.md` (`M-0001`–`M-0011`+):
+   - **M-0001:** `.js` extensions on all relative imports in `api/*.ts` and `server.ts`.
+   - **M-0002 / M-0005:** Meta title `<= 68` chars, meta description `<= 145` chars using UTF-16 safe slicing.
+   - **M-0004:** Never double-call `decodeURIComponent` on `URL.searchParams.get(...)`; normalize with `normalizeTag`.
+   - **M-0007 / M-0008:** Only per-token hex checks unless `!hasSpaces`; test every boundary explicitly.
+   - **M-0010:** Never wipe an already-populated gallery on an empty `fromCache` Firestore snapshot.
+   - **M-0011:** Do not depend on `OffscreenCanvas` in client preview workers (preserve WebKit).
+2. **Baseline & Exclusives:** Branch workers from clean `phase-1/audit-fixes` `HEAD` (`659138b` + updated `docs/`). Coordinator owns shared entry files (`src/App.tsx`, `src/types/wallpaper.ts`, `src/utils/seo.ts`, `api/render.ts`, `api/sitemap.ts`, `server.ts`, `index.html`, `package.json`/lockfiles, cross-feature tests, live checklist updates). Temporary `share` workers must **never** run `npm install` or create symlinks.
+
+---
+
+## 2. Disjoint Sharding Plan for Remaining Queue (`FW-06` – `FW-19`)
+
+Use `shard_planner.mjs --workers 6` (prioritizing `01-media-repair`, `04-discovery`, and `05-shell` if concurrency caps):
+
+| Shard | Queued Tickets | Focus & Ownership Boundary |
+| :--- | :--- | :--- |
+| **`01-media-repair`** | `FW-11` | Standardize `thumbnailUrl` + `previewUrl` delivery (`api/_lib/previewRepair.ts` `--dry-run` repair tool, `src/utils/wallpaperUrls.ts`, `mobile/src/utils/wallpaperUrls.ts` — owns `mobile/` URL changes cleanly), exclude hidden portrait thumbnails on `/desktop`. |
+| **`02-downloads`** | `FW-12` | Download link/handler verification (`src/utils/wallpaperDownload.ts`, web + browser tests, read-only mobile parity report without touching `01`'s `mobile/` files), readable filenames, single-count invariants (`0` on previews). |
+| **`03-viewer-polish`** | `FW-10`, `FW-15`, `FW-16` | Singular/plural `download` grammar + viewer usage summary beside Download (`WallpaperDetailModal.tsx`), keyboard `Report issue` control (disabled/staging notice unless verified destination exists), filtered `index / total` position indicator, card focus rings (`WallpaperCard.tsx`). |
+| **`04-discovery`** | `FW-06`, `FW-08`, `FW-09`, `FW-13`, `FW-16` | Semantic radio groups (`Captured with`, `Orientation`) + 3-up single-row sort (`FilterToolbar.tsx`), deduplicated clear (`×`) vs Reset all, `?q=...` query sync helper (`history` safe across Back/reload), `"Search wallpapers…"` placeholder + tag strip scroll cue + keyboard scroll-into-view. |
+| **`05-shell`** | `FW-07`, `FW-10`, `FW-16`, `FW-17`, `FW-18` | Slim `HeroMasthead.tsx` + `Header.tsx` grouping + top All/Desktop/Phone nav (`<= 420 CSS px` photo start on `390×844`, `>= 60%–70%` first row on `1440×900`, safe at 200% zoom), theme button `aria-label`/pressed cleanup + `currentColor` SVGs, `"Skip to gallery"` link -> `#gallery-results`, extracted footer/back-to-top clearance and theme-color helper modules for Coordinator wiring into `src/App.tsx` / `index.html`. |
+| **`06-content`** | `FW-14`, `FW-15`, `FW-19` | Align About copy (`src/data/seoContent.ts` + `EditorialSection.tsx`) honestly with shipped web vs. mobile features, add `#terms-use` anchor in `LegalPage.tsx`, review/update `public/og-default.png` safe area & home `og:image` selector helpers for Coordinator wiring into `api/render.ts` / `src/utils/seo.ts`. |
+
+---
+
+## 3. Phase 1 Checkpoint Gate (`P1_SHA`)
+
+1. Coordinator integrates Shards `01`–`06` on top of `FW-01`–`FW-05`, wires `src/App.tsx`, `api/render.ts`, `src/utils/seo.ts`, and cross-feature checks (`320`, `390×844`, `768`, `1440×900`, 200% text size, cold cache, keyboard-only & Back/reload flows).
+2. Run **all 6 verification commands** + existing `FW-01`–`FW-05` tests (`mediaRecovery`, `modalFocus`, `viewerRetryFocus`, `fw03*`, `fw04*`, `fw05*`) + `verifier` (max 3 repair cycles + `memory_store.mjs log`).
+3. Dispatch independent `judge` against `rubric.json` (`>= 85/100`, zero auto-fails).
+4. Mark `FW-06`–`FW-19` `[x]` above and update [`docs/README.md`](../README.md) + [`docs/handoff.md`](../handoff.md), run `verify_gate.mjs stamp`, present the **Phase 1 Review Packet**, and **wait for explicit human approval** (`verify_gate.mjs approve`) before merging/committing `P1_SHA` and starting [Phase 2](./phase-2-roadmap.md).
