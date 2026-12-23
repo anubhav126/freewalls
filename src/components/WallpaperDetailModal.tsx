@@ -12,6 +12,7 @@ import {
   Camera,
   ChevronLeft,
   ChevronRight,
+  Flag,
   Gauge,
   Heart,
   ImageOff,
@@ -27,6 +28,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { WallpaperItem } from '../types/wallpaper';
+import { LEGAL_CONTACT_EMAIL } from '../data/legalContent';
 import { useViewerMedia } from '../utils/viewerMedia';
 import { isEditableElement, useAccessibleDialog } from '../utils/modalFocus';
 import {
@@ -46,6 +48,56 @@ export function formatDownloadCountLabel(count: number): string {
   return `${safeCount.toLocaleString('en-US')} ${safeCount === 1 ? 'full-res download' : 'full-res downloads'}`;
 }
 
+/**
+ * Formats a 1-based viewer position indicator ("1 / 2") when both indices are valid.
+ */
+export function formatViewerPositionLabel(
+  currentIndex?: number,
+  totalCount?: number,
+): string | null {
+  if (
+    typeof currentIndex !== 'number' ||
+    typeof totalCount !== 'number' ||
+    !Number.isInteger(currentIndex) ||
+    !Number.isInteger(totalCount) ||
+    currentIndex < 0 ||
+    totalCount <= 0 ||
+    currentIndex >= totalCount
+  ) {
+    return null;
+  }
+  return `${currentIndex + 1} / ${totalCount}`;
+}
+
+export const REPORT_ISSUE_REASONS = [
+  'Broken file',
+  'Content concern',
+  'Copyright / rights complaint',
+] as const;
+
+export type ReportIssueReason = (typeof REPORT_ISSUE_REASONS)[number];
+
+/**
+ * Builds a prefilled mailto URI for reporting a wallpaper issue.
+ */
+export function buildReportIssueMailto(
+  wallpaper: Pick<WallpaperItem, 'id' | 'title'>,
+  reason: string,
+): string {
+  const safeReason = reason.trim() || REPORT_ISSUE_REASONS[0];
+  const safeId = wallpaper.id.trim() || 'unknown';
+  const safeTitle = wallpaper.title.trim() || 'Untitled wallpaper';
+  const subject = `[Free Walls] Issue report (${safeReason}): ${safeTitle}`;
+  const body = [
+    `Reason: ${safeReason}`,
+    `Wallpaper ID: ${safeId}`,
+    `Title: ${safeTitle}`,
+    '',
+    'Additional details:',
+  ].join('\n');
+  return `mailto:${LEGAL_CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
 interface WallpaperDetailModalProps {
   wallpaper: WallpaperItem | null;
   isFavorited: boolean;
@@ -54,10 +106,13 @@ interface WallpaperDetailModalProps {
   replacing?: boolean;
   hasPrev?: boolean;
   hasNext?: boolean;
+  currentIndex?: number;
+  totalCount?: number;
   restoreFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
   onPrev?: () => void;
   onNext?: () => void;
+  onOpenTerms?: () => void;
   onNotify?: (message: string) => void;
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
   onTrackDownload: (wallpaper: WallpaperItem) => void;
@@ -252,10 +307,13 @@ export function WallpaperDetailModal({
   replacing = false,
   hasPrev = false,
   hasNext = false,
+  currentIndex,
+  totalCount,
   restoreFocusRef,
   onClose,
   onPrev,
   onNext,
+  onOpenTerms,
   onNotify,
   onToggleFavorite,
   onTrackDownload,
@@ -272,6 +330,8 @@ export function WallpaperDetailModal({
   const [jpegDownloading, setJpegDownloading] = useState(false);
   const [jpegConversionAvailable, setJpegConversionAvailable] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState<ReportIssueReason>(REPORT_ISSUE_REASONS[0]);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [zoom, setZoom] = useState(MIN_LIGHTBOX_ZOOM);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -344,6 +404,8 @@ export function WallpaperDetailModal({
     setDownloading(false);
     setJpegDownloading(false);
     setConfirmDelete(false);
+    setReportOpen(false);
+    setReportReason(REPORT_ISSUE_REASONS[0]);
     setZoom(MIN_LIGHTBOX_ZOOM);
     setPan({ x: 0, y: 0 });
     setIsDragging(false);
@@ -561,6 +623,7 @@ export function WallpaperDetailModal({
     onNotify?.('Could not share link');
   };
 
+  const positionLabel = formatViewerPositionLabel(currentIndex, totalCount);
   const downloadUrl = buildDownloadUrl(wallpaper);
   const downloadFilename = buildDownloadFilename(
     wallpaper.title,
@@ -710,6 +773,14 @@ export function WallpaperDetailModal({
                       label={qualityLabel}
                       testId="detail-quality-indicator"
                     />
+                    {positionLabel && (
+                      <span
+                        data-testid="detail-position-indicator"
+                        className="inline-flex items-center px-2.5 py-1 rounded-full bg-black/70 border border-white/15 text-white/95 text-[11px] font-mono tabular-nums font-medium backdrop-blur-md select-none shrink-0"
+                      >
+                        {positionLabel}
+                      </span>
+                    )}
                     {detailStatus === 'fallback' && (
                       <button
                         type="button"
@@ -1113,6 +1184,86 @@ export function WallpaperDetailModal({
                 </div>
               )}
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pt-2 border-t border-zinc-200/70 dark:border-zinc-800/70 text-[11px] text-zinc-500 dark:text-zinc-400">
+              <p className="leading-relaxed">
+                Free for personal desktop and phone backgrounds.{' '}
+                <a
+                  href="/terms#terms-use"
+                  onClick={(e) => {
+                    if (
+                      onOpenTerms &&
+                      !e.metaKey &&
+                      !e.ctrlKey &&
+                      !e.shiftKey &&
+                      !e.altKey &&
+                      e.button === 0
+                    ) {
+                      e.preventDefault();
+                      onOpenTerms();
+                    }
+                  }}
+                  className="font-medium text-zinc-700 dark:text-zinc-300 underline underline-offset-2 hover:text-zinc-950 dark:hover:text-zinc-100 rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                >
+                  Terms
+                </a>
+              </p>
+              <button
+                type="button"
+                aria-expanded={reportOpen}
+                aria-controls="detail-report-panel"
+                onClick={() => setReportOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 shrink-0"
+              >
+                <Flag className="w-3 h-3" aria-hidden="true" />
+                <span>Report issue</span>
+              </button>
+            </div>
+
+            {reportOpen && (
+              <div
+                id="detail-report-panel"
+                role="region"
+                aria-label="Report an issue with this wallpaper"
+                className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200 dark:border-zinc-800 space-y-2.5 text-xs"
+              >
+                <p className="font-medium text-zinc-900 dark:text-zinc-100">
+                  Select an issue reason
+                </p>
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Issue reason">
+                  {REPORT_ISSUE_REASONS.map((reason) => {
+                    const selected = reportReason === reason;
+                    return (
+                      <button
+                        key={reason}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => setReportReason(reason)}
+                        className={`px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                          selected
+                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                            : 'border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                        }`}
+                      >
+                        {reason}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                    Sends to {LEGAL_CONTACT_EMAIL}
+                  </span>
+                  <a
+                    href={buildReportIssueMailto(wallpaper, reportReason)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 text-[11px] font-medium transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  >
+                    Email report
+                  </a>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1136,6 +1287,14 @@ export function WallpaperDetailModal({
                 label={qualityLabel}
                 testId="lightbox-quality-indicator"
               />
+              {positionLabel && (
+                <span
+                  data-testid="lightbox-position-indicator"
+                  className="inline-flex items-center px-2.5 py-1 rounded-full bg-black/70 border border-white/15 text-white/95 text-[11px] font-mono tabular-nums font-medium backdrop-blur-md select-none shrink-0"
+                >
+                  {positionLabel}
+                </span>
+              )}
               {detailStatus === 'fallback' && (
                 <button
                   type="button"

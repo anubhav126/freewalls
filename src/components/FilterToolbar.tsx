@@ -1,8 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Aperture,
   ArrowDown,
   Camera,
+  ChevronRight,
   Clock,
   Heart,
   Monitor,
@@ -141,6 +142,39 @@ export function getSheetFilterChipLabels(
   };
 }
 
+export interface TagScrollState {
+  canScrollRight: boolean;
+  hasOverflow: boolean;
+}
+
+const TAG_SCROLL_TOLERANCE_PX = 2;
+
+/**
+ * Computes whether a horizontal tag strip overflows and can scroll further right,
+ * using a 2px tolerance for subpixel layout rounding.
+ */
+export function computeTagScrollState(
+  el: { scrollWidth: number; clientWidth: number; scrollLeft: number } | null | undefined
+): TagScrollState {
+  if (!el) {
+    return { canScrollRight: false, hasOverflow: false };
+  }
+  const { scrollWidth, clientWidth, scrollLeft } = el;
+  if (
+    !Number.isFinite(scrollWidth) ||
+    !Number.isFinite(clientWidth) ||
+    scrollWidth <= 0 ||
+    clientWidth <= 0
+  ) {
+    return { canScrollRight: false, hasOverflow: false };
+  }
+  const safeScrollLeft = Number.isFinite(scrollLeft) ? Math.max(0, scrollLeft) : 0;
+  const hasOverflow = scrollWidth - clientWidth > TAG_SCROLL_TOLERANCE_PX;
+  const canScrollRight =
+    hasOverflow && scrollWidth - (safeScrollLeft + clientWidth) > TAG_SCROLL_TOLERANCE_PX;
+  return { canScrollRight, hasOverflow };
+}
+
 const segBtnClass = (active: boolean) =>
   `inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
     active
@@ -232,6 +266,20 @@ export function FilterToolbar({
   const filterTriggerRef = useRef<HTMLButtonElement | null>(null);
   const sheetCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const tagScrollRef = useRef<HTMLDivElement | null>(null);
+  const [tagScrollState, setTagScrollState] = useState<TagScrollState>({
+    canScrollRight: false,
+    hasOverflow: false,
+  });
+
+  const updateTagScrollState = useCallback(() => {
+    const next = computeTagScrollState(tagScrollRef.current);
+    setTagScrollState((prev) =>
+      prev.canScrollRight === next.canScrollRight && prev.hasOverflow === next.hasOverflow
+        ? prev
+        : next
+    );
+  }, []);
 
   useEffect(() => {
     const handleGlobalKey = (e: KeyboardEvent) => {
@@ -287,6 +335,34 @@ export function FilterToolbar({
 
   const showFilterControls =
     filters.tab !== 'favorites' || favoritesCount >= 10;
+
+  useEffect(() => {
+    if (!showFilterControls) {
+      setTagScrollState((prev) =>
+        prev.canScrollRight || prev.hasOverflow
+          ? { canScrollRight: false, hasOverflow: false }
+          : prev
+      );
+      return;
+    }
+
+    updateTagScrollState();
+    window.addEventListener('resize', updateTagScrollState);
+
+    const el = tagScrollRef.current;
+    let resizeObserver: ResizeObserver | undefined;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        updateTagScrollState();
+      });
+      resizeObserver.observe(el);
+    }
+
+    return () => {
+      window.removeEventListener('resize', updateTagScrollState);
+      resizeObserver?.disconnect();
+    };
+  }, [updateTagScrollState, popularTags, showFilterControls]);
 
   const hasSheetFilters =
     filters.sortBy !== 'newest' ||
@@ -455,7 +531,7 @@ export function FilterToolbar({
                 type="search"
                 value={filters.searchQuery}
                 onChange={(e) => onChangeFilters({ searchQuery: e.target.value })}
-                placeholder="Search wallpapers, cameras, tags…"
+                placeholder="Search wallpapers…"
                 className="w-full h-11 pl-10 pr-12 text-sm rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-600/30 dark:focus:ring-blue-400/30 focus:border-blue-600 dark:focus:border-blue-400 transition-colors [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden [&::-ms-clear]:hidden"
               />
               {filters.searchQuery ? (
@@ -571,51 +647,81 @@ export function FilterToolbar({
           {/* Only Tag Chip Row + Result Summary */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-0.5">
             {popularTags.length > 0 ? (
-              <div
-                role="group"
-                aria-label="Filter by tag"
-                className="flex items-center gap-1.5 overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 pb-1 max-w-full"
-              >
-                <a
-                  href="/"
-                  onClick={(e) => {
-                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
-                      e.preventDefault();
-                      onChangeFilters({ selectedTag: null });
-                    }
-                  }}
-                  aria-current={filters.selectedTag === null ? 'page' : undefined}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
-                    filters.selectedTag === null
-                      ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-100'
-                  }`}
+              <div className="relative flex-1 min-w-0">
+                <div
+                  ref={tagScrollRef}
+                  role="group"
+                  aria-label="Filter by tag"
+                  onScroll={updateTagScrollState}
+                  className="flex items-center gap-1.5 overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 py-1 max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
-                  All tags
-                </a>
-                {popularTags.map(({ tag }) => {
-                  const active = filters.selectedTag === tag;
-                  return (
-                    <a
-                      key={tag}
-                      href={`/tag/${encodeURIComponent(tag)}`}
-                      onClick={(e) => {
-                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
-                          e.preventDefault();
-                          onChangeFilters({ selectedTag: active ? null : tag });
+                  <a
+                    href="/"
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                        e.preventDefault();
+                        onChangeFilters({ selectedTag: null });
+                      }
+                    }}
+                    onFocus={(e) =>
+                      e.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+                    }
+                    aria-current={filters.selectedTag === null ? 'page' : undefined}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
+                      filters.selectedTag === null
+                        ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    All tags
+                  </a>
+                  {popularTags.map(({ tag }) => {
+                    const active = filters.selectedTag === tag;
+                    return (
+                      <a
+                        key={tag}
+                        href={`/tag/${encodeURIComponent(tag)}`}
+                        onClick={(e) => {
+                          if (
+                            !e.metaKey &&
+                            !e.ctrlKey &&
+                            !e.shiftKey &&
+                            !e.altKey &&
+                            e.button === 0
+                          ) {
+                            e.preventDefault();
+                            onChangeFilters({ selectedTag: active ? null : tag });
+                          }
+                        }}
+                        onFocus={(e) =>
+                          e.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
                         }
+                        aria-current={active ? 'page' : undefined}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
+                          active
+                            ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                            : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-100'
+                        }`}
+                      >
+                        {tag}
+                      </a>
+                    );
+                  })}
+                </div>
+                {tagScrollState.canScrollRight && (
+                  <div className="pointer-events-none absolute inset-y-0 -right-4 sm:right-0 pr-3 sm:pr-0 flex items-center pl-8 bg-gradient-to-l from-[#FAFAFA] via-[#FAFAFA]/90 to-transparent dark:from-[#09090B] dark:via-[#09090B]/90">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        tagScrollRef.current?.scrollBy?.({ left: 160, behavior: 'smooth' });
                       }}
-                      aria-current={active ? 'page' : undefined}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
-                        active
-                          ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                          : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 hover:text-zinc-950 dark:hover:text-zinc-100'
-                      }`}
+                      aria-label="Scroll more tags"
+                      className="pointer-events-auto inline-flex items-center justify-center w-7 h-7 rounded-full border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] text-zinc-700 dark:text-zinc-200 shadow-xs hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                     >
-                      {tag}
-                    </a>
-                  );
-                })}
+                      <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <div />

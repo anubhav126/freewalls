@@ -49,14 +49,18 @@ export function LegalPage({ kind, onNavigateHome, onNavigateDoc }: LegalPageProp
       </div>
 
       <div className="space-y-7">
-        {doc.sections.map((section) => (
-          <section key={section.heading} className="space-y-2.5">
+        {doc.sections.map((section, idx) => (
+          <section
+            key={section.heading}
+            id={kind === 'terms' && idx === 0 ? 'terms-use' : undefined}
+            className="space-y-2.5 scroll-mt-20"
+          >
             <h2 className="font-display text-lg font-semibold text-zinc-950 dark:text-zinc-100">
               {section.heading}
             </h2>
-            {section.paragraphs.map((para, idx) => (
+            {section.paragraphs.map((para, pIdx) => (
               <p
-                key={idx}
+                key={pIdx}
                 className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed"
               >
                 {para}

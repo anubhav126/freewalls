@@ -1,5 +1,4 @@
 import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import type { WallpaperFilterState, WallpaperItem } from './types/wallpaper';
 import {
@@ -37,6 +36,8 @@ import { HeroMasthead } from './components/HeroMasthead';
 import { FilterToolbar } from './components/FilterToolbar';
 import { WallpaperGrid } from './components/WallpaperGrid';
 import { EditorialSection } from './components/EditorialSection';
+import { BackToTopButton, SkipToGalleryLink } from './components/FooterBackToTop';
+import { syncThemeColorMeta } from './utils/themeColor';
 import { CANONICAL_ORIGIN } from './data/seoContent';
 import type { LegalDocKind } from './data/legalContent';
 
@@ -207,6 +208,8 @@ function FreeWallsApp() {
   const [replacingId, setReplacingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
+  const [footerVisible, setFooterVisible] = useState(false);
+  const footerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -216,6 +219,19 @@ function FreeWallsApp() {
     };
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined' || !footerRef.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const isVisible = entries.some((entry) => entry.isIntersecting);
+        setFooterVisible(isVisible);
+      },
+      { threshold: 0 },
+    );
+    observer.observe(footerRef.current);
+    return () => observer.disconnect();
   }, []);
 
   const showNotice = useCallback((message: string) => {
@@ -228,9 +244,10 @@ function FreeWallsApp() {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  // Sync dark mode class on <html>
+  // Sync dark mode class on <html> and <meta name="theme-color">
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
+    syncThemeColorMeta(isDark);
     try {
       localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
     } catch {
@@ -731,6 +748,7 @@ function FreeWallsApp() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAFAFA] text-[#111113] dark:bg-[#09090B] dark:text-[#F4F4F5] transition-colors duration-200">
+      <SkipToGalleryLink targetId="gallery-results" />
       <Header
         activeTab={filters.tab}
         activeOrientation={filters.orientation}
@@ -850,7 +868,7 @@ function FreeWallsApp() {
         )}
       </main>
 
-      <footer className="border-t border-zinc-200 dark:border-zinc-800 py-8 mt-auto">
+      <footer ref={footerRef} className="border-t border-zinc-200 dark:border-zinc-800 py-8 mt-auto">
         <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
           <div className="flex items-center gap-2">
             <span className="font-display font-semibold text-zinc-900 dark:text-zinc-100">
@@ -908,7 +926,16 @@ function FreeWallsApp() {
             replacing={replacingId === selectedWallpaper.id}
             hasPrev={selectedIndex > 0}
             hasNext={selectedIndex >= 0 && selectedIndex < visibleWallpapers.length - 1}
+            currentIndex={selectedIndex}
+            totalCount={visibleWallpapers.length}
             onClose={() => setSelectedWallpaperId(null)}
+            onOpenTerms={() => {
+              setSelectedWallpaperId(null);
+              setLegalDoc('terms');
+              window.setTimeout(() => {
+                document.getElementById('terms-use')?.scrollIntoView({ behavior: 'smooth' });
+              }, 100);
+            }}
             onPrev={() => {
               if (selectedIndex > 0) {
                 setSelectedWallpaperId(visibleWallpapers[selectedIndex - 1].id);
@@ -956,18 +983,12 @@ function FreeWallsApp() {
       )}
 
       {/* Scroll-to-top quick jump */}
-      {showBackToTop && !selectedWallpaper && !uploadOpen && (
-        <button
-          type="button"
-          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          aria-label="Scroll to top"
-          className={`fixed right-5 z-30 w-11 h-11 rounded-full flex items-center justify-center bg-white/90 dark:bg-[#111114]/90 backdrop-blur-md border border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-100 shadow-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all ${
-            notice ? 'bottom-16' : 'bottom-5'
-          }`}
-        >
-          <ArrowUp className="w-4 h-4" aria-hidden="true" />
-        </button>
-      )}
+      <BackToTopButton
+        show={showBackToTop && !selectedWallpaper && !uploadOpen}
+        hasNotice={Boolean(notice)}
+        footerVisible={footerVisible}
+        onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+      />
 
       {/* Accessible subtle status toast */}
       {notice && (

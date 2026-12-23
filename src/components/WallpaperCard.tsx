@@ -260,7 +260,7 @@ export const WallpaperCard = memo(function WallpaperCard({
             type="button"
             onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); onOpenDetail(wallpaper); }}
             aria-label={`Inspect ${wallpaper.title} by ${wallpaper.uploaderName}`}
-            className="block w-full min-w-0 text-sm font-semibold text-zinc-950 dark:text-zinc-100 hover:underline text-left [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 rounded-xs"
+            className="block w-full min-w-0 text-sm font-semibold text-zinc-950 dark:text-zinc-100 hover:underline text-left [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-950 rounded-xs"
           >
             {wallpaper.title}
           </button>
@@ -275,7 +275,7 @@ export const WallpaperCard = memo(function WallpaperCard({
               }
             }}
             aria-label={`Inspect ${wallpaper.title} by ${wallpaper.uploaderName}`}
-            className="block w-full min-w-0 text-sm font-semibold text-zinc-950 dark:text-zinc-100 hover:underline text-left [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 rounded-xs"
+            className="block w-full min-w-0 text-sm font-semibold text-zinc-950 dark:text-zinc-100 hover:underline text-left [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-950 rounded-xs"
           >
             {wallpaper.title}
           </a>

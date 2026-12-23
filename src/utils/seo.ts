@@ -213,15 +213,15 @@ export function syncDocumentSeo(params: {
   leadWallpaper?: WallpaperItem | null;
 }): void {
   if (typeof document === 'undefined') return;
-  const { selectedWallpaper, filters, legalDoc, leadWallpaper } = params;
+  const { selectedWallpaper, filters, legalDoc } = params;
 
   const homeCopy = getGallerySeoCopy({});
   let title = homeCopy.title;
   let description = homeCopy.description;
   let canonicalUrl = `${CANONICAL_ORIGIN}${homeCopy.canonicalPath}`;
-  let imageUrl = leadWallpaper
-    ? getWallpaperPreviewUrl(leadWallpaper)
-    : `${CANONICAL_ORIGIN}/og-default.png`;
+  let imageUrl = `${CANONICAL_ORIGIN}/og-default.png`;
+  let imageWidth = 1200;
+  let imageHeight = 630;
 
   if (legalDoc === 'privacy') {
     title = PRIVACY_POLICY.pageTitle;
@@ -251,6 +251,20 @@ export function syncDocumentSeo(params: {
     });
     canonicalUrl = `${CANONICAL_ORIGIN}/wallpaper/${encodeURIComponent(selectedWallpaper.id)}`;
     imageUrl = getWallpaperPreviewUrl(selectedWallpaper);
+    if (
+      typeof selectedWallpaper.width === 'number' &&
+      Number.isFinite(selectedWallpaper.width) &&
+      selectedWallpaper.width > 0
+    ) {
+      imageWidth = Math.round(selectedWallpaper.width);
+    }
+    if (
+      typeof selectedWallpaper.height === 'number' &&
+      Number.isFinite(selectedWallpaper.height) &&
+      selectedWallpaper.height > 0
+    ) {
+      imageHeight = Math.round(selectedWallpaper.height);
+    }
   } else if (filters.tab === 'explore') {
     const copy = getGallerySeoCopy({
       orientation: filters.orientation,
@@ -274,6 +288,8 @@ export function syncDocumentSeo(params: {
   setMetaContent('meta[property="og:description"]', 'property', 'og:description', description);
   setMetaContent('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
   setMetaContent('meta[property="og:image"]', 'property', 'og:image', absoluteImageUrl);
+  setMetaContent('meta[property="og:image:width"]', 'property', 'og:image:width', String(imageWidth));
+  setMetaContent('meta[property="og:image:height"]', 'property', 'og:image:height', String(imageHeight));
   setMetaContent('meta[name="twitter:title"]', 'name', 'twitter:title', title);
   setMetaContent('meta[name="twitter:description"]', 'name', 'twitter:description', description);
   setMetaContent('meta[name="twitter:image"]', 'name', 'twitter:image', absoluteImageUrl);

@@ -7,9 +7,9 @@ Execute **Phase 1** inside Free Walls using Antigravity's **`dev-orchestrator`**
 
 ---
 
-## Live Phase 1 Ticket Checklist (`13 / 19 Done`)
+## Live Phase 1 Ticket Checklist (`19 / 19 Done`)
 
-### Done (`FW-01` – `FW-12`, `FW-14` — On `phase-1/audit-fixes`)
+### Done (`FW-01` – `FW-19` — On `phase-1/audit-fixes`)
 
 - [x] **FW-01** — Restore Midnight Frame HEIC decode/preview (`api/_lib/heicDecoder.ts`, `api/_lib/previewRepair.ts`, `src/utils/viewerMedia.ts`, `src/utils/uploadPreview.ts`, manual Retry UX) — `fix/fw01-fw02-recovery` (`49c4a63`, Judge `98/100`)
 - [x] **FW-02** — Keep keyboard focus inside dialogs (`src/utils/modalFocus.ts`, `inert` background, Escape/focus restoration across Detail, Lightbox, Upload & Filter Sheet) — `fix/fw01-fw02-recovery` (`49c4a63`, Judge `98/100`)
@@ -20,18 +20,18 @@ Execute **Phase 1** inside Free Walls using Antigravity's **`dev-orchestrator`**
 - [x] **FW-07** — Slim `HeroMasthead.tsx` (removed eyebrow & CSS `capitalize`, concise Explore copy), moved Theme toggle & Sign-in into `Header.tsx`, and added 1-tap mobile `Desktop`/`Phone`/`Favorites` nav (`fw07Layout.test.ts`) — `phase-1/audit-fixes` (`60fa5b8`, Judge `100/100`)
 - [x] **FW-08** — Suppress duplicate native search clear `×`, restore search focus while preserving other filters on clear, and deduplicate Reset controls (`FilterToolbar.tsx`, `WallpaperGrid.tsx`, `fw08SearchControls.test.ts`) — `phase-1/audit-fixes` (`496cea1`, Judge `100/100`, `74/74` web tests)
 - [x] **FW-09** — Shareable `?q=...` search URL parameter with `replaceState` for query edits and `pushState` for route/viewer transitions (`src/utils/seo.ts`, `src/App.tsx`, `fw09SearchUrl.test.ts`) — `phase-1/audit-fixes` (`496cea1`, Judge `100/100`)
-- [x] **FW-10** — Action `aria-label` theme button without misleading `aria-pressed`, decorative button SVGs, and singular/plural download count grammar (`Header.tsx`, `WallpaperDetailModal.tsx`, `fw10IconsGrammar.test.ts`) — `phase-1/audit-fixes` (pending commit)
-- [x] **FW-11** — Hardened `thumbnailUrl` + `previewUrl` delivery parity across web & mobile and idempotent `--dry-run` repair validation (`previewRepair.ts`, `wallpaperUrls.ts`, `fw11ThumbDelivery.test.ts`) — `phase-1/audit-fixes` (pending commit)
-- [x] **FW-12** — Hardened original file downloads with readable filenames, AbortController timeout, 0-byte checks, reliable blob URL revocation, and fallback handling (`wallpaperDownload.ts`, `fw12Downloads.test.ts`) — `phase-1/audit-fixes` (pending commit)
-- [x] **FW-14** — Aligned About editorial copy honestly with shipped web vs. iOS features, reduced repeated `<strong>` highlights, and kept `>= 300` semantic words (`seoContent.ts`, `seoEditorial.test.ts`) — `phase-1/audit-fixes` (pending commit)
+- [x] **FW-10** — Action `aria-label` theme button without misleading `aria-pressed`, decorative button SVGs, and singular/plural download count grammar (`Header.tsx`, `WallpaperDetailModal.tsx`, `fw10IconsGrammar.test.ts`) — `phase-1/audit-fixes` (`5894bd8`, Judge `100/100`, `89/89` web tests)
+- [x] **FW-11** — Hardened `thumbnailUrl` + `previewUrl` delivery parity across web & mobile and idempotent `--dry-run` repair validation (`previewRepair.ts`, `wallpaperUrls.ts`, `fw11ThumbDelivery.test.ts`) — `phase-1/audit-fixes` (`5894bd8`, Judge `100/100`)
+- [x] **FW-12** — Hardened original file downloads with readable filenames, AbortController timeout, 0-byte checks, reliable blob URL revocation, and fallback handling (`wallpaperDownload.ts`, `fw12Downloads.test.ts`) — `phase-1/audit-fixes` (`5894bd8`, Judge `100/100`)
+- [x] **FW-13** — Narrow `"Search wallpapers…"` placeholder, fading/chevron horizontal tag strip scroll cue (`computeTagScrollState`), and keyboard `scrollIntoView` with visible focus rings (`FilterToolbar.tsx`, `fw13TagScroll.test.ts`) — `phase-1/audit-fixes` (pending commit)
+- [x] **FW-14** — Aligned About editorial copy honestly with shipped web vs. iOS features, reduced repeated `<strong>` highlights, and kept `>= 300` semantic words (`seoContent.ts`, `seoEditorial.test.ts`) — `phase-1/audit-fixes` (`5894bd8`, Judge `100/100`)
+- [x] **FW-15** — Added `#terms-use` anchor in `LegalPage.tsx`, permitted-use summary beside Download, and keyboard-accessible `Report issue` disclosure (`buildReportIssueMailto`) in `WallpaperDetailModal.tsx` (`fw15fw16ViewerLegal.test.ts`) — `phase-1/audit-fixes` (pending commit)
+- [x] **FW-16** — Added `SkipToGalleryLink` targeting `#gallery-results`, `index / total` viewer position indicator, and keyboard focus-reveal rings on `WallpaperCard.tsx` (`fw15fw16ViewerLegal.test.ts`, `fw16fw17fw18Shell.test.ts`) — `phase-1/audit-fixes` (pending commit)
+- [x] **FW-17** — Added footer-aware `BackToTopButton` docking cleanly above footer Legal links (`FooterBackToTop.tsx`, `App.tsx`, `fw16fw17fw18Shell.test.ts`) — `phase-1/audit-fixes` (pending commit)
+- [x] **FW-18** — Synced `<meta name="theme-color">` on initial load (`index.html`) and dynamic theme toggle (`src/utils/themeColor.ts`, `App.tsx`, `fw16fw17fw18Shell.test.ts`) — `phase-1/audit-fixes` (pending commit)
+- [x] **FW-19** — Locked home/gallery/legal OG previews to dedicated `1200×630` landscape `public/og-default.png` in `api/render.ts` & `src/utils/seo.ts`, preserving photo-specific previews on `/wallpaper/:id` (`fw19SocialOg.test.ts`) — `phase-1/audit-fixes` (pending commit)
 
-### Queued (`FW-13`, `FW-15` – `FW-19` — Remaining 6 Tickets)
-- [ ] **FW-13** — Use `"Search wallpapers…"` on narrow `320`/`390` screens, add fading/chevron tag strip scroll cue (hidden at end), and scroll keyboard-focused tags into view
-- [ ] **FW-15** — Add short permitted-use summary beside Download linking to verified `#terms-use` anchor in `LegalPage.tsx` + keyboard-accessible `Report issue` flow
-- [ ] **FW-16** — Extend keyboard access: visible-on-focus `"Skip to gallery"` link targeting `#gallery-results`, visible focus rings in both themes, and `index / total` viewer position indicator within filtered results (aligning cleanly with `resolveViewerKeyShortcut` added in `FW-01`/`FW-02`)
-- [ ] **FW-17** — Dock or reserve space so the floating back-to-top button never crowds footer `Privacy` / `Terms` links
-- [ ] **FW-18** — Sync initial & toggled `<meta name="theme-color">` with resolved light/dark theme across loads
-- [ ] **FW-19** — Ensure home/gallery Open Graph cards use a dedicated `1200×630` landscape `public/og-default.png` (without letting `api/render.ts` / `src/utils/seo.ts` override it with a portrait `leadItem`/`leadWallpaper`) while keeping photo-specific previews on `/wallpaper/:id`
+### Queued (`0` Remaining — Phase 1 Complete Pending Final Commit & Phase 2 Unlock)
 
 ---
 

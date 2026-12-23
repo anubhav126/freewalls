@@ -752,11 +752,6 @@ export async function GET(request: Request): Promise<Response> {
     });
     const canonicalUrl = `${canonicalOrigin}${canonicalPath}`;
 
-    const leadItem = filtered[0] ?? allWallpapers[0];
-    const ogImageUrl = leadItem
-      ? getPreviewUrlForSeo(leadItem, canonicalOrigin, 960)
-      : `${canonicalOrigin}/og-default.png`;
-
     const gallerySchema = {
       '@context': 'https://schema.org',
       '@graph': [
@@ -798,12 +793,10 @@ export async function GET(request: Request): Promise<Response> {
       title,
       description,
       canonicalUrl,
-      imageUrl: ogImageUrl,
-      imageWidth: leadItem?.width || 1200,
-      imageHeight: leadItem?.height || 630,
-      imageAlt: leadItem
-        ? `${leadItem.title} — ${leadItem.deviceModel} wallpaper on Free Walls`
-        : 'Free Walls — Original Full-Resolution Wallpapers',
+      imageUrl: `${canonicalOrigin}/og-default.png`,
+      imageWidth: 1200,
+      imageHeight: 630,
+      imageAlt: 'Free Walls — Original Full-Resolution Wallpapers',
       jsonLd: gallerySchema,
       preloadUrls: filtered.slice(0, 3).map((w) => getPreviewUrlForSeo(w, canonicalOrigin, 720)),
     });
