@@ -14,6 +14,7 @@ interface WallpaperCardProps {
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
   onTrackDownload: (wallpaper: WallpaperItem) => void;
   onDeleteFailed?: (wallpaper: WallpaperItem) => void;
+  onRetryFailed?: (wallpaper: WallpaperItem) => void;
   onSelectPhotographer?: (uploaderUid: string) => void;
 }
 
@@ -61,6 +62,7 @@ export const WallpaperCard = memo(function WallpaperCard({
   onToggleFavorite,
   onTrackDownload,
   onDeleteFailed,
+  onRetryFailed,
   onSelectPhotographer,
 }: WallpaperCardProps) {
   const media = useViewerMedia(wallpaper, 'card');
@@ -192,16 +194,28 @@ export const WallpaperCard = memo(function WallpaperCard({
           </div>
         )}
 
-        {isFailed && onDeleteFailed && (
-          <div className="absolute top-3 right-3">
-            <button
-              type="button"
-              onClick={() => onDeleteFailed(wallpaper)}
-              aria-label={`Delete failed upload ${wallpaper.title}`}
-              className="w-11 h-11 rounded-lg flex items-center justify-center bg-red-600 text-white hover:bg-red-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-red-600"
-            >
-              <Trash2 className="w-4 h-4" aria-hidden="true" />
-            </button>
+        {((isProcessing && onRetryFailed) || (isFailed && (onRetryFailed || onDeleteFailed))) && (
+          <div className="absolute top-3 right-3 flex gap-2">
+            {onRetryFailed && (
+              <button
+                type="button"
+                onClick={() => onRetryFailed(wallpaper)}
+                aria-label={`Retry upload ${wallpaper.title}`}
+                className="min-h-11 rounded-lg bg-zinc-950 px-3 text-sm font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 dark:bg-zinc-100 dark:text-zinc-950"
+              >
+                Retry
+              </button>
+            )}
+            {isFailed && onDeleteFailed && (
+              <button
+                type="button"
+                onClick={() => onDeleteFailed(wallpaper)}
+                aria-label={`Delete failed upload ${wallpaper.title}`}
+                className="w-11 h-11 rounded-lg flex items-center justify-center bg-red-600 text-white hover:bg-red-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-red-600"
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
         )}
 

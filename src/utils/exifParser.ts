@@ -349,7 +349,7 @@ function parseTiffExifBlock(view: DataView, tiffStart: number): ParsedExifMetada
   };
 }
 
-function findTiffOffsetInJpeg(view: DataView): number | null {
+function findTiffInJpeg(view: DataView): DataView | null {
   if (view.byteLength < 4 || view.getUint16(0, false) !== 0xffd8) {
     return null;
   }
@@ -378,7 +378,7 @@ function findTiffOffsetInJpeg(view: DataView): number | null {
         view.getUint8(offset + 8) === 0 &&
         view.getUint8(offset + 9) === 0
       ) {
-        return offset + 10;
+        return new DataView(view.buffer, view.byteOffset + offset + 10, segmentLength - 8);
       }
     }
 
@@ -388,7 +388,7 @@ function findTiffOffsetInJpeg(view: DataView): number | null {
   return null;
 }
 
-function findTiffOffsetInPng(view: DataView): number | null {
+function findTiffInPng(view: DataView): DataView | null {
   // PNG signature: 89 50 4E 47 0D 0A 1A 0A
   if (
     view.byteLength < 16 ||
@@ -403,7 +403,7 @@ function findTiffOffsetInPng(view: DataView): number | null {
     const chunkLength = view.getUint32(offset, false);
     const chunkType = readAscii(view, offset + 4, 4);
     if (chunkType === 'eXIf' && offset + 8 + chunkLength <= view.byteLength) {
-      return offset + 8;
+      return new DataView(view.buffer, view.byteOffset + offset + 8, chunkLength);
     }
     if (chunkType === 'IEND') break;
     offset += 12 + chunkLength;
@@ -412,7 +412,7 @@ function findTiffOffsetInPng(view: DataView): number | null {
   return null;
 }
 
-function findTiffOffsetInWebp(view: DataView): number | null {
+function findTiffInWebp(view: DataView): DataView | null {
   if (
     view.byteLength < 20 ||
     readAscii(view, 0, 4) !== 'RIFF' ||
@@ -427,10 +427,13 @@ function findTiffOffsetInWebp(view: DataView): number | null {
     const chunkSize = view.getUint32(offset + 4, true);
     if (chunkId === 'EXIF' && offset + 8 + chunkSize <= view.byteLength) {
       const dataStart = offset + 8;
-      if (readAscii(view, dataStart, 4) === 'Exif') {
-        return dataStart + 6;
-      }
-      return dataStart;
+      const headerLength =
+        chunkSize >= 6 &&
+        readAscii(view, dataStart, 4) === 'Exif' &&
+        view.getUint16(dataStart + 4) === 0
+          ? 6
+          : 0;
+      return new DataView(view.buffer, view.byteOffset + dataStart + headerLength, chunkSize - headerLength);
     }
     offset += 8 + chunkSize + (chunkSize % 2);
   }
@@ -444,16 +447,8 @@ export function parseExifFromBuffer(buffer: ArrayBuffer): ParsedExifMetadataWith
   }
 
   const view = new DataView(buffer);
-  const tiffOffset =
-    findTiffOffsetInJpeg(view) ??
-    findTiffOffsetInPng(view) ??
-    findTiffOffsetInWebp(view);
-
-  if (tiffOffset === null) {
-    return { ...EMPTY_EXIF };
-  }
-
-  return parseTiffExifBlock(view, tiffOffset);
+  const tiff = findTiffInJpeg(view) ?? findTiffInPng(view) ?? findTiffInWebp(view);
+  return tiff ? parseTiffExifBlock(tiff, 0) : { ...EMPTY_EXIF };
 }
 
 /**
@@ -464,9 +459,38 @@ export function extractExifFocalLength35mm(buffer: ArrayBuffer): string | null {
   return parseExifFromBuffer(buffer).focalLength35mm ?? null;
 }
 
+export function parseFocalLength35mmInt(value: string | number | null | undefined): number | null {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value >= 1 && value <= 65535 ? value : null;
+  }
+  if (typeof value !== 'string') return null;
+  const match = /^\s*(\d+)\s*(?:mm)?\s*$/i.exec(value);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : null;
+}
+
 export async function parseExifFromFile(file: File): Promise<ParsedExifMetadataWith35mm> {
   // Only need up to the first 512 KB for EXIF headers (fast even on 25 MB RAW/JPEG files)
   const sliceSize = Math.min(file.size, 512 * 1024);
   const buffer = await file.slice(0, sliceSize).arrayBuffer();
   return parseExifFromBuffer(buffer);
+}
+
+export function getReplacementCaptureMetadata(exif?: ParsedExifMetadata | null) {
+  const deviceModel = (exif?.deviceModel ?? '').trim().slice(0, 80);
+  const fields = {
+    shutterSpeed: (exif?.shutterSpeed ?? '').trim().slice(0, 32),
+    iso: (exif?.iso ?? '').trim().slice(0, 24),
+    aperture: (exif?.aperture ?? '').trim().slice(0, 24),
+    focalLength: (exif?.focalLength ?? '').trim().slice(0, 24),
+  };
+  return {
+    // Firestore requires camera or phone. Use camera as the schema fallback.
+    deviceType: exif?.deviceType ?? ('camera' as const),
+    deviceModel: deviceModel.length >= 2 ? deviceModel : 'Unknown device',
+    ...fields,
+    captureSettings: buildCaptureSettingsSummary(fields).slice(0, 100),
+    focalLength35mm: parseFocalLength35mmInt(exif?.focalLength35mm) ?? undefined,
+  };
 }

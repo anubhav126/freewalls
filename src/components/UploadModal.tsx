@@ -20,7 +20,9 @@ import { CameraDetailsFields } from './CameraDetailsFields';
 import {
   buildCaptureSettingsSummary,
   parseExifFromFile,
+  parseFocalLength35mmInt,
 } from '../utils/exifParser';
+import { hasPublicationMedia } from '../utils/publication';
 import {
   extractPaletteFromImageUrl,
   type ExtractedPalette,
@@ -41,6 +43,7 @@ import {
   finalizePublishedWallpaperRecord,
   markWallpaperFailedRecord,
   markWallpaperProcessingRecord,
+  newWallpaperPublicationId,
 } from '../lib/firebase';
 import { uploadWallpaperImage } from '../lib/blobUpload';
 import {
@@ -63,6 +66,7 @@ interface UploadModalProps {
   authLoading: boolean;
   onClose: () => void;
   onSignIn: () => Promise<void>;
+  retryWallpaper?: WallpaperItem | null;
   onUploadSuccess: (wallpaper: WallpaperItem) => void;
   onOwnUploadsChanged?: () => void;
 }
@@ -74,6 +78,7 @@ export function UploadModal({
   authLoading,
   onClose,
   onSignIn,
+  retryWallpaper,
   onUploadSuccess,
   onOwnUploadsChanged,
 }: UploadModalProps) {
@@ -118,7 +123,8 @@ export function UploadModal({
   const analysisAbortRef = useRef<AbortController | null>(null);
   const analysisPromiseRef = useRef<Promise<WebImageAnalysisResult> | null>(null);
   const submittingRef = useRef(false);
-  const processingIdRef = useRef<string | null>(null);
+  const publicationRef = useRef<{ id: string; uid: string; firstAttempt: string; created: boolean } | null>(null);
+  const processedMediaRef = useRef<Awaited<ReturnType<typeof uploadWallpaperImage>> | null>(null);
   const parsedExifRef = useRef<ParsedExifMetadata | null>(null);
   const visualStatsRef = useRef<CanvasVisualStats | null>(null);
   const lastAnalyzedUidRef = useRef<string | null>(null);
@@ -139,7 +145,8 @@ export function UploadModal({
     titleEditedRef.current = false;
     tagsEditedRef.current = false;
     submittingRef.current = false;
-    processingIdRef.current = null;
+    publicationRef.current = null;
+    processedMediaRef.current = null;
     parsedExifRef.current = null;
     visualStatsRef.current = null;
     lastAnalyzedUidRef.current = null;
@@ -358,9 +365,10 @@ export function UploadModal({
     const jobId = analysisJobRef.current;
     analysisPromiseRef.current = null;
     setAnalyzingImage(false);
-    titleEditedRef.current = false;
-    tagsEditedRef.current = false;
-    processingIdRef.current = null;
+    titleEditedRef.current = Boolean(retryWallpaper);
+    tagsEditedRef.current = Boolean(retryWallpaper);
+    publicationRef.current = null;
+    processedMediaRef.current = null;
     visualStatsRef.current = null;
     lastAnalyzedUidRef.current = null;
     analysisSourceRef.current = null;
@@ -369,8 +377,8 @@ export function UploadModal({
     setPreviewUrl(null);
     setDimensions({ width: 0, height: 0 });
     parsedExifRef.current = null;
-    setTitle('');
-    setTags([]);
+    setTitle(retryWallpaper?.title ?? '');
+    setTags(retryWallpaper?.tags ?? []);
     setDeviceType('camera');
     setDeviceModel('');
     setShutterSpeed('');
@@ -517,6 +525,7 @@ export function UploadModal({
     submittingRef.current = true;
     setUploadStage('uploading');
     setUploadProgress(5);
+    let activeAttempt = '';
 
     try {
       let resolvedTitle = title.trim();
@@ -621,6 +630,10 @@ export function UploadModal({
         iso,
         aperture,
         focalLength,
+        focalLength35mm:
+          focalLength.trim() === (parsedExifRef.current?.focalLength ?? '')
+            ? (parseFocalLength35mmInt(parsedExifRef.current?.focalLength35mm) ?? undefined)
+            : undefined,
         captureSettings,
         tags: finalTags,
         width: dimensions.width || 1920,
@@ -629,16 +642,34 @@ export function UploadModal({
         orientation,
       };
 
-      let processingId = processingIdRef.current;
-      if (processingId) {
-        await markWallpaperProcessingRecord(processingId);
-      } else {
-        processingId = await createProcessingWallpaperRecord(user, basePayload);
-        processingIdRef.current = processingId;
+      const draft = publicationRef.current ?? {
+        id: retryWallpaper?.id ?? newWallpaperPublicationId(),
+        uid: user.uid,
+        firstAttempt: newWallpaperPublicationId(),
+        created: Boolean(retryWallpaper),
+      };
+      if (draft.uid !== user.uid || (retryWallpaper && retryWallpaper.uploaderUid !== user.uid)) {
+        throw new Error('Sign back in to the account that started this upload.');
       }
+      publicationRef.current = draft;
+      activeAttempt = draft.created ? newWallpaperPublicationId() : draft.firstAttempt;
+      if (draft.created) {
+        const published = await markWallpaperProcessingRecord(draft.id, user, activeAttempt);
+        if (published) {
+          onUploadSuccess(published);
+          onOwnUploadsChanged?.();
+          resetForm();
+          onClose();
+          return;
+        }
+      } else {
+        await createProcessingWallpaperRecord(user, basePayload, draft.id, activeAttempt);
+        draft.created = true;
+      }
+      const processingId = draft.id;
       onOwnUploadsChanged?.();
 
-      const uploaded = await uploadWallpaperImage(
+      const uploaded = processedMediaRef.current ?? (await uploadWallpaperImage(
         user,
         selectedFile,
         (percent) => {
@@ -648,8 +679,9 @@ export function UploadModal({
           }
         },
         { wallpaperId: processingId },
-      );
+      ));
 
+      if (hasPublicationMedia(uploaded)) processedMediaRef.current = uploaded;
       setUploadStage('processing');
 
       let paletteFields: Partial<ExtractedPalette> = {};
@@ -670,14 +702,19 @@ export function UploadModal({
         // Palette extraction is non-blocking; continue publishing without palette metadata
       }
 
-      const created = await finalizePublishedWallpaperRecord(processingId, user, {
-        ...basePayload,
-        ...paletteFields,
-        imageUrl: uploaded.imageUrl,
-        thumbnailUrl: uploaded.thumbnailUrl,
-        previewUrl: uploaded.previewUrl,
-        fileSizeBytes: uploaded.fileSizeBytes,
-      });
+      const created = await finalizePublishedWallpaperRecord(
+        processingId,
+        user,
+        {
+          ...basePayload,
+          ...paletteFields,
+          imageUrl: uploaded.imageUrl,
+          thumbnailUrl: uploaded.thumbnailUrl,
+          previewUrl: uploaded.previewUrl,
+          fileSizeBytes: uploaded.fileSizeBytes,
+        },
+        activeAttempt,
+      );
 
       onUploadSuccess(created);
       onOwnUploadsChanged?.();
@@ -685,8 +722,8 @@ export function UploadModal({
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Upload failed. Please try again.';
-      if (processingIdRef.current) {
-        await markWallpaperFailedRecord(processingIdRef.current, msg);
+      if (publicationRef.current && activeAttempt) {
+        await markWallpaperFailedRecord(publicationRef.current.id, user, activeAttempt, msg);
         onOwnUploadsChanged?.();
       }
       setSubmitError(msg);
@@ -735,7 +772,7 @@ export function UploadModal({
             id="upload-modal-title"
             className="font-display text-lg font-semibold text-zinc-950 dark:text-zinc-50"
           >
-            Upload Wallpaper
+            {retryWallpaper ? 'Retry Upload' : 'Upload Wallpaper'}
           </h2>
           <button
             ref={closeBtnRef}
@@ -815,7 +852,7 @@ export function UploadModal({
                 <Upload className="w-6 h-6" aria-hidden="true" />
               </span>
               <span className="text-base font-semibold text-zinc-950 dark:text-zinc-50">
-                Choose photo
+                {retryWallpaper ? 'Choose the photo again' : 'Choose photo'}
               </span>
               <span className="text-sm text-zinc-500 dark:text-zinc-400 max-w-xs">
                 Pick a photo you took. We'll fill in the details.

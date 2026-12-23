@@ -50,6 +50,17 @@ function scheduleBlobRevoke(blobUrl: string): void {
   }, BLOB_REVOKE_DELAY_MS);
 }
 
+export function downloadGeneratedWallpaper(blob: Blob, filename: string): boolean {
+  if (!blob.size || typeof document === 'undefined' || !document.body) return false;
+  const url = URL.createObjectURL(blob);
+  try {
+    clickAnchor(url, filename);
+    return true;
+  } finally {
+    scheduleBlobRevoke(url);
+  }
+}
+
 /**
  * Triggers a full-resolution wallpaper download for both same-origin legacy
  * `/api/uploads/` files and cross-origin storage URLs without navigating away.

@@ -31,6 +31,7 @@ export interface ParsedExifMetadata {
   iso: string | null;
   aperture: string | null;
   focalLength: string | null;
+  focalLength35mm?: string | null;
   lensModel: string | null;
   foundAny: boolean;
 }
@@ -48,6 +49,7 @@ export interface WallpaperItem {
   iso: string;
   aperture: string;
   focalLength: string;
+  focalLength35mm?: number;
   captureSettings: string;
   tags: string[];
   imageUrl: string;
@@ -88,6 +90,7 @@ export interface UploadFormValues {
   iso: string;
   aperture: string;
   focalLength: string;
+  focalLength35mm?: number;
   captureSettings: string;
   tags: string[];
   hasFile: boolean;

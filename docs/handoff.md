@@ -8,21 +8,22 @@ Use this document when continuing work in a new session or another AI model (Cod
 
 | Item | State |
 | :--- | :--- |
-| **Main Checkout (`d:\Study\freewalls\freewalls`)** | Checked out on **`miscellaneous`**, branched cleanly from `main` / `hotfix` (`91d6564`). |
+| **Main Checkout (`d:\Study\freewalls\freewalls`)** | Checked out on **`miscellaneous`**, reconciling `cd72b28` (Phase 3 `VC-01`–`VC-10`) + `feature` (`dbab161`, including `9f5ea57` & `b28afc8`) ahead of `main` (`91d6564`). |
 | **Completed `main` Baseline (`P1_SHA` -> `P2_SHA`)** | `276d5dc` (Phase 1 `FW-01`–`FW-19`) -> `91d6564` (Phase 2 `R1`–`R3`, `R5`–`R8`; `R4` removed; fast-forward merged to `main` and `miscellaneous`). |
-| **Phase 3 (`VC-01`–`VC-10` on `miscellaneous`)** | Working tree implements Shards `01`–`04` + `VC-09`/`VC-10` (extracted `CameraDetailsFields`, `LightboxOverlay`, `ExploreListHeader`; removed unused starter assets & `"Aperture"` naming), pending Judge/commit/push & `miscellaneous` -> `main` merge. |
-| **Sibling Branch (`D:\Study\freewalls\freewalls-feature`)** | `feature` (`b28afc8`) — active sibling worktree from another agent; do not modify its worktree or overwrite its commits. |
+| **Reconciled State on `miscellaneous`** | Includes Phase 3 (`VC-01`–`VC-10`), `firestore.rules` `M-0010`/`M-0013` fix, `api/process-upload.ts` `ownsWallpaperForUpload`, `/photographer/:id` SSR, `tools/palette-backfill.ts`, Task 9 (`galleryLoad.ts` recovery + Retry UI), `M-0011` replacement capture reset, `viewerNavigation` depth unwind (`M-0012`/`M-0015`), and mobile `retryWallpaper`/`Related photographs`/`focalLength35mm`/direct `View photo` parity. |
+| **Sibling Branch (`D:\Study\freewalls\freewalls-feature`)** | `feature` (`dbab161`) — source worktree inspected read-only during reconciliation. |
 
 ---
 
 ## 2. Live Progress Summary
 
 - **Phase 1 ([`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md)):** **`19 / 19` Done (`FW-01`–`FW-19`)** — merged on `main` @ `276d5dc`.
-- **Phase 2 ([`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md)):** **`7 / 7` Done (`R1`, `R2`, `R3`, `R5`, `R6`, `R7`, `R8`; `R4` removed)** — merged on `main` @ `91d6564`.
-- **Phase 3 ([`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md)):** **`10 / 10` Done (`VC-01`–`VC-10` on `miscellaneous`)** — automated Light/Dark + build checks verified; live Chrome remote debugging & mobile simulator unavailable in host session.
+- **Phase 2 ([`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md)):** **`7 / 7` Done (`R1`, `R2`, `R3`, `R5`, `R6`, `R7`, `R8`; `R4` removed)** — web merged on `main` @ `91d6564`; mobile parity & `M-0011`/`M-0013`/rules fixes reconciled onto `miscellaneous`.
+- **Phase 3 ([`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md)):** **`10 / 10` Done (`VC-01`–`VC-10` on `miscellaneous` `cd72b28`)**.
+- **Audit Follow-ups ([`docs/ui-agent-tasks.md`](./ui-agent-tasks.md)):** **Task 9 Done** (`galleryLoad.ts` + retry recovery reconciled onto `miscellaneous`); **Tasks `10`–`12`** queued after `main` merge, `firestore.rules` deploy, and live browser verification.
 
-### Next Step (`0` Remaining in Phase 3)
-- After explicit Human Review Gate approval of `VC-01`–`VC-10` on `miscellaneous`, commit/push to `origin/miscellaneous`, optionally run live Chrome/Expo visual checks if debugging is enabled, merge `miscellaneous` (and coordinate `feature`) into `main`, and consider follow-up Tasks `9`–`12` in [`docs/ui-agent-tasks.md`](./ui-agent-tasks.md).
+### Next Step
+- Complete verification & Human Review Gate on reconciled `miscellaneous`, merge `miscellaneous` -> `main`, deploy updated `firestore.rules` & run live browser check (`VC-10`), then implement Tasks `10`–`12` in [`docs/ui-agent-tasks.md`](./ui-agent-tasks.md).
 
 ---
 

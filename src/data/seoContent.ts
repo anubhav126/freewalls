@@ -2,6 +2,12 @@ export const CANONICAL_ORIGIN = 'https://freewalls.vercel.app';
 export const GITHUB_REPO_URL = 'https://github.com/anubhav126/freewalls';
 export const EXIF_SPEC_URL = 'https://en.wikipedia.org/wiki/Exif';
 
+export function buildPhotographerPageTitle(name: string): string {
+  const suffix = ' | Free Walls';
+  const clean = typeof name === 'string' && name.trim() ? name.trim() : 'Photographer';
+  return clipUtf16Safe(clean, 68 - suffix.length) + suffix;
+}
+
 export interface GallerySeoCopy {
   title: string;
   description: string;

@@ -92,22 +92,36 @@ test('previewUrl is optional, subject to the same storage restrictions as thumbn
   assert.equal((rules.match(/'thumbnailUrl',\s*'previewUrl',/g) ?? []).length, 2);
 });
 
-test('palette fields (dominantColors, tones, primaryColor) are optional in hasAll, allowed in hasOnly, and owner-editable', () => {
-  const hasAllMatch = rules.match(/data\.keys\(\)\.hasAll\(\[([\s\S]*?)\]\)/);
-  assert.ok(hasAllMatch, 'isValidWallpaper must define data.keys().hasAll([...])');
-  for (const field of ['dominantColors', 'tones', 'primaryColor']) {
-    assert.doesNotMatch(
-      hasAllMatch[1],
-      new RegExp(`'${field}'`),
-      `${field} must be optional and not required in data.keys().hasAll([...])`,
-    );
+test('public photo counters avoid full-document validation and retain bounded atomic changes', () => {
+  const update = rules.slice(rules.indexOf('allow update:'), rules.indexOf('allow delete:'));
+  const ownerEdit = update.indexOf('// Action 1:');
+  const firstCounter = update.indexOf('// Action 2:');
+  assert.ok(ownerEdit > 0 && firstCounter > ownerEdit);
+  assert.doesNotMatch(update.slice(0, ownerEdit), /isValidWallpaper/);
+  assert.match(update.slice(ownerEdit, firstCounter), /isValidWallpaper\(incoming\(\)\)/);
+
+  const counters = update.slice(firstCounter);
+  const branches = counters.split(/\/\/ Action [234]:[^\r\n]*/).slice(1);
+  assert.equal(branches.length, 3);
+  for (const branch of branches) {
+    assert.doesNotMatch(branch, /isValidWallpaper/);
+    assert.match(branch, /existing\(\)\.visibility == 'public'/);
+    assert.match(branch, /existing\(\)\.status == 'published'/);
   }
-  assert.equal(
-    (rules.match(/'dominantColors',\s*'tones',\s*'primaryColor',/g) ?? []).length,
-    2,
-    'palette fields should appear only in data.keys().hasOnly and Action 1 owner affectedKeys().hasOnly',
-  );
-  assert.match(rules, /!\('primaryColor' in data\) \|\| \(data\.primaryColor is string/);
-  assert.match(rules, /!\('tones' in data\) \|\| \(data\.tones is list/);
-  assert.match(rules, /!\('dominantColors' in data\) \|\| \(data\.dominantColors is list/);
+  assert.match(branches[0], /hasOnly\(\['favoritesCount', 'updatedAt'\]\)[\s\S]*favoritesCount <= 10000000[\s\S]*favoritesCount \+ 1/);
+  assert.match(branches[1], /hasOnly\(\['favoritesCount', 'updatedAt'\]\)[\s\S]*favoritesCount >= 0[\s\S]*favoritesCount - 1/);
+  assert.match(branches[2], /hasOnly\(\['downloadsCount', 'updatedAt'\]\)[\s\S]*downloadsCount <= 100000000[\s\S]*downloadsCount \+ 1/);
+});
+
+test('optional palette metadata is bounded and writable only through the owner content branch', () => {
+  const required = rules.match(/data\.keys\(\)\.hasAll\(\[([\s\S]*?)\]\)/)?.[1] ?? '';
+  assert.ok(required.includes("'title'"));
+  for (const field of ['dominantColors', 'tones', 'primaryColor']) {
+    assert.ok(!required.includes("'" + field + "'"));
+  }
+  assert.match(rules, /hasOnly\(\['dominantColors', 'tones', 'primaryColor', 'updatedAt'\]\)/);
+  assert.match(rules, /!incoming\(\)\.keys\(\)\.hasAny\(\['dominantColors', 'tones', 'primaryColor'\]\)/);
+  assert.match(rules, /data\.tones\.size\(\) <= 7/);
+  assert.match(rules, /data\.dominantColors\.size\(\) <= 5/);
+  assert.match(rules, /isPaletteSwatch\(data\.dominantColors\[4\]\)/);
 });

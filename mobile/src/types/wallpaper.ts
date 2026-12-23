@@ -18,6 +18,7 @@ export interface WallpaperItem {
   iso: string;
   aperture: string;
   focalLength: string;
+  focalLength35mm?: number;
   captureSettings: string;
   tags: string[];
   imageUrl: string;
@@ -51,6 +52,7 @@ export interface ParsedExifMetadata {
   iso: string | null;
   aperture: string | null;
   focalLength: string | null;
+  focalLength35mm?: number | null;
   foundAny: boolean;
 }
 

@@ -1,12 +1,28 @@
-import type { WallpaperItem } from '../types/wallpaper';
+import type { WallpaperItem } from '../types/wallpaper.js';
+import { isWallpaperPubliclyEligible } from './wallpaperEligibility.js';
 
 const PHOTOGRAPHER_UID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 
-export interface PhotographerProfileSummary {
+export interface PhotographerWallpaperRecord {
+  id: string;
+  uploaderUid: string;
+  uploaderName?: string;
+  uploaderPhotoUrl?: string;
+  deviceModel?: string;
+  downloadsCount: number;
+  createdAtMs: number;
+  visibility?: string;
+  status?: string;
+  imageUrl?: string;
+  thumbnailUrl?: string;
+  previewUrl?: string;
+}
+
+export interface PhotographerProfileSummary<T extends PhotographerWallpaperRecord = WallpaperItem> {
   uploaderUid: string;
   displayName: string;
   photoUrl: string;
-  items: WallpaperItem[];
+  items: T[];
   uploadsCount: number;
   totalDownloads: number;
   gearSummary: string[];
@@ -60,24 +76,20 @@ export function parsePhotographerRouteUid(pathname: string): string | null {
 /**
  * Checks whether a wallpaper is publicly eligible for profile display and stats.
  */
-export function isPubliclyEligibleWallpaper(wallpaper: WallpaperItem | null | undefined): boolean {
-  if (!wallpaper || typeof wallpaper !== 'object') return false;
-  if (wallpaper.visibility !== 'public') return false;
-  if (wallpaper.status === 'processing' || wallpaper.status === 'failed') return false;
-  if (typeof wallpaper.imageUrl !== 'string' || wallpaper.imageUrl.trim().length === 0) {
-    return false;
-  }
-  return true;
+export function isPubliclyEligibleWallpaper(
+  wallpaper: PhotographerWallpaperRecord | null | undefined,
+): boolean {
+  return isWallpaperPubliclyEligible(wallpaper);
 }
 
 /**
  * Summarizes a photographer's public profile strictly by `uploaderUid`,
  * excluding private, processing, failed, or image-less records.
  */
-export function summarizePhotographerProfile(
-  wallpapers: readonly WallpaperItem[],
+export function summarizePhotographerProfile<T extends PhotographerWallpaperRecord = WallpaperItem>(
+  wallpapers: readonly T[],
   uploaderUid: string,
-): PhotographerProfileSummary {
+): PhotographerProfileSummary<T> {
   if (!isValidPhotographerUid(uploaderUid) || !Array.isArray(wallpapers)) {
     return {
       uploaderUid: '',

@@ -6,6 +6,7 @@ import type { WallpaperItem } from '../types/wallpaper';
 import type { AppTheme } from '../theme';
 import { getWallpaperPreviewUrl } from '../lib/firebase';
 import { hapticLight, hapticMedium } from '../utils/haptics';
+import { PhotographerCredit } from './PhotographerCredit';
 
 interface WallpaperCardProps {
   wallpaper: WallpaperItem;
@@ -160,9 +161,7 @@ export const WallpaperCard = React.memo(function WallpaperCard({
         <Text numberOfLines={1} style={[styles.title, { color: theme.text }]}>
           {wallpaper.title}
         </Text>
-        <Text numberOfLines={1} style={[styles.author, { color: theme.textMuted }]}>
-          {wallpaper.uploaderName}
-        </Text>
+        <PhotographerCredit wallpaper={wallpaper} style={[styles.author, { color: theme.textMuted }]} />
       </View>
     </Animated.View>
   );

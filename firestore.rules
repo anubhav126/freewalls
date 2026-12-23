@@ -48,7 +48,44 @@ service cloud.firestore {
         && (url == '' || isValidWallpaperImageUrl(url));
     }
 
+    // Called only after individual media URLs pass schema validation.
+    function hasPublicationMedia(data) {
+      return 'thumbnailUrl' in data && 'previewUrl' in data
+        && data.thumbnailUrl != '' && data.previewUrl != ''
+        && data.thumbnailUrl != data.previewUrl
+        && data.thumbnailUrl != data.imageUrl
+        && data.previewUrl != data.imageUrl;
+    }
+
     // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isPaletteColor(value) {
+      return value is string && value.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isPaletteSwatch(swatch) {
+      return swatch is map && swatch.keys().hasOnly(['hex', 'label', 'ratio'])
+        && isPaletteColor(swatch.hex)
+        && swatch.label is string && swatch.label.size() >= 1 && swatch.label.size() <= 40
+        && swatch.ratio is number && swatch.ratio >= 0 && swatch.ratio <= 1;
+    }
+
+    function isWallpaperPalette(data) {
+      return (!('primaryColor' in data) || isPaletteColor(data.primaryColor))
+        && (!('tones' in data) || (
+          data.tones is list && data.tones.size() <= 7
+          && data.tones.hasOnly(['dark', 'light', 'warm', 'cool', 'vibrant', 'pastel', 'monochrome'])
+        ))
+        && (!('dominantColors' in data) || (
+          data.dominantColors is list
+          && data.dominantColors.size() <= 5
+          && (data.dominantColors.size() < 1 || isPaletteSwatch(data.dominantColors[0]))
+          && (data.dominantColors.size() < 2 || isPaletteSwatch(data.dominantColors[1]))
+          && (data.dominantColors.size() < 3 || isPaletteSwatch(data.dominantColors[2]))
+          && (data.dominantColors.size() < 4 || isPaletteSwatch(data.dominantColors[3]))
+          && (data.dominantColors.size() < 5 || isPaletteSwatch(data.dominantColors[4]))
+        ));
+    }
+
     function isValidWallpaper(data) {
       return data.keys().hasAll([
         'uploaderUid',
@@ -87,6 +124,7 @@ service cloud.firestore {
         'iso',
         'aperture',
         'focalLength',
+        'focalLength35mm',
         'captureSettings',
         'tags',
         'imageUrl',
@@ -94,6 +132,10 @@ service cloud.firestore {
         'previewUrl',
         'status',
         'processingError',
+        'publicationAttempt',
+        'dominantColors',
+        'tones',
+        'primaryColor',
         'width',
         'height',
         'fileSizeBytes',
@@ -101,9 +143,6 @@ service cloud.firestore {
         'visibility',
         'favoritesCount',
         'downloadsCount',
-        'dominantColors',
-        'tones',
-        'primaryColor',
         'createdAt',
         'updatedAt'
       ])
@@ -118,6 +157,7 @@ service cloud.firestore {
       && data.iso is string && data.iso.size() <= 24
       && data.aperture is string && data.aperture.size() <= 24
       && data.focalLength is string && data.focalLength.size() <= 24
+      && (!('focalLength35mm' in data) || (data.focalLength35mm is int && data.focalLength35mm >= 1 && data.focalLength35mm <= 65535))
       && data.captureSettings is string && data.captureSettings.size() <= 100
       && data.tags is list && data.tags.size() >= 1 && data.tags.size() <= 8
       && data.tags[0] is string && data.tags[0].size() >= 1 && data.tags[0].size() <= 32
@@ -125,9 +165,11 @@ service cloud.firestore {
       && (!('previewUrl' in data) || isSafeOptionalThumbnailUrl(data.previewUrl))
       && (!('status' in data) || data.status in ['processing', 'published', 'failed'])
       && (!('processingError' in data) || (data.processingError is string && data.processingError.size() <= 200))
-      && (!('primaryColor' in data) || (data.primaryColor is string && data.primaryColor.matches('^#[0-9a-fA-F]{6}$')))
-      && (!('tones' in data) || (data.tones is list && data.tones.size() <= 8))
-      && (!('dominantColors' in data) || (data.dominantColors is list && data.dominantColors.size() <= 5))
+      && (!('publicationAttempt' in data) || (
+        isValidId(data.publicationAttempt)
+        && 'status' in data
+        && (data.visibility == 'private' || hasPublicationMedia(data))
+      ))
       && data.visibility in ['public', 'private']
       && (data.visibility == 'private' || !('status' in data) || data.status == 'published')
       && (
@@ -172,17 +214,21 @@ service cloud.firestore {
       // Public gallery browsing: only published public wallpapers; owners can view their own processing/failed items
       allow get: if isValidId(wallpaperId)
         && (
-          (existing().visibility == 'public' && (!('status' in existing()) || existing().status == 'published'))
+          (isVerifiedUser() && resource == null)
+          || (existing().visibility == 'public' && (!('status' in existing()) || existing().status == 'published'))
           || isOwner(existing().uploaderUid)
         );
 
-      allow list: if (existing().visibility == 'public' && (!('status' in existing()) || existing().status == 'published'))
+      // Queries constrain visibility; validation ensures new public documents are published.
+      allow list: if existing().visibility == 'public'
         || (isSignedIn() && existing().uploaderUid == request.auth.uid);
 
       allow create: if isVerifiedUser()
         && isValidId(wallpaperId)
         && isValidWallpaper(incoming())
+        && !incoming().keys().hasAny(['dominantColors', 'tones', 'primaryColor'])
         && incoming().uploaderUid == request.auth.uid
+        && (incoming().visibility == 'private' || 'publicationAttempt' in incoming() || hasPublicationMedia(incoming()))
         && incoming().favoritesCount == 0
         && incoming().downloadsCount == 0
         && incoming().createdAt == request.time
@@ -190,11 +236,19 @@ service cloud.firestore {
 
       allow update: if isVerifiedUser()
         && isValidId(wallpaperId)
-        && isValidWallpaper(incoming())
         && incoming().uploaderUid == existing().uploaderUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
+          // Action 0: Optional palette write stays separate from publication validation.
+          (
+            existing().uploaderUid == request.auth.uid
+            && existing().visibility == 'public'
+            && (!('status' in existing()) || existing().status == 'published')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['dominantColors', 'tones', 'primaryColor', 'updatedAt'])
+            && isWallpaperPalette(incoming())
+          )
+          ||
           // Action 1: Owner edits metadata or replaces/publishes sanitized photo
           (
             existing().uploaderUid == request.auth.uid
@@ -207,6 +261,7 @@ service cloud.firestore {
               'iso',
               'aperture',
               'focalLength',
+              'focalLength35mm',
               'captureSettings',
               'tags',
               'imageUrl',
@@ -219,11 +274,24 @@ service cloud.firestore {
               'visibility',
               'status',
               'processingError',
+              'publicationAttempt',
               'dominantColors',
               'tones',
               'primaryColor',
               'updatedAt'
             ])
+            && isValidWallpaper(incoming())
+            && (
+              !incoming().diff(existing()).affectedKeys().hasAny(['dominantColors', 'tones', 'primaryColor'])
+              || !incoming().keys().hasAny(['dominantColors', 'tones', 'primaryColor'])
+            )
+            && (!('publicationAttempt' in existing()) || 'publicationAttempt' in incoming())
+            && (
+              incoming().visibility == 'private'
+              || 'publicationAttempt' in incoming()
+              || (!incoming().diff(existing()).affectedKeys().hasAny(['imageUrl', 'visibility']))
+              || hasPublicationMedia(incoming())
+            )
           )
           ||
           // Action 2: Atomic favorite increment (proves doc did not exist before & exists after)
@@ -235,6 +303,9 @@ service cloud.firestore {
             && incoming().orientation == existing().orientation
             && incoming().visibility == existing().visibility
             && incoming().diff(existing()).affectedKeys().hasOnly(['favoritesCount', 'updatedAt'])
+            && existing().visibility == 'public'
+            && (!('status' in existing()) || existing().status == 'published')
+            && incoming().favoritesCount >= 0 && incoming().favoritesCount <= 10000000
             && incoming().favoritesCount == existing().favoritesCount + 1
             && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(wallpaperId))
             && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(wallpaperId))
@@ -249,6 +320,9 @@ service cloud.firestore {
             && incoming().orientation == existing().orientation
             && incoming().visibility == existing().visibility
             && incoming().diff(existing()).affectedKeys().hasOnly(['favoritesCount', 'updatedAt'])
+            && existing().visibility == 'public'
+            && (!('status' in existing()) || existing().status == 'published')
+            && incoming().favoritesCount >= 0 && incoming().favoritesCount <= 10000000
             && incoming().favoritesCount == existing().favoritesCount - 1
             && exists(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(wallpaperId))
             && !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(wallpaperId))
@@ -263,6 +337,9 @@ service cloud.firestore {
             && incoming().orientation == existing().orientation
             && incoming().visibility == existing().visibility
             && incoming().diff(existing()).affectedKeys().hasOnly(['downloadsCount', 'updatedAt'])
+            && existing().visibility == 'public'
+            && (!('status' in existing()) || existing().status == 'published')
+            && incoming().downloadsCount >= 0 && incoming().downloadsCount <= 100000000
             && incoming().downloadsCount == existing().downloadsCount + 1
           )
         );

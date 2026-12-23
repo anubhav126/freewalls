@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Heart, Search, Upload } from 'lucide-react';
 import type { GalleryTab, WallpaperItem } from '../types/wallpaper';
 import { WallpaperCard } from './WallpaperCard';
+import type { GalleryLoadStatus } from '../utils/galleryLoad';
 
 const INITIAL_VISIBLE_COUNT = 18;
 const LOAD_MORE_STEP = 18;
@@ -20,15 +21,20 @@ function getColumnCount(): number {
 }
 
 interface WallpaperGridProps {
+  resultsId?: string;
   wallpapers: WallpaperItem[];
   totalCount: number;
   loading: boolean;
+  loadStatus?: GalleryLoadStatus;
+  onRetryLoad?: () => void;
+  hasSavedFavorites?: boolean;
   activeTab: GalleryTab;
   favoriteIds: ReadonlySet<string>;
   onOpenDetail: (wallpaper: WallpaperItem) => void;
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
   onTrackDownload: (wallpaper: WallpaperItem) => void;
   onDeleteFailed?: (wallpaper: WallpaperItem) => void;
+  onRetryFailed?: (wallpaper: WallpaperItem) => void;
   onSelectPhotographer?: (uploaderUid: string) => void;
   onClearFilters: () => void;
   onOpenUpload: () => void;
@@ -36,15 +42,20 @@ interface WallpaperGridProps {
 }
 
 export function WallpaperGrid({
+  resultsId = 'gallery-results',
   wallpapers,
   totalCount,
   loading,
+  loadStatus = loading ? 'loading' : 'ready',
+  onRetryLoad,
+  hasSavedFavorites = false,
   activeTab,
   favoriteIds,
   onOpenDetail,
   onToggleFavorite,
   onTrackDownload,
   onDeleteFailed,
+  onRetryFailed,
   onSelectPhotographer,
   onClearFilters,
   onOpenUpload,
@@ -132,15 +143,42 @@ export function WallpaperGrid({
     return blocks;
   }, [renderedWallpapers, columnCount]);
 
-  if (loading && wallpapers.length === 0) {
+  const collectionName = activeTab === 'favorites' ? 'favorites'
+    : activeTab === 'uploads' ? 'uploads' : 'wallpapers';
+  const canRetry = loadStatus === 'offline' || loadStatus === 'failed';
+  const recoveryMessage = loadStatus === 'offline'
+    ? wallpapers.length > 0 ? 'Showing cached photos while offline.' : 'No cached photos can be shown here while offline.'
+    : wallpapers.length > 0 ? `Could not refresh ${collectionName}. Showing the last loaded photos.`
+    : `Could not load ${collectionName}.`;
+  const recovery = canRetry && (
+    <div className="my-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 px-4 py-3 dark:border-zinc-700">
+      <p role="status" className="text-sm text-zinc-700 dark:text-zinc-200">{recoveryMessage}</p>
+      {onRetryLoad && (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.currentTarget.closest('section')?.focus();
+            onRetryLoad();
+          }}
+          className="min-h-11 rounded-lg border border-zinc-300 px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:border-zinc-600"
+        >
+          Try again
+        </button>
+      )}
+    </div>
+  );
+
+  if (loadStatus === 'loading' && wallpapers.length === 0) {
     return (
       <section
-        id="gallery-results"
+        id={resultsId}
         tabIndex={-1}
-        aria-label="Loading wallpapers"
+        aria-label={`Loading ${collectionName}`}
+        aria-busy="true"
         className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-16 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 rounded-2xl"
       >
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 items-start">
+        <p role="status" className="sr-only">Loading {collectionName}…</p>
+        <div aria-hidden="true" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 items-start">
           {[
             [4 / 3, 9 / 16],
             [3 / 4, 4 / 3],
@@ -164,12 +202,25 @@ export function WallpaperGrid({
     );
   }
 
+  if (canRetry && wallpapers.length === 0) {
+    return (
+      <section
+        id={resultsId}
+        tabIndex={-1}
+        aria-label="Wallpaper gallery"
+        className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-16 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 rounded-2xl"
+      >
+        {recovery}
+      </section>
+    );
+  }
+
   if (wallpapers.length === 0) {
     const isEmptyCatalog = activeTab === 'explore' && totalCount === 0;
 
     return (
       <section
-        id="gallery-results"
+        id={resultsId}
         tabIndex={-1}
         aria-label="Wallpaper gallery"
         className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 rounded-2xl"
@@ -185,14 +236,15 @@ export function WallpaperGrid({
             )}
           </div>
 
-          {activeTab === 'favorites' ? (
+          {activeTab === 'favorites' && totalCount === 0 ? (
             <>
               <h2 className="font-display text-xl font-semibold text-zinc-950 dark:text-zinc-50">
-                No favorites yet
+                {hasSavedFavorites ? 'Saved photos are unavailable in this gallery' : 'No favorites yet'}
               </h2>
               <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                Click the heart icon on any landscape or portrait wallpaper to build your personal
-                collection.
+                {hasSavedFavorites
+                  ? 'Browse the current collection for more wallpapers.'
+                  : 'Click the heart icon on a wallpaper to add it to your favorites.'}
               </p>
               <button
                 type="button"
@@ -202,7 +254,7 @@ export function WallpaperGrid({
                 Browse wallpapers
               </button>
             </>
-          ) : activeTab === 'uploads' ? (
+          ) : activeTab === 'uploads' && totalCount === 0 ? (
             <>
               <h2 className="font-display text-xl font-semibold text-zinc-950 dark:text-zinc-50">
                 You have not uploaded a wallpaper yet
@@ -261,11 +313,18 @@ export function WallpaperGrid({
 
   return (
     <section
-      id="gallery-results"
+      id={resultsId}
       tabIndex={-1}
       aria-label="Wallpaper gallery"
+      aria-busy={loadStatus === 'loading' || undefined}
       className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-16 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 rounded-2xl"
     >
+      {recovery}
+      {loadStatus === 'loading' && (
+        <p role="status" className="sr-only">
+          Refreshing {collectionName}…
+        </p>
+      )}
       <div data-testid="wallpaper-grid" className="space-y-0">
         {masonryBlocks.map((block) => (
           <div
@@ -295,6 +354,7 @@ export function WallpaperGrid({
                     onToggleFavorite={onToggleFavorite}
                     onTrackDownload={onTrackDownload}
                     onDeleteFailed={onDeleteFailed}
+                    onRetryFailed={onRetryFailed}
                     onSelectPhotographer={onSelectPhotographer}
                   />
                 ))}

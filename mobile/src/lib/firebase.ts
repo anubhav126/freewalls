@@ -1,3 +1,4 @@
+import { getReplacementCaptureMetadata } from '../utils/iosExif';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { initializeApp, getApps } from 'firebase/app';
 import {
@@ -16,6 +17,8 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  deleteField,
+  runTransaction,
   getDocs,
   getFirestore,
   increment,
@@ -34,6 +37,8 @@ import { WALLPAPER_CONSTRAINTS } from '../types/wallpaper';
 import { buildCaptureSettingsSummary } from '../utils/iosExif';
 import { normalizeTag } from '../utils/wallpaperFilters';
 import { deleteVercelBlobImage } from './blobUpload';
+import { hasPublicationMedia, isPublicWallpaper, ownsPublicationAttempt } from '../utils/publication';
+import { normalizeFocalLength35mm } from '../utils/photoDetails';
 
 // Shares the exact same Firebase project and Firestore database as the Free Walls web app
 export const FIREBASE_CONFIG = {
@@ -214,7 +219,7 @@ function resolveImageUrl(rawUrl: string): string {
   return rawUrl;
 }
 
-function docToWallpaper(id: string, data: DocumentData): WallpaperItem | null {
+export function docToWallpaper(id: string, data: DocumentData): WallpaperItem | null {
   if (
     typeof data.title !== 'string' ||
     typeof data.imageUrl !== 'string' ||
@@ -259,6 +264,7 @@ function docToWallpaper(id: string, data: DocumentData): WallpaperItem | null {
     iso,
     aperture,
     focalLength,
+    focalLength35mm: normalizeFocalLength35mm(data.focalLength35mm) ?? undefined,
     captureSettings,
     tags: Array.isArray(data.tags)
       ? data.tags.filter((t): t is string => typeof t === 'string')
@@ -288,6 +294,17 @@ function docToWallpaper(id: string, data: DocumentData): WallpaperItem | null {
   };
 }
 
+export function publicDocToWallpaper(id: string, record: DocumentData): WallpaperItem | null {
+  return isPublicWallpaper({
+    visibility: record.visibility,
+    status: record.status,
+    imageUrl: record.imageUrl,
+    thumbnailUrl: record.thumbnailUrl,
+    previewUrl: record.previewUrl,
+    publicationAttempt: record.publicationAttempt,
+  }) ? docToWallpaper(id, record) : null;
+}
+
 export async function fetchUserOwnWallpapers(uid: string): Promise<WallpaperItem[]> {
   const q = query(collection(db, 'wallpapers'), where('uploaderUid', '==', uid), limit(60));
   const snapshot = await getDocs(q);
@@ -307,8 +324,8 @@ export async function fetchPublicWallpapers(): Promise<WallpaperItem[]> {
   const snapshot = await getDocs(q);
   const items: WallpaperItem[] = [];
   snapshot.forEach((docSnap) => {
-    const parsed = docToWallpaper(docSnap.id, docSnap.data());
-    if (parsed && parsed.status !== 'processing' && parsed.status !== 'failed') {
+    const parsed = publicDocToWallpaper(docSnap.id, docSnap.data());
+    if (parsed) {
       items.push(parsed);
     }
   });
@@ -335,6 +352,7 @@ export interface CreateWallpaperPayload {
   iso: string;
   aperture: string;
   focalLength: string;
+  focalLength35mm?: number;
   captureSettings: string;
   tags: string[];
   imageUrl: string;
@@ -346,11 +364,17 @@ export interface CreateWallpaperPayload {
   orientation: Orientation;
 }
 
+export function newWallpaperPublicationId(): string {
+  return doc(collection(db, 'wallpapers')).id;
+}
+
 export async function createProcessingWallpaperRecord(
   user: User,
   payload: Omit<CreateWallpaperPayload, 'imageUrl' | 'thumbnailUrl' | 'previewUrl'>,
-): Promise<string> {
-  const wallpaperRef = doc(collection(db, 'wallpapers'));
+  wallpaperId: string,
+  publicationAttempt: string,
+): Promise<void> {
+  const wallpaperRef = doc(db, 'wallpapers', wallpaperId);
   const cleanTags = payload.tags
     .map(normalizeTag)
     .filter(Boolean)
@@ -374,6 +398,7 @@ export async function createProcessingWallpaperRecord(
     buildCaptureSettingsSummary({ focalLength, aperture, shutterSpeed, iso })
   ).slice(0, WALLPAPER_CONSTRAINTS.captureSettingsMax);
 
+  const focalLength35mm = normalizeFocalLength35mm(payload.focalLength35mm);
   const docData = {
     uploaderUid: user.uid,
     uploaderName: safeUploaderName,
@@ -386,11 +411,13 @@ export async function createProcessingWallpaperRecord(
     iso,
     aperture,
     focalLength,
+    ...(focalLength35mm === null ? {} : { focalLength35mm }),
     captureSettings,
     tags: cleanTags,
     imageUrl: '',
     thumbnailUrl: '',
     status: 'processing' as const,
+    publicationAttempt,
     processingError: '',
     width: Math.max(
       WALLPAPER_CONSTRAINTS.minDimension,
@@ -412,136 +439,39 @@ export async function createProcessingWallpaperRecord(
     updatedAt: serverTimestamp(),
   };
 
-  await setDoc(wallpaperRef, docData);
-  return wallpaperRef.id;
-}
-
-export async function finalizePublishedWallpaperRecord(
-  wallpaperId: string,
-  user: User,
-  payload: CreateWallpaperPayload,
-): Promise<WallpaperItem> {
-  const cleanTags = payload.tags
-    .map(normalizeTag)
-    .filter(Boolean)
-    .slice(0, WALLPAPER_CONSTRAINTS.tagsMax);
-
-  const safeUploaderName =
-    (user.displayName || 'Photographer')
-      .trim()
-      .slice(0, WALLPAPER_CONSTRAINTS.uploaderNameMax) || 'Photographer';
-  const safePhotoUrl =
-    user.photoURL && user.photoURL.startsWith('https://')
-      ? user.photoURL.slice(0, 500)
-      : '';
-
-  const shutterSpeed = payload.shutterSpeed.trim().slice(0, WALLPAPER_CONSTRAINTS.shutterSpeedMax);
-  const iso = payload.iso.trim().slice(0, WALLPAPER_CONSTRAINTS.isoMax);
-  const aperture = payload.aperture.trim().slice(0, WALLPAPER_CONSTRAINTS.apertureMax);
-  const focalLength = payload.focalLength.trim().slice(0, WALLPAPER_CONSTRAINTS.focalLengthMax);
-  const captureSettings = (
-    payload.captureSettings.trim() ||
-    buildCaptureSettingsSummary({ focalLength, aperture, shutterSpeed, iso })
-  ).slice(0, WALLPAPER_CONSTRAINTS.captureSettingsMax);
-
-  const width = Math.max(
-    WALLPAPER_CONSTRAINTS.minDimension,
-    Math.min(WALLPAPER_CONSTRAINTS.maxDimension, Math.round(payload.width)),
-  );
-  const height = Math.max(
-    WALLPAPER_CONSTRAINTS.minDimension,
-    Math.min(WALLPAPER_CONSTRAINTS.maxDimension, Math.round(payload.height)),
-  );
-  const fileSizeBytes = Math.max(
-    1,
-    Math.min(WALLPAPER_CONSTRAINTS.maxFileSizeBytes, Math.round(payload.fileSizeBytes)),
-  );
-
-  await updateDoc(doc(db, 'wallpapers', wallpaperId), {
-    imageUrl: payload.imageUrl.slice(0, 500),
-    thumbnailUrl: (payload.thumbnailUrl || '').slice(0, 500),
-    previewUrl: (payload.previewUrl || '').slice(0, 500),
-    width,
-    height,
-    fileSizeBytes,
-    orientation: payload.orientation,
-    status: 'published',
-    visibility: 'public',
-    processingError: '',
-    updatedAt: serverTimestamp(),
-  });
-
-  return {
-    id: wallpaperId,
-    uploaderUid: user.uid,
-    uploaderName: safeUploaderName,
-    uploaderPhotoUrl: safePhotoUrl,
-    title: payload.title.trim().slice(0, WALLPAPER_CONSTRAINTS.titleMax),
-    description: payload.description.trim().slice(0, WALLPAPER_CONSTRAINTS.descriptionMax),
-    deviceType: payload.deviceType,
-    deviceModel: payload.deviceModel.trim().slice(0, WALLPAPER_CONSTRAINTS.deviceModelMax),
-    shutterSpeed,
-    iso,
-    aperture,
-    focalLength,
-    captureSettings,
-    tags: cleanTags,
-    imageUrl: payload.imageUrl.slice(0, 500),
-    thumbnailUrl: (payload.thumbnailUrl || '').slice(0, 500) || undefined,
-    previewUrl: (payload.previewUrl || '').slice(0, 500) || undefined,
-    status: 'published',
-    width,
-    height,
-    fileSizeBytes,
-    orientation: payload.orientation,
-    visibility: 'public',
-    favoritesCount: 0,
-    downloadsCount: 0,
-    createdAtMs: Date.now(),
-  };
-}
-
-export async function markWallpaperProcessingRecord(wallpaperId: string): Promise<void> {
-  await updateDoc(doc(db, 'wallpapers', wallpaperId), {
-    status: 'processing',
-    visibility: 'private',
-    processingError: '',
-    updatedAt: serverTimestamp(),
+  await runTransaction(db, async (transaction) => {
+    const existing = (await transaction.get(wallpaperRef)).data();
+    if (!existing) {
+      transaction.set(wallpaperRef, docData);
+      return;
+    }
+    if (ownsPublicationAttempt(existing, user.uid, publicationAttempt)) return;
+    if (existing.uploaderUid === user.uid && existing.visibility === 'private' &&
+        existing.status === 'failed' && existing.publicationAttempt === publicationAttempt) {
+      transaction.update(wallpaperRef, {
+        status: 'processing',
+        processingError: '',
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+    throw new Error('This wallpaper draft is already in use.');
   });
 }
 
-export async function markWallpaperFailedRecord(
-  wallpaperId: string,
-  errorMessage: string,
-): Promise<void> {
-  try {
-    await updateDoc(doc(db, 'wallpapers', wallpaperId), {
-      status: 'failed',
-      visibility: 'private',
-      processingError: errorMessage.slice(0, 200),
-      updatedAt: serverTimestamp(),
-    });
-  } catch {
-    // Best-effort status marking
+type WallpaperImageUpdate = Pick<
+  CreateWallpaperPayload,
+  'imageUrl' | 'thumbnailUrl' | 'previewUrl' | 'width' | 'height' | 'fileSizeBytes' | 'orientation'
+>;
+
+function buildPublicationMedia(update: WallpaperImageUpdate) {
+  if (!hasPublicationMedia(update)) {
+    throw new Error('The original or one of its previews is missing. Please retry.');
   }
-}
-
-export async function replaceWallpaperImageRecord(
-  wallpaperId: string,
-  update: {
-    imageUrl: string;
-    thumbnailUrl?: string;
-    previewUrl?: string;
-    width: number;
-    height: number;
-    fileSizeBytes: number;
-    orientation: Orientation;
-  },
-): Promise<void> {
-  await updateDoc(doc(db, 'wallpapers', wallpaperId), {
-    imageUrl: update.imageUrl.slice(0, 500),
-    thumbnailUrl: (update.thumbnailUrl || '').slice(0, 500),
-    previewUrl: (update.previewUrl || '').slice(0, 500),
+  return {
+    imageUrl: update.imageUrl,
+    thumbnailUrl: update.thumbnailUrl,
+    previewUrl: update.previewUrl,
     width: Math.max(
       WALLPAPER_CONSTRAINTS.minDimension,
       Math.min(WALLPAPER_CONSTRAINTS.maxDimension, Math.round(update.width)),
@@ -555,10 +485,133 @@ export async function replaceWallpaperImageRecord(
       Math.min(WALLPAPER_CONSTRAINTS.maxFileSizeBytes, Math.round(update.fileSizeBytes)),
     ),
     orientation: update.orientation,
-    status: 'published',
-    visibility: 'public',
+    status: 'published' as const,
+    visibility: 'public' as const,
     processingError: '',
-    updatedAt: serverTimestamp(),
+  };
+}
+
+export async function finalizePublishedWallpaperRecord(
+  wallpaperId: string,
+  user: User,
+  payload: CreateWallpaperPayload,
+  publicationAttempt: string,
+): Promise<WallpaperItem> {
+  const reference = doc(db, 'wallpapers', wallpaperId);
+  const media = buildPublicationMedia(payload);
+  return runTransaction(db, async (transaction) => {
+    const current = (await transaction.get(reference)).data();
+    if (current?.uploaderUid !== user.uid) {
+      throw new Error('This wallpaper is unavailable.');
+    }
+    if (current.status === 'published' && current.publicationAttempt === publicationAttempt) {
+      const published = docToWallpaper(wallpaperId, current);
+      if (published) return published;
+    }
+    if (!ownsPublicationAttempt(current, user.uid, publicationAttempt)) {
+      throw new Error('This upload was superseded by another attempt.');
+    }
+
+    const focalLength35mm = normalizeFocalLength35mm(payload.focalLength35mm);
+    const fields = {
+      ...media,
+      title: payload.title.trim().slice(0, WALLPAPER_CONSTRAINTS.titleMax),
+      description: payload.description.trim().slice(0, WALLPAPER_CONSTRAINTS.descriptionMax),
+      deviceType: payload.deviceType,
+      deviceModel: payload.deviceModel.trim().slice(0, WALLPAPER_CONSTRAINTS.deviceModelMax),
+      shutterSpeed: payload.shutterSpeed.trim().slice(0, WALLPAPER_CONSTRAINTS.shutterSpeedMax),
+      iso: payload.iso.trim().slice(0, WALLPAPER_CONSTRAINTS.isoMax),
+      aperture: payload.aperture.trim().slice(0, WALLPAPER_CONSTRAINTS.apertureMax),
+      focalLength: payload.focalLength.trim().slice(0, WALLPAPER_CONSTRAINTS.focalLengthMax),
+      captureSettings: payload.captureSettings.trim().slice(0, WALLPAPER_CONSTRAINTS.captureSettingsMax),
+      tags: payload.tags.map(normalizeTag).filter(Boolean).slice(0, WALLPAPER_CONSTRAINTS.tagsMax),
+    };
+    const published = docToWallpaper(wallpaperId, { ...current, ...fields, focalLength35mm });
+    if (!published) throw new Error('Could not read the published wallpaper.');
+    transaction.update(reference, {
+      ...fields,
+      focalLength35mm: focalLength35mm ?? deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+    return published;
+  });
+}
+
+export async function markWallpaperProcessingRecord(
+  wallpaperId: string,
+  user: User,
+  publicationAttempt: string,
+): Promise<WallpaperItem | null> {
+  const reference = doc(db, 'wallpapers', wallpaperId);
+  return runTransaction(db, async (transaction) => {
+    const current = (await transaction.get(reference)).data();
+    if (current?.uploaderUid !== user.uid) throw new Error('This wallpaper is unavailable.');
+    if (current.status === 'published' && current.visibility === 'public') {
+      const published = docToWallpaper(wallpaperId, current);
+      if (published) return published;
+    }
+    if (current.visibility !== 'private' || !['processing', 'failed'].includes(current.status)) {
+      throw new Error('This wallpaper cannot be retried.');
+    }
+    transaction.update(reference, {
+      status: 'processing',
+      publicationAttempt,
+      processingError: '',
+      updatedAt: serverTimestamp(),
+    });
+    return null;
+  });
+}
+
+export async function markWallpaperFailedRecord(
+  wallpaperId: string,
+  user: User,
+  publicationAttempt: string,
+  errorMessage: string,
+): Promise<void> {
+  const reference = doc(db, 'wallpapers', wallpaperId);
+  try {
+    await runTransaction(db, async (transaction) => {
+      const current = (await transaction.get(reference)).data();
+      if (!current || !ownsPublicationAttempt(current, user.uid, publicationAttempt)) return;
+      transaction.update(reference, {
+        status: 'failed',
+        processingError: errorMessage.slice(0, 200),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch {
+    // The draft can be retried even when offline status marking fails.
+  }
+}
+
+export async function replaceWallpaperImageRecord(
+  wallpaperId: string,
+  update: WallpaperImageUpdate,
+  expectedImageUrl: string,
+  capture = getReplacementCaptureMetadata(),
+): Promise<void> {
+  const reference = doc(db, 'wallpapers', wallpaperId);
+  const media = buildPublicationMedia(update);
+  await runTransaction(db, async (transaction) => {
+    const current = (await transaction.get(reference)).data();
+    if (!current || current.uploaderUid !== auth.currentUser?.uid) {
+      throw new Error('This wallpaper is unavailable.');
+    }
+    if (current.imageUrl === update.imageUrl) return;
+    if (resolveImageUrl(current.imageUrl) !== expectedImageUrl) {
+      throw new Error('This photo has changed. Reload it before replacing.');
+    }
+    transaction.update(reference, {
+      ...media,
+      ...capture,
+      focalLength35mm: capture.focalLength35mm ?? deleteField(),
+      publicationAttempt: newWallpaperPublicationId(),
+      dominantColors: deleteField(),
+      tones: deleteField(),
+      primaryColor: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
   });
 }
 
@@ -566,8 +619,10 @@ export async function createWallpaperRecord(
   user: User,
   payload: CreateWallpaperPayload,
 ): Promise<WallpaperItem> {
-  const id = await createProcessingWallpaperRecord(user, payload);
-  return finalizePublishedWallpaperRecord(id, user, payload);
+  const wallpaperId = newWallpaperPublicationId();
+  const attempt = newWallpaperPublicationId();
+  await createProcessingWallpaperRecord(user, payload, wallpaperId, attempt);
+  return finalizePublishedWallpaperRecord(wallpaperId, user, payload, attempt);
 }
 
 export async function toggleFavoriteInFirestore(

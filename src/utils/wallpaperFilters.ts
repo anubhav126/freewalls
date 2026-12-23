@@ -2,9 +2,9 @@ import type {
   Orientation,
   WallpaperFilterState,
   WallpaperItem,
-} from '../types/wallpaper';
-import { isWallpaperPubliclyEligible } from './wallpaperEligibility';
-import { matchesColorToneFilter } from './paletteExtraction';
+} from '../types/wallpaper.js';
+import { isWallpaperPubliclyEligible } from './wallpaperEligibility.js';
+import { matchesColorToneFilter } from './paletteExtraction.js';
 
 export function normalizeTag(raw: string): string {
   return raw

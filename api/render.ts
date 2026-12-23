@@ -7,6 +7,7 @@ import {
   type LegalDocument,
 } from '../src/data/legalContent.js';
 import {
+  buildPhotographerPageTitle,
   buildWallpaperMetaDescription,
   buildWallpaperPageTitle,
   CANONICAL_ORIGIN,
@@ -22,6 +23,7 @@ import {
 } from '../src/data/seoContent.js';
 import {
   escapeHtml,
+  fetchPhotographerWallpapers,
   fetchPublicWallpaperByIdForSeo,
   fetchPublicWallpapersForSeo,
   getPreviewUrlForSeo,
@@ -29,6 +31,16 @@ import {
   safeJsonForScript,
   type SeoWallpaper,
 } from './_lib/publicWallpapers.js';
+import {
+  isValidPhotographerUid,
+  summarizePhotographerProfile,
+} from '../src/utils/photographerProfile.js';
+import { computeAspectRatio } from '../src/utils/exifDetails.js';
+import { selectRelatedWallpapers } from '../src/utils/relatedWallpapers.js';
+import {
+  matchesColorToneFilter,
+  normalizeColorToneFilter,
+} from '../src/utils/paletteExtraction.js';
 
 const templateCache = new Map<string, string>();
 
@@ -298,6 +310,15 @@ function renderFooterHtml(): string {
   </footer>`;
 }
 
+function renderPhotographerCreditHtml(wallpaper: SeoWallpaper): string {
+  const safeName = escapeHtml(wallpaper.uploaderName);
+  if (!isValidPhotographerUid(wallpaper.uploaderUid)) {
+    return safeName;
+  }
+  const href = `/photographer/${encodeURIComponent(wallpaper.uploaderUid.trim())}`;
+  return `<a class="underline hover:text-zinc-900 dark:hover:text-zinc-200" href="${escapeHtml(href)}">${safeName}</a>`;
+}
+
 function renderGallerySsrHtml(params: {
   heading: string;
   subheading: string;
@@ -329,7 +350,7 @@ function renderGallerySsrHtml(params: {
           <p class="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
             <a href="/wallpaper/${encodeURIComponent(w.id)}">${escapeHtml(w.title)}</a>
           </p>
-          <p class="text-xs font-medium text-zinc-500 dark:text-zinc-400">${escapeHtml(w.uploaderName)} · ${escapeHtml(w.deviceModel)}</p>
+          <p class="text-xs font-medium text-zinc-500 dark:text-zinc-400">${renderPhotographerCreditHtml(w)} · ${escapeHtml(w.deviceModel)}</p>
         </div>
       </article>`;
     })
@@ -365,6 +386,7 @@ function renderWallpaperSsrHtml(params: {
   const { wallpaper, related, origin } = params;
   const preview = getPreviewUrlForSeo(wallpaper, origin, 960);
   const tier = getResolutionTierLabel(wallpaper.width, wallpaper.height);
+  const ratio = computeAspectRatio(wallpaper.width, wallpaper.height, wallpaper.orientation);
   const canonicalUrl = `${origin}/wallpaper/${encodeURIComponent(wallpaper.id)}`;
   const alt = `${wallpaper.title} — ${wallpaper.orientation} ${tier} wallpaper shot on ${wallpaper.deviceModel} by ${wallpaper.uploaderName}`;
 
@@ -400,15 +422,17 @@ function renderWallpaperSsrHtml(params: {
         <p class="text-xs text-zinc-500 dark:text-zinc-400 capitalize">${escapeHtml(wallpaper.orientation)} wallpaper · ${escapeHtml(tier)}</p>
         <h1 class="font-display text-3xl font-semibold text-zinc-950 dark:text-zinc-50">${escapeHtml(wallpaper.title)}</h1>
         ${wallpaper.description ? `<p class="text-sm text-zinc-600 dark:text-zinc-400">${escapeHtml(wallpaper.description)}</p>` : ''}
-        <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">Download &ldquo;${escapeHtml(wallpaper.title)}&rdquo; as an original ${escapeHtml(tier)} ${escapeHtml(wallpaper.orientation)} wallpaper shot on ${escapeHtml(wallpaper.deviceModel)} by ${escapeHtml(wallpaper.uploaderName)}, with zero watermarks.</p>
+        <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">Download &ldquo;${escapeHtml(wallpaper.title)}&rdquo; as an original ${escapeHtml(tier)} ${escapeHtml(wallpaper.orientation)} wallpaper shot on ${escapeHtml(wallpaper.deviceModel)} by ${renderPhotographerCreditHtml(wallpaper)}, with zero watermarks.</p>
         <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">All camera EXIF telemetry below is extracted directly from the original upload, while embedded GPS coordinates and location tags are stripped before publishing.</p>
         <dl class="grid grid-cols-2 gap-3 text-sm">
           <div class="col-span-2"><dt class="text-xs text-zinc-500">Device</dt><dd>${escapeHtml(wallpaper.deviceModel)}</dd></div>
           <div><dt class="text-xs text-zinc-500">Resolution</dt><dd>${wallpaper.width} × ${wallpaper.height}</dd></div>
+          ${ratio !== '—' ? `<div><dt class="text-xs text-zinc-500">Aspect ratio</dt><dd>${escapeHtml(ratio)}</dd></div>` : ''}
           <div><dt class="text-xs text-zinc-500">Shutter Speed</dt><dd>${escapeHtml(wallpaper.shutterSpeed || 'Not recorded')}</dd></div>
           <div><dt class="text-xs text-zinc-500">ISO</dt><dd>${escapeHtml(wallpaper.iso || 'Not recorded')}</dd></div>
           <div><dt class="text-xs text-zinc-500">Aperture</dt><dd>${escapeHtml(wallpaper.aperture || 'Not recorded')}</dd></div>
           <div><dt class="text-xs text-zinc-500">Focal Length</dt><dd>${escapeHtml(wallpaper.focalLength || 'Not recorded')}</dd></div>
+          ${wallpaper.focalLength35mm ? `<div><dt class="text-xs text-zinc-500">35 mm equivalent</dt><dd>${wallpaper.focalLength35mm} mm</dd></div>` : ''}
         </dl>
         ${tagLinks ? `<div class="flex flex-wrap gap-2">${tagLinks}</div>` : ''}
         <a href="${escapeHtml(sanitizeDownloadHref(wallpaper.imageUrl))}" download class="inline-flex items-center justify-center px-5 py-2.5 rounded-lg bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 text-sm font-medium">Download Full Resolution</a>
@@ -495,6 +519,66 @@ export async function GET(request: Request): Promise<Response> {
   const canonicalOrigin = CANONICAL_ORIGIN;
 
   try {
+    if (route === 'photographer') {
+      const id = reqUrl.searchParams.get('id') ?? '';
+      const wallpapers = await fetchPhotographerWallpapers(id).catch(() => null);
+      const profile = summarizePhotographerProfile(wallpapers ?? [], id);
+      const heading = profile.found
+        ? profile.displayName
+        : wallpapers
+          ? 'Photographer not found'
+          : 'Could not load photographer';
+      const canonicalUrl = `${canonicalOrigin}/photographer/${encodeURIComponent(id)}`;
+      const title = buildPhotographerPageTitle(heading);
+      const description = profile.found
+        ? `Browse ${profile.uploadsCount} public full-resolution wallpapers shared by ${profile.displayName} on Free Walls.`
+        : wallpapers
+          ? 'This photographer has no public wallpapers available right now.'
+          : 'The photographer’s public photos are temporarily unavailable.';
+      const headTags = buildHeadTags({
+        title,
+        description,
+        canonicalUrl,
+        imageUrl: `${canonicalOrigin}/og-default.png`,
+        imageWidth: 1200,
+        imageHeight: 630,
+        imageAlt: heading,
+        noindex: !profile.found,
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'CollectionPage',
+          name: title,
+          description,
+          url: canonicalUrl,
+        },
+      });
+      const cards = profile.items
+        .slice(0, 30)
+        .map(
+          (item) =>
+            `<li><a class="underline" href="/wallpaper/${encodeURIComponent(item.id)}">${escapeHtml(item.title)}</a></li>`,
+        )
+        .join('');
+      const body = `
+<div class="min-h-screen flex flex-col bg-[#FAFAFA] text-[#111113] dark:bg-[#09090B] dark:text-[#F4F4F5]">
+  ${renderNavHtml()}
+  <main class="max-w-4xl mx-auto px-4 py-10 space-y-5 flex-1">
+    <a href="/" class="inline-block text-xs font-medium underline text-zinc-600 dark:text-zinc-400">Back to gallery</a>
+    <h1 class="font-display text-3xl font-semibold text-zinc-950 dark:text-zinc-50">${escapeHtml(heading)}</h1>
+    <p class="text-sm text-zinc-600 dark:text-zinc-400">${escapeHtml(description)}</p>
+    ${cards ? `<ul class="space-y-2 text-sm text-zinc-800 dark:text-zinc-200">${cards}</ul>` : ''}
+  </main>
+  ${renderFooterHtml()}
+</div>`;
+      return new Response(injectHtml(await getHtmlTemplate(origin), headTags, body, profile.items as SeoWallpaper[]), {
+        status: profile.found ? 200 : wallpapers ? 404 : 503,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
     if (route === 'privacy' || route === 'terms') {
       const template = await getHtmlTemplate(origin);
       const doc = route === 'privacy' ? PRIVACY_POLICY : TERMS_OF_SERVICE;
@@ -677,7 +761,7 @@ export async function GET(request: Request): Promise<Response> {
 
       const ssrHtml = renderWallpaperSsrHtml({
         wallpaper,
-        related: allWallpapers.filter((w) => w.id !== wallpaper.id),
+        related: selectRelatedWallpapers(allWallpapers, wallpaper),
         origin: canonicalOrigin,
       });
 
@@ -719,6 +803,10 @@ export async function GET(request: Request): Promise<Response> {
       orientation: routeOrientation,
       selectedTag: routeTag,
     });
+    const color = normalizeColorToneFilter(reqUrl.searchParams.get('color'));
+    if (color !== 'all') {
+      filtered = filtered.filter((wallpaper) => matchesColorToneFilter(wallpaper, color));
+    }
     const canonicalUrl = `${canonicalOrigin}${canonicalPath}`;
 
     const gallerySchema = {

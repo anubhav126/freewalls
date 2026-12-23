@@ -81,9 +81,6 @@ export async function uploadWallpaperImage(
   onProgress?: (percent: number) => void,
   options?: {
     wallpaperId?: string;
-    previousImageUrl?: string;
-    previousThumbnailUrl?: string;
-    previousPreviewUrl?: string;
   },
 ): Promise<SanitizedUploadResult> {
   const resolved = resolveCleanableMimeAndExt(file);
@@ -143,12 +140,6 @@ export async function uploadWallpaperImage(
     const formData = new FormData();
     formData.append('file', file);
     if (options?.wallpaperId) formData.append('wallpaperId', options.wallpaperId);
-    if (options?.previousImageUrl) formData.append('previousImageUrl', options.previousImageUrl);
-    if (options?.previousThumbnailUrl) {
-      formData.append('previousThumbnailUrl', options.previousThumbnailUrl);
-    }
-
-    if (options?.previousPreviewUrl) formData.append('previousPreviewUrl', options.previousPreviewUrl);
 
     onProgress?.(55);
     const processRes = await fetch('/api/process-upload', {
@@ -216,9 +207,6 @@ export async function uploadWallpaperImage(
     body: JSON.stringify({
       rawBlobUrl: blob.url,
       wallpaperId: options?.wallpaperId,
-      previousImageUrl: options?.previousImageUrl,
-      previousThumbnailUrl: options?.previousThumbnailUrl,
-      previousPreviewUrl: options?.previousPreviewUrl,
     }),
   });
 

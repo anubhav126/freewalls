@@ -61,7 +61,16 @@ import {
   toggleFavoriteInFirestore,
 } from './src/lib/firebase';
 import { signInWithGoogleInExpo } from './src/lib/googleAuth';
-import { saveWallpaperToPhotos, uploadWallpaperToVercelBlob } from './src/lib/blobUpload';
+import {
+  saveCroppedWallpaperToPhotos,
+  saveWallpaperAsJpegToPhotos,
+  saveWallpaperToPhotos,
+  uploadWallpaperToVercelBlob,
+  deleteVercelBlobImage,
+} from './src/lib/blobUpload';
+import type { WallpaperDownloadRequest } from './src/utils/downloadDetails';
+import { getReplacementCaptureMetadata, parseNativeIosExif } from './src/utils/iosExif';
+import { selectRelatedWallpapers } from './src/utils/relatedWallpapers';
 import { WallpaperCard } from './src/components/WallpaperCard';
 import { WallpaperDetailModal } from './src/components/WallpaperDetailModal';
 import { UploadModal } from './src/components/UploadModal';
@@ -151,7 +160,9 @@ function FreeWallsMobile() {
 
   const [selectedWallpaperId, setSelectedWallpaperId] = useState<string | null>(null);
   const [uploadVisible, setUploadVisible] = useState(false);
+  const [retryWallpaper, setRetryWallpaper] = useState<WallpaperItem | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const saveActiveRef = useRef(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [replacingId, setReplacingId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -388,6 +399,11 @@ function FreeWallsMobile() {
     [ownWallpapers, wallpapers, selectedWallpaperId],
   );
 
+  const relatedWallpapers = useMemo(
+    () => selectRelatedWallpapers(wallpapers, selectedWallpaper),
+    [wallpapers, selectedWallpaper],
+  );
+
   const selectedIndex = useMemo(
     () => (selectedWallpaperId ? visibleWallpapers.findIndex((w) => w.id === selectedWallpaperId) : -1),
     [visibleWallpapers, selectedWallpaperId],
@@ -600,10 +616,26 @@ function FreeWallsMobile() {
     }
   };
 
-  const handleSaveToPhotos = async (wallpaper: WallpaperItem): Promise<boolean> => {
+  const handleSaveToPhotos = async (
+    wallpaper: WallpaperItem,
+    request?: WallpaperDownloadRequest,
+  ): Promise<boolean> => {
+    if (saveActiveRef.current) return false;
+    saveActiveRef.current = true;
     setSavingId(wallpaper.id);
     try {
-      await saveWallpaperToPhotos(wallpaper);
+      if (request?.variant === 'jpeg') {
+        await saveWallpaperAsJpegToPhotos(wallpaper);
+      } else if (request?.variant === 'crop' && request.cropPreset) {
+        await saveCroppedWallpaperToPhotos(
+          wallpaper,
+          request.cropPreset,
+          request.offsetX,
+          request.offsetY,
+        );
+      } else {
+        await saveWallpaperToPhotos(wallpaper);
+      }
       setWallpapers((prev) =>
         prev.map((w) =>
           w.id === wallpaper.id ? { ...w, downloadsCount: w.downloadsCount + 1 } : w,
@@ -625,6 +657,7 @@ function FreeWallsMobile() {
       showToast(err instanceof Error ? err.message : 'Could not download photo.');
       return false;
     } finally {
+      saveActiveRef.current = false;
       setSavingId(null);
     }
   };
@@ -650,7 +683,20 @@ function FreeWallsMobile() {
   const handleSelectMyUpload = (item: WallpaperItem) => {
     if (item.status === 'processing') {
       hapticLight();
-      showToast('Processing your wallpaper...');
+      Alert.alert(
+        'Upload is processing',
+        'If processing was interrupted, choose the photo again to retry.',
+        [
+          { text: 'Close', style: 'cancel' },
+          {
+            text: 'Retry',
+            onPress: () => {
+              setRetryWallpaper(item);
+              setUploadVisible(true);
+            },
+          },
+        ],
+      );
       return;
     }
     if (item.status === 'failed') {
@@ -660,6 +706,13 @@ function FreeWallsMobile() {
         item.processingError || 'Processing failed for this wallpaper.',
         [
           { text: 'Close', style: 'cancel' },
+          {
+            text: 'Retry',
+            onPress: () => {
+              setRetryWallpaper(item);
+              setUploadVisible(true);
+            },
+          },
           {
             text: 'Delete',
             style: 'destructive',
@@ -684,11 +737,13 @@ function FreeWallsMobile() {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: false,
+      exif: true,
       quality: 1,
     });
     if (result.canceled || !result.assets?.[0]) return;
 
     const asset = result.assets[0];
+    const capture = getReplacementCaptureMetadata(parseNativeIosExif(asset.exif));
     setReplacingId(wallpaper.id);
     try {
       const uploaded = await uploadWallpaperToVercelBlob(
@@ -698,23 +753,25 @@ function FreeWallsMobile() {
         asset.fileName,
         {
           wallpaperId: wallpaper.id,
-          previousImageUrl: wallpaper.imageUrl,
-          previousThumbnailUrl: wallpaper.thumbnailUrl,
-          previousPreviewUrl: wallpaper.previewUrl,
         },
       );
       const width = asset.width || wallpaper.width;
       const height = asset.height || wallpaper.height;
       const orientation = deriveOrientation(width, height);
-      await replaceWallpaperImageRecord(wallpaper.id, {
-        imageUrl: uploaded.imageUrl,
-        thumbnailUrl: uploaded.thumbnailUrl,
-        previewUrl: uploaded.previewUrl,
-        width,
-        height,
-        fileSizeBytes: uploaded.fileSizeBytes,
-        orientation,
-      });
+      await replaceWallpaperImageRecord(
+        wallpaper.id,
+        {
+          imageUrl: uploaded.imageUrl,
+          thumbnailUrl: uploaded.thumbnailUrl,
+          previewUrl: uploaded.previewUrl,
+          width,
+          height,
+          fileSizeBytes: uploaded.fileSizeBytes,
+          orientation,
+        },
+        wallpaper.imageUrl,
+        capture,
+      );
       const applyReplacement = (list: WallpaperItem[]) =>
         list.map((w) =>
           w.id === wallpaper.id
@@ -726,6 +783,7 @@ function FreeWallsMobile() {
                 width,
                 height,
                 fileSizeBytes: uploaded.fileSizeBytes,
+                ...capture,
                 orientation,
                 status: 'published' as const,
               }
@@ -733,6 +791,14 @@ function FreeWallsMobile() {
         );
       setWallpapers(applyReplacement);
       setOwnWallpapers(applyReplacement);
+      if (uploaded.imageUrl !== wallpaper.imageUrl) {
+        void deleteVercelBlobImage(
+          user,
+          wallpaper.imageUrl,
+          wallpaper.thumbnailUrl,
+          wallpaper.previewUrl,
+        );
+      }
       hapticSuccess();
       showToast('Photo replaced & GPS metadata stripped');
     } catch (err) {
@@ -1127,7 +1193,9 @@ function FreeWallsMobile() {
           }
         }}
         onToggleFavorite={(w) => void handleToggleFavorite(w)}
-        onSaveToPhotos={(w) => handleSaveToPhotos(w)}
+        onSaveToPhotos={(w, request) => handleSaveToPhotos(w, request)}
+        relatedWallpapers={relatedWallpapers}
+        onSelectRelated={(w) => setSelectedWallpaperId(w.id)}
         onSelectTag={(tag) => {
           setNavHidden(false);
           setFilters((prev) => ({ ...prev, tab: 'explore', selectedTag: tag }));
@@ -1150,7 +1218,11 @@ function FreeWallsMobile() {
         authLoading={authLoading}
         appleAvailable={appleAvailable}
         theme={theme}
-        onClose={() => setUploadVisible(false)}
+        retryWallpaper={retryWallpaper}
+        onClose={() => {
+          setUploadVisible(false);
+          setRetryWallpaper(null);
+        }}
         onSignIn={() => void handleGoogleSignIn()}
         onSignInApple={() => void handleAppleSignIn()}
         onUploadSuccess={(created) => {
@@ -1166,7 +1238,10 @@ function FreeWallsMobile() {
           setFilters(DEFAULT_FILTERS);
           setNavHidden(false);
           galleryListRef.current?.scrollToOffset({ offset: 0, animated: false });
-          showToast(`Published "${created.title}" in full quality`);
+          Alert.alert('Photo published', created.title, [
+            { text: 'Done', style: 'cancel' },
+            { text: 'View photo', onPress: () => setSelectedWallpaperId(created.id) },
+          ]);
         }}
         onOwnUploadsChanged={() => {
           void loadOwnWallpapers();

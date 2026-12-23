@@ -4,11 +4,12 @@ Central index for all architecture guides, audits, engineering rules, handoffs, 
 
 ## Current Baseline & Active Branch
 
-- **Workspace Branch:** `miscellaneous` (branched cleanly from `main` / `hotfix` @ `91d6564` = `P2_SHA`).
+- **Workspace Branch:** `miscellaneous` (reconciled `cd72b28` + `feature` `b28afc8` wins on top of `main` @ `91d6564`).
 - **Completed & Pushed Checkpoints:**
   - `main` (`276d5dc` = `P1_SHA`) — Phase 1 (`FW-01`–`FW-19`) integrated and fast-forward merged into `main`.
   - `hotfix` -> `main` (`823fe5b`, `c26565d`, `91d6564` = `P2_SHA`) — Phase 2 (`R1`–`R3`, `R5`–`R8`; `R4` removed) integrated and fast-forward merged into `main` and `miscellaneous`.
-- **Sibling Active Branch:** `feature` (`b28afc8` in `D:/Study/freewalls/freewalls-feature` — another agent's workspace; keep disjoint).
+  - `miscellaneous` (`cd72b28` + current reconciliation) — Phase 3 (`VC-01`–`VC-10`) + `feature` (`dbab161`) reconciliation (`firestore.rules` `M-0010`/`M-0013` fix, `/photographer/:id` SSR, `tools/palette-backfill.ts`, Task 9 `galleryLoad.ts` recovery, `M-0011` replacement capture reset, `viewerNavigation` depth unwind, mobile Phase 2 `retryWallpaper`/`Related photographs`/`focalLength35mm`/`View photo`).
+- **Sibling Worktree:** `feature` (`dbab161` in `D:/Study/freewalls/freewalls-feature` — kept read-only during reconciliation).
 - **Active Handoff Guide:** [`docs/handoff.md`](./handoff.md)
 
 ## Phase Plans ([`docs/phases/`](./phases/phase-1-audit-fixes.md))
@@ -16,8 +17,8 @@ Central index for all architecture guides, audits, engineering rules, handoffs, 
 | Phase | Document | Scope | Execution Status |
 | :--- | :--- | :--- | :--- |
 | **Phase 1** | [`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md) | Fix 19 web/media/accessibility/discovery/SEO audit issues (`FW-01` – `FW-19`) | **19/19 Implemented & Merged to `main` (`276d5dc` / `P1_SHA`)** |
-| **Phase 2** | [`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md) | Implement 7 roadmap features (`R1`–`R3`, `R5`–`R8`: profiles, EXIF, download details, crops, color filters, related photos, publication lifecycle; `R4` removed) | **7/7 Implemented & Merged to `main` (`91d6564` / `P2_SHA`)** |
-| **Phase 3** | [`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md) | De-vibe-code UI/UX, copy, leftover starter branding/assets, and oversized monoliths (`VC-01` – `VC-10`) | **10/10 Implemented on `miscellaneous` (pending commit & Judge review; automated Light/Dark verified, Chrome remote debugging unavailable)** |
+| **Phase 2** | [`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md) | Implement 7 roadmap features (`R1`–`R3`, `R5`–`R8`: profiles, EXIF, download details, crops, color filters, related photos, publication lifecycle; `R4` removed) | **7/7 Reconciled on Web & Mobile (`91d6564` + `miscellaneous` reconciliation)** |
+| **Phase 3** | [`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md) | De-vibe-code UI/UX, copy, leftover starter branding/assets, and oversized monoliths (`VC-01` – `VC-10`) | **10/10 Implemented on `miscellaneous` (`cd72b28` + `feature` reconciliation pending final review)** |
 
 ## Architecture, Handoff & Audits
 

@@ -1,13 +1,13 @@
 import { MediaDecodeHttpError } from './_lib/heicDecoder.js';
 import crypto from 'node:crypto';
 import { del, get, put } from '@vercel/blob';
-import { updateWallpaperProcessingState, verifyFirebaseUser } from './_lib/firebaseServer.js';
+import { ownsWallpaperForUpload, verifyFirebaseUser } from './_lib/firebaseServer.js';
 import { sanitizeAndVerifyImage } from './_lib/locationSanitizer.js';
 import { generateCleanDerivatives } from './_lib/thumbnailer.js';
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
-function isOwnedBlobUrl(rawUrl: string, uid: string, expectedPrefix: 'raw' | 'staging' | 'wallpapers'): URL | null {
+function isOwnedBlobUrl(rawUrl: string, uid: string, expectedPrefix: 'raw' | 'staging'): URL | null {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return null;
@@ -77,29 +77,14 @@ export async function POST(request: Request): Promise<Response> {
   let rawBytes: Uint8Array | null = null;
   let rawBlobUrlToDelete: { url: string; token: string } | null = null;
   let wallpaperId = (request.headers.get('x-wallpaper-id') || '').trim();
-  let previousImageUrl = '';
-  let previousThumbnailUrl = '';
-  let previousPreviewUrl = '';
-
   try {
     if (contentType.includes('application/json')) {
       const body = (await request.json()) as {
         rawBlobUrl?: unknown;
         wallpaperId?: unknown;
-        previousImageUrl?: unknown;
-        previousThumbnailUrl?: unknown;
-        previousPreviewUrl?: unknown;
       };
       const rawUrlStr = typeof body.rawBlobUrl === 'string' ? body.rawBlobUrl.trim() : '';
       if (typeof body.wallpaperId === 'string') wallpaperId = body.wallpaperId.trim();
-      if (typeof body.previousImageUrl === 'string') previousImageUrl = body.previousImageUrl.trim();
-      if (typeof body.previousThumbnailUrl === 'string') {
-        previousThumbnailUrl = body.previousThumbnailUrl.trim();
-      }
-      if (typeof body.previousPreviewUrl === 'string') {
-        previousPreviewUrl = body.previousPreviewUrl.trim();
-      }
-
       const privateUrl = privateToken ? isOwnedBlobUrl(rawUrlStr, uid, 'raw') : null;
       const stagingUrl = !privateUrl ? isOwnedBlobUrl(rawUrlStr, uid, 'staging') : null;
       const targetUrl = privateUrl || stagingUrl;
@@ -108,15 +93,12 @@ export async function POST(request: Request): Promise<Response> {
         return Response.json({ error: 'Invalid or unauthorized upload source URL.' }, { status: 400 });
       }
 
-      if (wallpaperId) {
-        await updateWallpaperProcessingState(wallpaperId, uid, {
-          status: 'processing',
-          visibility: 'private',
-        }).catch(() => {});
+      rawBlobUrlToDelete = { url: targetUrl.toString(), token: privateUrl ? privateToken! : publicToken };
+      if (wallpaperId && !(await ownsWallpaperForUpload(request, wallpaperId, uid))) {
+        return Response.json({ error: 'You cannot update this wallpaper.' }, { status: 403 });
       }
 
       if (privateUrl && privateToken) {
-        rawBlobUrlToDelete = { url: privateUrl.toString(), token: privateToken };
         const blobRes = await get(privateUrl.toString(), {
           access: 'private',
           token: privateToken,
@@ -126,12 +108,12 @@ export async function POST(request: Request): Promise<Response> {
         }
         rawBytes = await readStreamBytes(blobRes.stream);
       } else if (stagingUrl) {
-        rawBlobUrlToDelete = { url: stagingUrl.toString(), token: publicToken };
         const res = await fetch(stagingUrl.toString());
         if (!res.ok) {
           throw new Error('Staged upload could not be read for sanitization.');
         }
-        rawBytes = new Uint8Array(await res.arrayBuffer());
+        if (!res.body) throw new Error('The staged photo is empty.');
+        rawBytes = await readStreamBytes(res.body);
       }
     } else {
       // Direct binary / multipart body (for payloads <= 4.5 MB, raw bytes stay strictly in RAM)
@@ -139,13 +121,7 @@ export async function POST(request: Request): Promise<Response> {
         const form = await request.formData();
         const file = form.get('file');
         const wid = form.get('wallpaperId');
-        const prevImg = form.get('previousImageUrl');
-        const prevThumb = form.get('previousThumbnailUrl');
-        const prevPreview = form.get('previousPreviewUrl');
         if (typeof wid === 'string') wallpaperId = wid.trim();
-        if (typeof prevImg === 'string') previousImageUrl = prevImg.trim();
-        if (typeof prevThumb === 'string') previousThumbnailUrl = prevThumb.trim();
-        if (typeof prevPreview === 'string') previousPreviewUrl = prevPreview.trim();
 
         if (!(file instanceof File)) {
           return Response.json({ error: 'Missing image file.' }, { status: 400 });
@@ -155,11 +131,8 @@ export async function POST(request: Request): Promise<Response> {
         rawBytes = new Uint8Array(await request.arrayBuffer());
       }
 
-      if (wallpaperId) {
-        await updateWallpaperProcessingState(wallpaperId, uid, {
-          status: 'processing',
-          visibility: 'private',
-        }).catch(() => {});
+      if (wallpaperId && !(await ownsWallpaperForUpload(request, wallpaperId, uid))) {
+        return Response.json({ error: 'You cannot update this wallpaper.' }, { status: 403 });
       }
     }
 
@@ -195,46 +168,18 @@ export async function POST(request: Request): Promise<Response> {
     const thumbnailUrl = small.value.url;
     const previewUrl = large.value.url;
 
-    if (wallpaperId) {
-      await updateWallpaperProcessingState(wallpaperId, uid, {
-        status: 'published',
-        visibility: 'public',
-        imageUrl: cleanBlob.url,
-        thumbnailUrl,
-        previewUrl,
-        fileSizeBytes: sanitized.buffer.length,
-        processingError: '',
-      }).catch(() => {});
-    }
-
-    // Best-effort cleanup of replaced public blobs after clean replacement succeeded
-    const oldUrls = [previousImageUrl, previousThumbnailUrl, previousPreviewUrl]
-      .map((u) => (u ? isOwnedBlobUrl(u, uid, 'wallpapers') : null))
-      .filter((u): u is URL => Boolean(u))
-      .map((u) => u.toString());
-    if (oldUrls.length > 0) {
-      await del(oldUrls, { token: publicToken }).catch(() => {});
-    }
-
     return Response.json({
       imageUrl: cleanBlob.url,
       thumbnailUrl,
       previewUrl,
       fileSizeBytes: sanitized.buffer.length,
       mimeType: sanitized.mime,
-      status: 'published',
+      status: 'processed',
       strippedCount: sanitized.strippedFields.length,
     });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : 'Unable to sanitize and verify uploaded image.';
-    if (wallpaperId) {
-      await updateWallpaperProcessingState(wallpaperId, uid, {
-        status: 'failed',
-        visibility: 'private',
-        processingError: message,
-      }).catch(() => {});
-    }
     return Response.json({ error: message, status: 'failed' }, { status: err instanceof MediaDecodeHttpError ? err.status : 422 });
   } finally {
     // Step 5: Always delete the raw/staging upload immediately

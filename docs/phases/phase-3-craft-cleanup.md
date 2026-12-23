@@ -5,18 +5,18 @@ Execute **Phase 3** only after [Phase 1](./phase-1-audit-fixes.md) (`P1_SHA`) an
 > [!IMPORTANT]
 > **Goal:** Strip every UI/UX, copy, asset, and naming cliché identified in [`docs/vibe-coded-audit.md`](../vibe-coded-audit.md) so the web and mobile apps look **purpose-built, restrained, and photography-first**, without regressing any SEO bounds, accessibility traps (`FW-02`/`FW-16`), HEIC previews (`FW-01`), or Phase 2 features (`R1`–`R8`).
 
-## Live Phase 3 Ticket Checklist (`10 / 10 Done` on `miscellaneous` · Automated Verified; Live Browser/Simulator Noted)
+## Live Phase 3 Ticket Checklist (`10 / 10 Done` on `miscellaneous` `cd72b28` + `feature` Reconciliation)
 
-- [x] **VC-01** — Hero Masthead & SSR eyebrow cleanup (`HeroMasthead.tsx`, `seoContent.ts`, `api/render.ts`) — `miscellaneous` (pending commit; `FW-07` & `SEO` bounds preserved)
-- [x] **VC-02** — Replace boxed 3-pillar bento (`EditorialSection.tsx` + `api/render.ts`) with flat typographic footer band (keeping `>= 300` semantic words) — `miscellaneous` (pending commit; `9/9` `seoEditorial.test.ts`)
-- [x] **VC-03** — Strip Upload AI telemetry pills & `"Visual mood fallback..."` clutter (`UploadModal.tsx` Web & Mobile) — `miscellaneous` (pending commit)
-- [x] **VC-04** — Flatten SaaS KPI cards in `FilterToolbar.tsx` (`My Uploads`) & align `SortFilterSheet.tsx` (`Captured with` / `Orientation`) — `miscellaneous` (pending commit; `FW-06` & `FW-08` preserved)
-- [x] **VC-05** — Remove dev diagnostics (`Database`, `Media Storage`, raw `UID`, `"Synced"`) & KPI grid from mobile `ProfileView.tsx` (`phase3Display.ts`, `phase3Display.test.ts`) — `miscellaneous` (pending commit)
-- [x] **VC-06** — Remove artificial mobile `SplashOverlay.tsx` theater & repetitive header subtitle (`mobile/App.tsx`, `ExploreListHeader.tsx`) — `miscellaneous` (pending commit)
-- [x] **VC-07** — Simplify detail modal chrome, flatten grey EXIF boxes & remove hover instruction clutter (Web & Mobile `WallpaperDetailModal.tsx`, `LightboxOverlay.tsx`, `api/render.ts`) — `miscellaneous` (pending commit)
-- [x] **VC-08** — Split oversized UI monoliths (`<LightboxOverlay>`, `<CameraDetailsFields>`, `<ExploreListHeader>`) — `miscellaneous` (pending commit)
-- [x] **VC-09** — Remove unused `aistudio/`, `curatedWallpapers.ts`, starter JPEGs, `react-example`, and `"Aperture"` naming (`package.json`, `vite.config.ts`, `server.ts`, `security_spec.md`) — `miscellaneous` (pending commit)
-- [x] **VC-10** — Automated cross-platform Light/Dark DOM & build checks passed (`vc10Phase3Craft.test.ts`, `phase3Display.test.ts`, `166/166` web tests, `20/20` mobile tests, `5/5` rules tests, `4/4` evals); live Chrome remote debugging (`DevToolsActivePort` inactive) & iOS/Android simulators unavailable on host Windows environment — `miscellaneous` (pending commit)
+- [x] **VC-01** — Hero Masthead & SSR eyebrow cleanup (`HeroMasthead.tsx`, `seoContent.ts`, `api/render.ts`) — `miscellaneous` (`cd72b28`; `FW-07` & `SEO` bounds preserved)
+- [x] **VC-02** — Replace boxed 3-pillar bento (`EditorialSection.tsx` + `api/render.ts`) with flat typographic footer band (keeping `>= 300` semantic words) — `miscellaneous` (`cd72b28`; `9/9` `seoEditorial.test.ts`)
+- [x] **VC-03** — Strip Upload AI telemetry pills & `"Visual mood fallback..."` clutter (`UploadModal.tsx` Web & Mobile) — `miscellaneous` (`cd72b28`)
+- [x] **VC-04** — Flatten SaaS KPI cards in `FilterToolbar.tsx` (`My Uploads`) & align `SortFilterSheet.tsx` (`Captured with` / `Orientation`) — `miscellaneous` (`cd72b28`; `FW-06` & `FW-08` preserved)
+- [x] **VC-05** — Remove dev diagnostics (`Database`, `Media Storage`, raw `UID`, `"Synced"`) & KPI grid from mobile `ProfileView.tsx` (`phase3Display.ts`, `phase3Display.test.ts`) — `miscellaneous` (`cd72b28`)
+- [x] **VC-06** — Remove artificial mobile `SplashOverlay.tsx` theater & repetitive header subtitle (`mobile/App.tsx`, `ExploreListHeader.tsx`) — `miscellaneous` (`cd72b28`)
+- [x] **VC-07** — Simplify detail modal chrome, flatten grey EXIF boxes & remove hover instruction clutter (Web & Mobile `WallpaperDetailModal.tsx`, `LightboxOverlay.tsx`, `api/render.ts`) — `miscellaneous` (`cd72b28`)
+- [x] **VC-08** — Split oversized UI monoliths (`<LightboxOverlay>`, `<CameraDetailsFields>`, `<ExploreListHeader>`) — `miscellaneous` (`cd72b28`)
+- [x] **VC-09** — Remove unused `aistudio/`, `curatedWallpapers.ts`, starter JPEGs, `react-example`, and `"Aperture"` naming (`package.json`, `vite.config.ts`, `server.ts`, `security_spec.md`) — `miscellaneous` (`cd72b28`)
+- [x] **VC-10** — Automated cross-platform Light/Dark DOM & build checks passed (`cd72b28` + reconciled `feature` wins; live Chrome remote debugging & iOS/Android simulators unavailable on host Windows environment) — `miscellaneous`
 
 *(Rule in [`AGENTS.md`](../../AGENTS.md): Update these checkboxes with branch, SHA, and test counts before running `verify_gate.mjs stamp`.)*
 

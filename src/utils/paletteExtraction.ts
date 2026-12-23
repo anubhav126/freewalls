@@ -86,6 +86,11 @@ const MIN_OPAQUE_ALPHA = 16;
 const VALID_HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const VALID_TONE_SET = new Set<string>(COLOR_TONES.filter((t) => t !== 'all'));
 
+export function normalizeColorToneFilter(raw: unknown): ColorToneFilter {
+  const tone = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return VALID_TONE_SET.has(tone) ? (tone as ColorTone) : 'all';
+}
+
 function clampByte(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(255, Math.round(value)));
@@ -404,10 +409,11 @@ export function matchesColorToneFilter(
   return false;
 }
 
-function hasValidPalette(record: PaletteBackfillRecord): boolean {
+export function hasValidWallpaperPalette(record: PaletteBackfillRecord): boolean {
   const hasValidTones =
     Array.isArray(record.tones) &&
-    record.tones.some((tone) => typeof tone === 'string' && VALID_TONE_SET.has(tone));
+    record.tones.length > 0 &&
+    record.tones.every((tone) => typeof tone === 'string' && VALID_TONE_SET.has(tone));
   const hasValidSwatches =
     Array.isArray(record.dominantColors) &&
     record.dominantColors.some((swatch) => parseHexToRgb(swatch?.hex) !== null);
@@ -445,7 +451,7 @@ export function backfillWallpaperPalettes<T extends PaletteBackfillRecord>(
       continue;
     }
 
-    if (hasValidPalette(record)) {
+    if (hasValidWallpaperPalette(record)) {
       skipped += 1;
       continue;
     }
@@ -516,7 +522,10 @@ export async function extractPaletteFromImageUrl(
         el.onerror = null;
         resolve(result);
       };
-      const timer = setTimeout(() => finish(null), 5000);
+      const timer = setTimeout(() => {
+        finish(null);
+        el.removeAttribute('src');
+      }, 1500);
       el.onload = () => finish(el);
       el.onerror = () => finish(null);
       el.src = imageUrl;

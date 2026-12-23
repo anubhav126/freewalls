@@ -98,3 +98,27 @@ Every agent reads matching entries before starting new work.
 - **Prevention Rule:** Extract pure display/format helpers into src/utils/ or mobile/src/utils/ modules and test empty, 0, 1, 2, negative, NaN, malformed encoding, and fallback/loading states directly
 - **Verify Check:** npx.cmd tsx --test src/utils/*.test.ts; npx.cmd tsx --test mobile/src/utils/*.test.ts
 
+## M-0013: A valid non-owner download increment on a newly published photo exceeded the Firestore rules expression limit.
+- **Date:** 2026-12-23T19:36:05.207Z
+- **Domain:** firestore-rules | **Caught by:** verifier
+- **Files:** `firestore.rules`, `firestore.rules.test.ts`, `src/lib/firebase.ts`
+- **Root Cause:** Whole-wallpaper publication validation ran before the counter-only authorization branches.
+- **Prevention Rule:** Validate whole records only for content edits; counter-only branches enforce minimal public-status, affected-key, and bounded-delta conditions; separate palette Action 0 from publication Action 1.
+- **Verify Check:** npx.cmd tsx --test firestore.rules.test.ts
+
+## M-0014: Photo replacement initially left stale capture fields and palette metadata from the previous original.
+- **Date:** 2026-12-23T19:36:05.290Z
+- **Domain:** media-metadata | **Caught by:** judge
+- **Files:** `src/App.tsx`, `mobile/App.tsx`, `src/lib/firebase.ts`, `mobile/src/lib/firebase.ts`
+- **Root Cause:** The replacement transaction changed media without resetting associated capture and palette fields.
+- **Prevention Rule:** On replacement, update capture fields from the new original in the same transaction as media, clear unknown 35mm/palette fields via deleteField(), and write updated palette separately.
+- **Verify Check:** npx.cmd tsx --test src/utils/*.test.ts mobile/src/utils/*.test.ts
+
+## M-0015: viewerDepth written into history.state without unwinding on close or guarding tag/query/profile async popstate races
+- **Date:** 2026-12-23T19:36:05.375Z
+- **Domain:** viewer-navigation | **Caught by:** judge
+- **Files:** `src/utils/viewerNavigation.ts`, `src/utils/viewerNavigation.test.ts`, `src/App.tsx`
+- **Root Cause:** onClose cleared state instead of calling history.go(-depth) for related-photo hops while avoiding unwind on tag/query/photographer transitions.
+- **Prevention Rule:** Use buildViewerHistoryStep + resolveViewerCloseTransition (viewerNavigation.ts) so closing unwinds -depth to gallery scrollY while tag/query/photographer/terms links suppress unwind.
+- **Verify Check:** npx.cmd tsx --test src/utils/viewerNavigation.test.ts
+

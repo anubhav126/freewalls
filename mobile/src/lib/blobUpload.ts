@@ -1,8 +1,13 @@
 import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
+import * as ImageManipulator from 'expo-image-manipulator';
 import * as MediaLibrary from 'expo-media-library';
 import type { User } from 'firebase/auth';
 import { WALLPAPER_CONSTRAINTS, type WallpaperItem } from '../types/wallpaper';
+import {
+  computeLockedCropPlan,
+  type CropPresetId,
+} from '../utils/cropExport';
 import { sanitizeAndVerifyImage } from '../utils/locationSanitizer';
 
 const API_BASE_URL = (
@@ -110,9 +115,6 @@ export async function uploadWallpaperToVercelBlob(
   fileName?: string | null,
   options?: {
     wallpaperId?: string;
-    previousImageUrl?: string;
-    previousThumbnailUrl?: string;
-    previousPreviewUrl?: string;
     onProgress?: (progress: UploadProgressInfo) => void;
   },
 ): Promise<SanitizedMobileUploadResult> {
@@ -296,9 +298,6 @@ export async function uploadWallpaperToVercelBlob(
       body: JSON.stringify({
         rawBlobUrl: blobResult.url,
         wallpaperId: options?.wallpaperId,
-        previousImageUrl: options?.previousImageUrl,
-        previousThumbnailUrl: options?.previousThumbnailUrl,
-        previousPreviewUrl: options?.previousPreviewUrl,
       }),
     });
 
@@ -370,30 +369,133 @@ export async function deleteVercelBlobImage(
  * into the user's iPhone Photos library using the SDK 58 Asset API.
  */
 export async function saveWallpaperToPhotos(wallpaper: WallpaperItem): Promise<void> {
-  const permission = await MediaLibrary.requestPermissionsAsync(true);
-  if (!permission.granted) {
-    throw new Error('Allow Photos access in iOS Settings to save wallpapers.');
-  }
-
+  await requestPhotosPermission();
   const cleanUrl = wallpaper.imageUrl.split('?')[0];
   const extMatch = cleanUrl.match(/\.([a-zA-Z0-9]+)$/);
   const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
-  const safeSlug =
-    wallpaper.title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 36) || 'freewalls';
-
-  const localTarget = `${FileSystem.cacheDirectory}${safeSlug}-${Date.now()}.${ext}`;
-  const download = await FileSystem.downloadAsync(wallpaper.imageUrl, localTarget);
+  const localTarget = buildCachePath(wallpaper.title, ext);
+  const download = await downloadWallpaper(wallpaper.imageUrl, localTarget);
   try {
-    if (download.status < 200 || download.status >= 300) {
-      throw new Error('Could not download the full-resolution image.');
-    }
-
     await MediaLibrary.Asset.create(download.uri);
   } finally {
     await FileSystem.deleteAsync(download.uri, { idempotent: true }).catch(() => {});
   }
+}
+
+export async function saveWallpaperAsJpegToPhotos(
+  wallpaper: WallpaperItem,
+): Promise<void> {
+  await requestPhotosPermission();
+  const download = await downloadWallpaper(
+    wallpaper.imageUrl,
+    buildCachePath(wallpaper.title, 'heic'),
+  );
+  let outputUri: string | null = null;
+  try {
+    const result = await ImageManipulator.manipulateAsync(
+      download.uri,
+      [],
+      {
+        compress: 0.92,
+        format: ImageManipulator.SaveFormat.JPEG,
+      },
+    );
+    outputUri = result.uri;
+    await MediaLibrary.Asset.create(outputUri);
+  } finally {
+    await FileSystem.deleteAsync(download.uri, { idempotent: true }).catch(() => {});
+    if (outputUri) {
+      await FileSystem.deleteAsync(outputUri, { idempotent: true }).catch(() => {});
+    }
+  }
+}
+
+export async function saveCroppedWallpaperToPhotos(
+  wallpaper: WallpaperItem,
+  presetId: CropPresetId,
+  offsetX = 0.5,
+  offsetY = 0.5,
+): Promise<void> {
+  const plan = computeLockedCropPlan({
+    sourceWidth: wallpaper.width,
+    sourceHeight: wallpaper.height,
+    orientation: wallpaper.orientation,
+    presetId,
+    offsetX,
+    offsetY,
+  });
+  if (!plan) {
+    throw new Error('Source dimensions are unavailable for crop export.');
+  }
+
+  await requestPhotosPermission();
+  const download = await downloadWallpaper(
+    wallpaper.imageUrl,
+    buildCachePath(wallpaper.title, 'heic'),
+  );
+  let outputUri: string | null = null;
+  try {
+    const actions: Parameters<typeof ImageManipulator.manipulateAsync>[1] = [
+      {
+        crop: {
+          originX: plan.cropRect.sx,
+          originY: plan.cropRect.sy,
+          width: plan.cropRect.sw,
+          height: plan.cropRect.sh,
+        },
+      },
+    ];
+    if (
+      plan.exportWidth !== plan.cropRect.sw ||
+      plan.exportHeight !== plan.cropRect.sh
+    ) {
+      actions.push({
+        resize: {
+          width: plan.exportWidth,
+          height: plan.exportHeight,
+        },
+      });
+    }
+
+    const result = await ImageManipulator.manipulateAsync(download.uri, actions, {
+      compress: 0.92,
+      format: ImageManipulator.SaveFormat.JPEG,
+    });
+    outputUri = result.uri;
+    await MediaLibrary.Asset.create(outputUri);
+  } finally {
+    await FileSystem.deleteAsync(download.uri, { idempotent: true }).catch(() => {});
+    if (outputUri) {
+      await FileSystem.deleteAsync(outputUri, { idempotent: true }).catch(() => {});
+    }
+  }
+}
+
+async function requestPhotosPermission(): Promise<void> {
+  const permission = await MediaLibrary.requestPermissionsAsync(true);
+  if (!permission.granted) {
+    throw new Error('Allow Photos access in iOS Settings to save wallpapers.');
+  }
+}
+
+function buildCachePath(title: string, ext: string): string {
+  const safeSlug =
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 36) || 'freewalls';
+  return `${FileSystem.cacheDirectory}${safeSlug}-${Date.now()}.${ext}`;
+}
+
+async function downloadWallpaper(
+  imageUrl: string,
+  localTarget: string,
+): Promise<{ uri: string }> {
+  const download = await FileSystem.downloadAsync(imageUrl, localTarget);
+  if (download.status < 200 || download.status >= 300) {
+    await FileSystem.deleteAsync(download.uri, { idempotent: true }).catch(() => {});
+    throw new Error('Could not download the full-resolution image.');
+  }
+  return download;
 }

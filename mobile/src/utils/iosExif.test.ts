@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCaptureSettingsSummary, parseNativeIosExif } from './iosExif';
+import { formatPhotoAspectRatio, getOriginalPhotoFormat } from './photoDetails';
 import { deriveOrientation, filterWallpapers, parseTagInput } from './wallpaperFilters';
 import type { WallpaperItem } from '../types/wallpaper';
 
@@ -21,10 +22,11 @@ test('parseNativeIosExif extracts iPhone EXIF metadata including 35mm focal leng
   assert.equal(parsed.shutterSpeed, '1/250s');
   assert.equal(parsed.aperture, 'f/1.8');
   assert.equal(parsed.iso, 'ISO 80');
-  assert.equal(parsed.focalLength, '24mm');
+  assert.equal(parsed.focalLength, '6.765mm');
+  assert.equal(parsed.focalLength35mm, 24);
   assert.equal(
     buildCaptureSettingsSummary(parsed),
-    '24mm · f/1.8 · 1/250s · ISO 80',
+    '6.765mm · f/1.8 · 1/250s · ISO 80',
   );
 });
 
@@ -136,4 +138,27 @@ test('mobile tag parsing, orientation, and filtering work accurately', () => {
     desktopFound.map((w) => w.id),
     ['2'],
   );
+});
+
+test('native EXIF keeps equivalent-only values separate and rejects unknown equivalents', () => {
+  const parsed = parseNativeIosExif({ '{Exif}': { FocalLengthIn35mmFilm: '24' } });
+  assert.equal(parsed.focalLength, null);
+  assert.equal(parsed.focalLength35mm, 24);
+  assert.equal(parsed.foundAny, true);
+
+  for (const malformed of [undefined, null, '', '  ', -1, 0, 1.2, 65536, Infinity, {}, [[35]]]) {
+    const fallback = parseNativeIosExif({ FocalLength: 35, FocalLenIn35mmFilm: malformed });
+    assert.equal(fallback.focalLength, '35mm');
+    assert.equal(fallback.focalLength35mm, null);
+  }
+  assert.equal(parseNativeIosExif(null).foundAny, false);
+});
+
+test('native photo details use the original format and respect decoded orientation', () => {
+  assert.equal(getOriginalPhotoFormat('https://example.test/photo.HEIF?ext=.jpg'), 'HEIF');
+  assert.equal(getOriginalPhotoFormat('data:image/jpeg;base64,abcd'), 'JPEG');
+  assert.equal(getOriginalPhotoFormat('https://example.test/no-extension'), null);
+  assert.equal(formatPhotoAspectRatio({ width: 4032, height: 3024 }, { width: 720, height: 960 }), '3:4');
+  assert.equal(formatPhotoAspectRatio({ width: 4032, height: 3024 }, { width: 956, height: 717 }), '4:3');
+  assert.equal(formatPhotoAspectRatio({ width: 0, height: 0 }), null);
 });

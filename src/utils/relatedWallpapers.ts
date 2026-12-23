@@ -1,7 +1,19 @@
-import type { WallpaperItem } from '../types/wallpaper';
-import { isValidPhotographerUid } from './photographerProfile';
-import { isWallpaperPubliclyEligible } from './wallpaperEligibility';
-import { normalizeTag } from './wallpaperFilters';
+import { isValidPhotographerUid } from './photographerProfile.js';
+import { isWallpaperPubliclyEligible } from './wallpaperEligibility.js';
+import { normalizeTag } from './wallpaperFilters.js';
+
+export interface RelatedWallpaperCandidate {
+  id: string;
+  uploaderUid: string;
+  tags: readonly string[];
+  visibility?: string | null;
+  status?: string | null;
+  imageUrl?: string | null;
+  thumbnailUrl?: string | null;
+  previewUrl?: string | null;
+  favoritesCount?: number;
+  createdAtMs?: number;
+}
 
 const DEFAULT_RELATED_LIMIT = 6;
 const MAX_RELATED_LIMIT = 12;
@@ -36,11 +48,11 @@ function compareStringsAsc(left: string, right: string): number {
  * Selects a bounded, deterministic list of publicly eligible related photographs
  * for the given wallpaper, independent of active gallery filters.
  */
-export function selectRelatedWallpapers(
-  allWallpapers: readonly WallpaperItem[],
-  currentWallpaper: WallpaperItem | null | undefined,
+export function selectRelatedWallpapers<T extends RelatedWallpaperCandidate>(
+  allWallpapers: readonly T[],
+  currentWallpaper: T | null | undefined,
   limit = DEFAULT_RELATED_LIMIT,
-): WallpaperItem[] {
+): T[] {
   if (!Array.isArray(allWallpapers) || allWallpapers.length === 0) {
     return [];
   }
@@ -72,7 +84,7 @@ export function selectRelatedWallpapers(
 
   const seenIds = new Set<string>();
   const scored: Array<{
-    item: WallpaperItem;
+    item: T;
     score: number;
     favoritesCount: number;
     createdAtMs: number;

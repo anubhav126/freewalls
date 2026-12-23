@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -15,16 +15,33 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Image } from 'expo-image';
+import { Image, type ImageLoadEventData } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
+import { PhotographerCredit } from './PhotographerCredit';
 import type { WallpaperItem } from '../types/wallpaper';
 import type { AppTheme } from '../theme';
 import { getWallpaperDetailUrl, getWallpaperPreviewUrl } from '../lib/firebase';
 import { formatFileSize, formatResolution } from '../utils/wallpaperFilters';
 import {
   formatDetailEyebrow,
-  formatDownloadActionLabel,
+  inferImageFormatLabel,
 } from '../utils/phase3Display';
+import {
+  formatPhotoAspectRatio,
+  getOriginalPhotoFormat,
+  normalizeFocalLength35mm,
+} from '../utils/photoDetails';
+import {
+  buildDownloadVariantOptions,
+  type DownloadVariantKey,
+  type WallpaperDownloadRequest,
+} from '../utils/downloadDetails';
+import {
+  computeLockedCropPlan,
+  type CropPresetId,
+} from '../utils/cropExport';
+import { CropExportPanel } from './CropExportPanel';
+import { DownloadVariantPanel } from './DownloadVariantPanel';
 import { hapticLight, hapticMedium, hapticSelection, hapticWarning } from '../utils/haptics';
 
 interface WallpaperDetailModalProps {
@@ -41,7 +58,12 @@ interface WallpaperDetailModalProps {
   onPrev?: () => void;
   onNext?: () => void;
   onToggleFavorite: (wallpaper: WallpaperItem) => void;
-  onSaveToPhotos: (wallpaper: WallpaperItem) => Promise<boolean> | boolean | void;
+  onSaveToPhotos: (
+    wallpaper: WallpaperItem,
+    request?: WallpaperDownloadRequest,
+  ) => Promise<boolean> | boolean | void;
+  relatedWallpapers?: readonly WallpaperItem[];
+  onSelectRelated?: (wallpaper: WallpaperItem) => void;
   onSelectTag: (tag: string) => void;
   onSelectQuery?: (query: string) => void;
   onDelete: (wallpaper: WallpaperItem) => void;
@@ -63,20 +85,33 @@ export function WallpaperDetailModal({
   onNext,
   onToggleFavorite,
   onSaveToPhotos,
+  relatedWallpapers = [],
+  onSelectRelated,
   onSelectTag,
   onSelectQuery,
   onDelete,
   onReplacePhoto,
 }: WallpaperDetailModalProps) {
   const insets = useSafeAreaInsets();
+  const detailScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [useFallback, setUseFallback] = useState(false);
   const [imgError, setImgError] = useState(false);
   const [loadedUri, setLoadedUri] = useState<string | null>(null);
+  const [decodedImage, setDecodedImage] = useState<{
+    wallpaperId: string;
+    uri: string;
+    width: number;
+    height: number;
+  } | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showChrome, setShowChrome] = useState(true);
   const [isZoomed, setIsZoomed] = useState(false);
   const [showWallpaperGuide, setShowWallpaperGuide] = useState(false);
+  const [activeVariant, setActiveVariant] = useState<DownloadVariantKey>('original');
+  const [cropPreset, setCropPreset] = useState<CropPresetId | null>(null);
+  const [cropOffset, setCropOffset] = useState({ x: 0.5, y: 0.5 });
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const panXAnim = useRef(new Animated.Value(0)).current;
@@ -278,6 +313,10 @@ export function WallpaperDetailModal({
     setLightboxOpen(false);
     setShowWallpaperGuide(false);
     setShowChrome(true);
+    setActiveVariant('original');
+    setCropPreset(null);
+    setCropOffset({ x: 0.5, y: 0.5 });
+    setDownloadError(null);
     resetZoom(false);
   }, [wallpaperId]);
 
@@ -286,6 +325,42 @@ export function WallpaperDetailModal({
       clearPendingSingleTap();
     };
   }, []);
+
+  const jpegConversionAvailable = useMemo(
+    () =>
+      wallpaper ? inferImageFormatLabel(wallpaper.imageUrl) === 'HEIC' : false,
+    [wallpaper?.imageUrl],
+  );
+  const cropPlan = useMemo(
+    () =>
+      wallpaper && cropPreset
+        ? computeLockedCropPlan({
+            sourceWidth: wallpaper.width,
+            sourceHeight: wallpaper.height,
+            orientation: wallpaper.orientation,
+            presetId: cropPreset,
+            offsetX: cropOffset.x,
+            offsetY: cropOffset.y,
+          })
+        : null,
+    [
+      cropPreset,
+      cropOffset.x,
+      cropOffset.y,
+      wallpaper?.height,
+      wallpaper?.orientation,
+      wallpaper?.width,
+    ],
+  );
+  const downloadVariants = useMemo(
+    () =>
+      buildDownloadVariantOptions({
+        wallpaper,
+        jpegConversionAvailable,
+        cropPlan,
+      }),
+    [cropPlan, jpegConversionAvailable, wallpaper],
+  );
 
   if (!wallpaper) return null;
 
@@ -296,6 +371,23 @@ export function WallpaperDetailModal({
     hasHigherResDetail && !useFallback && previewUri,
   );
   const detailLoaded = !useProgressivePlaceholder || loadedUri === activeImageUri;
+  const decoded =
+    decodedImage?.wallpaperId === wallpaper.id && decodedImage.uri === activeImageUri
+      ? decodedImage
+      : undefined;
+  const focalLength35mm = normalizeFocalLength35mm(wallpaper.focalLength35mm);
+  const aspectRatio = formatPhotoAspectRatio(wallpaper, decoded);
+  const originalFormat = getOriginalPhotoFormat(wallpaper.imageUrl);
+
+  const handleImageLoad = ({ source }: ImageLoadEventData) => {
+    setLoadedUri(activeImageUri);
+    setDecodedImage({
+      wallpaperId: wallpaper.id,
+      uri: activeImageUri,
+      width: source.width,
+      height: source.height,
+    });
+  };
 
   const handleImageError = () => {
     if (!useFallback && hasHigherResDetail && previewUri) {
@@ -323,9 +415,6 @@ export function WallpaperDetailModal({
   const uploaderLabel = rawUploaderName || 'Photographer';
   const rawDeviceModel = typeof wallpaper.deviceModel === 'string' ? wallpaper.deviceModel.trim() : '';
   const deviceModelLabel = rawDeviceModel || 'Not recorded';
-  const safeFavoritesCount = Number.isFinite(wallpaper.favoritesCount)
-    ? Math.max(0, Math.floor(wallpaper.favoritesCount))
-    : 0;
   const formattedDate =
     Number.isFinite(wallpaper.createdAtMs) && wallpaper.createdAtMs > 0
       ? new Intl.DateTimeFormat('en-US', {
@@ -340,7 +429,6 @@ export function WallpaperDetailModal({
     wallpaper.width,
     wallpaper.height,
   );
-  const downloadLabel = formatDownloadActionLabel(wallpaper.imageUrl, wallpaper.fileSizeBytes);
   const exifRows: { label: string; value: string; onPress?: () => void }[] = [
     {
       label: 'Device',
@@ -358,6 +446,11 @@ export function WallpaperDetailModal({
     { label: 'ISO', value: wallpaper.iso || 'Not recorded' },
     { label: 'Aperture', value: wallpaper.aperture || 'Not recorded' },
     { label: 'Focal Length', value: wallpaper.focalLength || 'Not recorded' },
+    ...(focalLength35mm !== null
+      ? [{ label: '35 mm equivalent', value: `${focalLength35mm} mm` }]
+      : []),
+    ...(aspectRatio ? [{ label: 'Aspect ratio', value: aspectRatio }] : []),
+    ...(originalFormat ? [{ label: 'Original format', value: originalFormat }] : []),
     { label: 'Resolution', value: formatResolution(wallpaper.width, wallpaper.height) },
     { label: 'Original Size', value: formatFileSize(wallpaper.fileSizeBytes) },
   ];
@@ -391,12 +484,49 @@ export function WallpaperDetailModal({
     }
   };
 
-  const handleDownloadPress = async () => {
+  const handleDownloadVariant = async (variant: DownloadVariantKey) => {
     hapticMedium();
-    const ok = await onSaveToPhotos(wallpaper);
-    if (ok && Platform.OS === 'ios') {
-      setShowWallpaperGuide(true);
+    setDownloadError(null);
+    const request =
+      variant === 'jpeg'
+        ? { variant: 'jpeg' as const }
+        : variant === 'crop' && cropPreset
+          ? {
+              variant: 'crop' as const,
+              cropPreset,
+              offsetX: cropOffset.x,
+              offsetY: cropOffset.y,
+            }
+          : undefined;
+    const ok = await onSaveToPhotos(wallpaper, request);
+    if (ok) {
+      if (Platform.OS === 'ios') setShowWallpaperGuide(true);
+      return;
     }
+    setDownloadError('Could not save this download. Please try again.');
+  };
+
+  const handleRetryDownload = () => {
+    void handleDownloadVariant(activeVariant);
+  };
+
+  const handleSelectCropPreset = (presetId: CropPresetId | null) => {
+    setDownloadError(null);
+    setCropPreset(presetId);
+    setCropOffset({ x: 0.5, y: 0.5 });
+    setActiveVariant(presetId ? 'crop' : 'original');
+  };
+
+  const handleChangeCropOffset = (nextX: number, nextY: number) => {
+    setDownloadError(null);
+    setCropOffset({ x: nextX, y: nextY });
+  };
+
+  const handleResetCrop = () => {
+    setDownloadError(null);
+    setCropPreset(null);
+    setCropOffset({ x: 0.5, y: 0.5 });
+    setActiveVariant('original');
   };
 
   return (
@@ -440,7 +570,11 @@ export function WallpaperDetailModal({
           </View>
         </View>
 
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          ref={detailScroll}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+        >
           {/* High-res Image Stage */}
           <View style={styles.stage}>
             {imgError ? (
@@ -465,7 +599,7 @@ export function WallpaperDetailModal({
                   cachePolicy="memory-disk"
                   priority="high"
                   transition={200}
-                  onLoad={() => setLoadedUri(activeImageUri)}
+                  onLoad={handleImageLoad}
                   onError={handleImageError}
                 />
                 <View style={styles.previewPill}>
@@ -537,23 +671,10 @@ export function WallpaperDetailModal({
                 </View>
               )}
               <View style={styles.authorInfo}>
-                {onSelectQuery && rawUploaderName ? (
-                  <Pressable
-                    onPress={() => {
-                      hapticSelection();
-                      onSelectQuery(rawUploaderName);
-                      onClose();
-                    }}
-                  >
-                    <Text style={[styles.authorName, { color: theme.text }]}>
-                      {uploaderLabel}
-                    </Text>
-                  </Pressable>
-                ) : (
-                  <Text style={[styles.authorName, { color: theme.text }]}>
-                    {uploaderLabel}
-                  </Text>
-                )}
+                <PhotographerCredit
+                  wallpaper={wallpaper}
+                  style={[styles.authorName, { color: theme.text }]}
+                />
                 <Text style={[styles.uploadDate, { color: theme.textSubtle }]}>
                   Uploaded {formattedDate}
                 </Text>
@@ -650,6 +771,64 @@ export function WallpaperDetailModal({
                 </View>
               </View>
             )}
+
+            <CropExportPanel
+              previewSrc={activeImageUri}
+              title={wallpaper.title}
+              sourceWidth={wallpaper.width}
+              sourceHeight={wallpaper.height}
+              orientation={wallpaper.orientation}
+              activePreset={cropPreset}
+              offsetX={cropOffset.x}
+              offsetY={cropOffset.y}
+              exporting={saving}
+              theme={theme}
+              onSelectPreset={handleSelectCropPreset}
+              onChangeOffset={handleChangeCropOffset}
+              onReset={handleResetCrop}
+            />
+
+            {onSelectRelated && relatedWallpapers.length > 0 && (
+              <View style={styles.section}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.sectionTitle, { color: theme.text }]}
+                >
+                  Related photographs
+                </Text>
+                {relatedWallpapers.map((item) => (
+                  <Pressable
+                    key={item.id}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      detailScroll.current?.scrollTo({ y: 0, animated: false });
+                      onSelectRelated(item);
+                    }}
+                    style={{
+                      flexDirection: 'row',
+                      gap: 10,
+                      minHeight: 48,
+                      alignItems: 'center',
+                      paddingVertical: 4,
+                    }}
+                  >
+                    <Image
+                      source={{ uri: getWallpaperPreviewUrl(item) }}
+                      style={{ width: 56, height: 42, borderRadius: 6 }}
+                      contentFit="cover"
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text numberOfLines={1} style={[styles.exifValue, { color: theme.text }]}>
+                        {item.title}
+                      </Text>
+                      <Text numberOfLines={1} style={[styles.exifLabel, { color: theme.textSubtle }]}>
+                        {item.uploaderName}
+                      </Text>
+                    </View>
+                  </Pressable>
+                ))}
+              </View>
+            )}
           </View>
         </ScrollView>
 
@@ -697,56 +876,25 @@ export function WallpaperDetailModal({
             },
           ]}
         >
-          <Pressable
-            onPress={() => void handleDownloadPress()}
-            disabled={saving}
-            accessibilityRole="button"
-            accessibilityLabel="Download full quality wallpaper"
-            style={[styles.downloadBtn, { backgroundColor: theme.accentBg }]}
-          >
-            {saving ? (
-              <ActivityIndicator size="small" color={theme.accentText} />
-            ) : (
-              <Ionicons name="arrow-down-outline" size={18} color={theme.accentText} />
-            )}
-            <Text
-              numberOfLines={1}
-              ellipsizeMode="tail"
-              style={[styles.downloadText, { color: theme.accentText }]}
-            >
-              {saving ? 'Downloading...' : downloadLabel}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => {
-              hapticMedium();
-              onToggleFavorite(wallpaper);
+          <DownloadVariantPanel
+            wallpaper={wallpaper}
+            variants={downloadVariants}
+            activeVariant={activeVariant}
+            onSelectVariant={(variant) => {
+              setDownloadError(null);
+              setActiveVariant(variant);
             }}
-            accessibilityRole="button"
-            accessibilityLabel={isFavorited ? 'Remove favorite' : 'Favorite wallpaper'}
-            style={[
-              styles.favFooterBtn,
-              {
-                backgroundColor: isFavorited ? theme.roseBg : theme.surfaceElevated,
-                borderColor: isFavorited ? theme.rose : theme.border,
-              },
-            ]}
-          >
-            <Ionicons
-              name={isFavorited ? 'heart' : 'heart-outline'}
-              size={18}
-              color={isFavorited ? theme.rose : theme.text}
-            />
-            <Text
-              style={[
-                styles.favCount,
-                { color: isFavorited ? theme.rose : theme.text },
-              ]}
-            >
-              {safeFavoritesCount}
-            </Text>
-          </Pressable>
+            downloading={saving}
+            downloadError={downloadError}
+            onDownloadVariant={(variant) => void handleDownloadVariant(variant)}
+            onRetryDownload={handleRetryDownload}
+            isFavorited={isFavorited}
+            onToggleFavorite={(item) => {
+              hapticMedium();
+              onToggleFavorite(item);
+            }}
+            theme={theme}
+          />
         </View>
       </SafeAreaView>
 
@@ -1078,35 +1226,10 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
     paddingHorizontal: 18,
     paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  downloadBtn: {
-    flex: 1,
-    height: 46,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  downloadText: { fontSize: 14, fontWeight: '600', flexShrink: 1 },
-  favFooterBtn: {
-    height: 46,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  favCount: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
   lightboxRoot: {
     flex: 1,
     backgroundColor: '#000000',

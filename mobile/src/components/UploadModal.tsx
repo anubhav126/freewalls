@@ -41,7 +41,9 @@ import {
   finalizePublishedWallpaperRecord,
   markWallpaperFailedRecord,
   markWallpaperProcessingRecord,
+  newWallpaperPublicationId,
 } from '../lib/firebase';
+import { hasPublicationMedia } from '../utils/publication';
 import {
   analyzeWallpaperImage,
   buildSmartExifFallback,
@@ -66,6 +68,7 @@ interface UploadModalProps {
   onClose: () => void;
   onSignIn: () => void;
   onSignInApple: () => void;
+  retryWallpaper?: WallpaperItem | null;
   onUploadSuccess: (wallpaper: WallpaperItem) => void;
   onOwnUploadsChanged?: () => void;
 }
@@ -79,6 +82,7 @@ export function UploadModal({
   onClose,
   onSignIn,
   onSignInApple,
+  retryWallpaper,
   onUploadSuccess,
   onOwnUploadsChanged,
 }: UploadModalProps) {
@@ -111,7 +115,15 @@ export function UploadModal({
   const analysisJobIdRef = useRef(0);
   const analysisPromiseRef = useRef<Promise<ImageAnalysisResult> | null>(null);
   const submittingRef = useRef(false);
-  const processingIdRef = useRef<string | null>(null);
+  const publicationRef = useRef<{
+    id: string;
+    uid: string;
+    firstAttempt: string;
+    created: boolean;
+  } | null>(null);
+  const processedMediaRef = useRef<Awaited<ReturnType<typeof uploadWallpaperToVercelBlob>> | null>(
+    null,
+  );
   const prevUidRef = useRef<string | null>(user?.uid ?? null);
 
   const isBusy = uploadStage === 'uploading' || uploadStage === 'processing';
@@ -122,7 +134,8 @@ export function UploadModal({
     titleEditedRef.current = false;
     tagsEditedRef.current = false;
     submittingRef.current = false;
-    processingIdRef.current = null;
+    publicationRef.current = null;
+    processedMediaRef.current = null;
     setSelectedAsset(null);
     setSelectedFileBytes(0);
     setExifBanner(null);
@@ -270,13 +283,14 @@ export function UploadModal({
 
     if (result.canceled || !result.assets?.[0]) return;
     const asset = result.assets[0];
-    titleEditedRef.current = false;
-    tagsEditedRef.current = false;
-    processingIdRef.current = null;
+    titleEditedRef.current = Boolean(retryWallpaper);
+    tagsEditedRef.current = Boolean(retryWallpaper);
+    publicationRef.current = null;
+    processedMediaRef.current = null;
     setUploadStage('idle');
     setUploadFraction(0);
-    setTitle('');
-    setTags([]);
+    setTitle(retryWallpaper?.title ?? '');
+    setTags(retryWallpaper?.tags ?? []);
     setAnalysisSource(null);
     setDeviceType('phone');
     setDeviceModel('');
@@ -375,6 +389,7 @@ export function UploadModal({
     setUploadStage('uploading');
     setUploadFraction(0.02);
 
+    let activeAttempt: string | undefined;
     try {
       let resolvedTitle = title.trim();
       let finalTags = tagDraft.trim()
@@ -452,6 +467,10 @@ export function UploadModal({
         iso,
         aperture,
         focalLength,
+        focalLength35mm:
+          focalLength.trim() === (exifBanner?.focalLength ?? '')
+            ? (exifBanner?.focalLength35mm ?? undefined)
+            : undefined,
         captureSettings,
         tags: finalTags,
         width,
@@ -460,39 +479,66 @@ export function UploadModal({
         orientation,
       };
 
-      let processingId = processingIdRef.current;
-      if (processingId) {
-        await markWallpaperProcessingRecord(processingId);
-      } else {
-        processingId = await createProcessingWallpaperRecord(user, basePayload);
-        processingIdRef.current = processingId;
+      const draft = publicationRef.current ?? {
+        id: retryWallpaper?.id ?? newWallpaperPublicationId(),
+        uid: user.uid,
+        firstAttempt: newWallpaperPublicationId(),
+        created: Boolean(retryWallpaper),
+      };
+      if (draft.uid !== user.uid || (retryWallpaper && retryWallpaper.uploaderUid !== user.uid)) {
+        throw new Error('Sign back in to the account that started this upload.');
       }
+      publicationRef.current = draft;
+      activeAttempt = draft.created ? newWallpaperPublicationId() : draft.firstAttempt;
+      if (draft.created) {
+        const published = await markWallpaperProcessingRecord(draft.id, user, activeAttempt);
+        if (published) {
+          hapticSuccess();
+          onUploadSuccess(published);
+          onOwnUploadsChanged?.();
+          resetForm();
+          onClose();
+          return;
+        }
+      } else {
+        await createProcessingWallpaperRecord(user, basePayload, draft.id, activeAttempt);
+        draft.created = true;
+      }
+      const processingId = draft.id;
       onOwnUploadsChanged?.();
 
-      const uploaded = await uploadWallpaperToVercelBlob(
-        user,
-        selectedAsset.uri,
-        selectedAsset.mimeType,
-        selectedAsset.fileName,
-        {
-          wallpaperId: processingId,
-          onProgress: ({ stage, fraction }) => {
-            setUploadStage(stage);
-            setUploadFraction(fraction);
+      const uploaded =
+        processedMediaRef.current ??
+        (await uploadWallpaperToVercelBlob(
+          user,
+          selectedAsset.uri,
+          selectedAsset.mimeType,
+          selectedAsset.fileName,
+          {
+            wallpaperId: processingId,
+            onProgress: ({ stage, fraction }) => {
+              setUploadStage(stage);
+              setUploadFraction(fraction);
+            },
           },
-        },
-      );
+        ));
 
+      if (hasPublicationMedia(uploaded)) processedMediaRef.current = uploaded;
       setUploadStage('processing');
       setUploadFraction(1);
 
-      const created = await finalizePublishedWallpaperRecord(processingId, user, {
-        ...basePayload,
-        imageUrl: uploaded.imageUrl,
-        thumbnailUrl: uploaded.thumbnailUrl,
-        previewUrl: uploaded.previewUrl,
-        fileSizeBytes: uploaded.fileSizeBytes,
-      });
+      const created = await finalizePublishedWallpaperRecord(
+        processingId,
+        user,
+        {
+          ...basePayload,
+          imageUrl: uploaded.imageUrl,
+          thumbnailUrl: uploaded.thumbnailUrl,
+          previewUrl: uploaded.previewUrl,
+          fileSizeBytes: uploaded.fileSizeBytes,
+        },
+        activeAttempt,
+      );
 
       hapticSuccess();
       onUploadSuccess(created);
@@ -502,8 +548,8 @@ export function UploadModal({
     } catch (err) {
       hapticError();
       const msg = err instanceof Error ? err.message : 'Upload failed. Please try again.';
-      if (processingIdRef.current) {
-        await markWallpaperFailedRecord(processingIdRef.current, msg);
+      if (publicationRef.current && activeAttempt) {
+        await markWallpaperFailedRecord(publicationRef.current.id, user, activeAttempt, msg);
         onOwnUploadsChanged?.();
       }
       setError(msg);
@@ -558,7 +604,9 @@ export function UploadModal({
           style={[styles.header, { borderBottomColor: theme.border }]}
         >
           <View>
-            <Text style={[styles.headerTitle, { color: theme.text }]}>Upload Wallpaper</Text>
+            <Text style={[styles.headerTitle, { color: theme.text }]}>
+              {retryWallpaper ? 'Retry Upload' : 'Upload Wallpaper'}
+            </Text>
           </View>
           <Pressable
             onPress={handleAttemptClose}
@@ -589,7 +637,9 @@ export function UploadModal({
               <View style={[styles.stepOneIconWrap, { backgroundColor: theme.surfaceElevated }]}>
                 <Ionicons name="images-outline" size={30} color={theme.text} />
               </View>
-              <Text style={[styles.pickerTitle, { color: theme.text }]}>Choose photo</Text>
+              <Text style={[styles.pickerTitle, { color: theme.text }]}>
+                {retryWallpaper ? 'Choose the photo again' : 'Choose photo'}
+              </Text>
               <Text style={[styles.pickerSub, { color: theme.textSubtle }]}>
                 Pick a photo you took. We'll fill in the details.
               </Text>

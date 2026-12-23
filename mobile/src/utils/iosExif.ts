@@ -1,5 +1,7 @@
 import type { DeviceType, ParsedExifMetadata } from '../types/wallpaper';
 
+import { formatRawFocalLength, normalizeFocalLength35mm } from './photoDetails';
+
 const PHONE_KEYWORDS = [
   'iphone',
   'pixel',
@@ -100,9 +102,7 @@ export function formatApertureNumber(fNumber: number): string | null {
 }
 
 export function formatFocalLengthNumber(mm: number): string | null {
-  if (!Number.isFinite(mm) || mm <= 0) return null;
-  const rounded = Math.round(mm);
-  return `${rounded}mm`;
+  return formatRawFocalLength(mm);
 }
 
 export function formatIsoNumber(iso: number): string | null {
@@ -122,14 +122,12 @@ export function buildCaptureSettingsSummary(fields: {
     .join(' · ');
 }
 
-function toFiniteNumber(val: unknown): number | null {
-  if (typeof val === 'number' && Number.isFinite(val)) return val;
-  if (typeof val === 'string') {
-    const parsed = Number(val);
+function toFiniteNumber(value: unknown): number | null {
+  const scalar = Array.isArray(value) ? value[0] : value;
+  if (typeof scalar === 'number' && Number.isFinite(scalar)) return scalar;
+  if (typeof scalar === 'string' && scalar.trim()) {
+    const parsed = Number(scalar);
     if (Number.isFinite(parsed)) return parsed;
-  }
-  if (Array.isArray(val) && val.length > 0) {
-    return toFiniteNumber(val[0]);
   }
   return null;
 }
@@ -155,6 +153,7 @@ export function parseNativeIosExif(
       iso: null,
       aperture: null,
       focalLength: null,
+      focalLength35mm: null,
       foundAny: false,
     };
   }
@@ -179,7 +178,10 @@ export function parseNativeIosExif(
       nestedExif.ISOSpeedRatings ??
       nestedExif.PhotographicSensitivity,
   );
-  const focal35 = toFiniteNumber(rawExif.FocalLenIn35mmFilm ?? nestedExif.FocalLenIn35mmFilm);
+  const focalLength35mm = normalizeFocalLength35mm(toFiniteNumber(
+    rawExif.FocalLenIn35mmFilm ?? rawExif.FocalLengthIn35mmFilm ??
+      nestedExif.FocalLenIn35mmFilm ?? nestedExif.FocalLengthIn35mmFilm,
+  ));
   const focalRaw = toFiniteNumber(rawExif.FocalLength ?? nestedExif.FocalLength);
 
   const deviceModel = formatDeviceName(make, model);
@@ -187,14 +189,8 @@ export function parseNativeIosExif(
   const shutterSpeed = exposureVal !== null ? formatShutterSeconds(exposureVal) : null;
   const aperture = fNumberVal !== null ? formatApertureNumber(fNumberVal) : null;
   const iso = isoVal !== null ? formatIsoNumber(isoVal) : null;
-  const focalLength =
-    focal35 !== null && focal35 > 0
-      ? formatFocalLengthNumber(focal35)
-      : focalRaw !== null
-        ? formatFocalLengthNumber(focalRaw)
-        : null;
-
-  const foundAny = Boolean(deviceModel || shutterSpeed || iso || aperture || focalLength);
+  const focalLength = focalRaw === null ? null : formatFocalLengthNumber(focalRaw);
+  const foundAny = Boolean(deviceModel || shutterSpeed || iso || aperture || focalLength || focalLength35mm);
 
   return {
     deviceType,
@@ -203,6 +199,25 @@ export function parseNativeIosExif(
     iso,
     aperture,
     focalLength,
+    focalLength35mm,
     foundAny,
+  };
+}
+
+export function getReplacementCaptureMetadata(exif?: ParsedExifMetadata | null) {
+  const deviceModel = (exif?.deviceModel ?? '').trim().slice(0, 80);
+  const fields = {
+    shutterSpeed: (exif?.shutterSpeed ?? '').trim().slice(0, 32),
+    iso: (exif?.iso ?? '').trim().slice(0, 24),
+    aperture: (exif?.aperture ?? '').trim().slice(0, 24),
+    focalLength: (exif?.focalLength ?? '').trim().slice(0, 24),
+  };
+  return {
+    // Firestore requires camera or phone. Use camera as the schema fallback.
+    deviceType: exif?.deviceType ?? ('camera' as const),
+    deviceModel: deviceModel.length >= 2 ? deviceModel : 'Unknown device',
+    ...fields,
+    captureSettings: buildCaptureSettingsSummary(fields).slice(0, 100),
+    focalLength35mm: normalizeFocalLength35mm(exif?.focalLength35mm) ?? undefined,
   };
 }

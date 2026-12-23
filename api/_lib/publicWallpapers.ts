@@ -29,6 +29,7 @@ export interface SeoWallpaper {
   iso: string;
   aperture: string;
   focalLength: string;
+  focalLength35mm?: number;
   captureSettings: string;
   tags: string[];
   imageUrl: string;
@@ -190,6 +191,7 @@ function parseDoc(doc: FirestoreDocument): SeoWallpaper | null {
   const iso = readString(fields, 'iso');
   const aperture = readString(fields, 'aperture');
   const focalLength = readString(fields, 'focalLength');
+  const focalLength35mm = readNumber(fields, 'focalLength35mm');
   const captureSettings =
     readString(fields, 'captureSettings') ||
     [focalLength, aperture, shutterSpeed, iso].filter(Boolean).join(' · ');
@@ -207,6 +209,10 @@ function parseDoc(doc: FirestoreDocument): SeoWallpaper | null {
     iso,
     aperture,
     focalLength,
+    focalLength35mm:
+      Number.isInteger(focalLength35mm) && focalLength35mm >= 1 && focalLength35mm <= 65535
+        ? focalLength35mm
+        : undefined,
     captureSettings,
     tags: readTags(fields),
     imageUrl,
@@ -276,6 +282,56 @@ export async function fetchPublicWallpapersForSeo(): Promise<SeoWallpaper[]> {
   })();
 
   return inflightFeed;
+}
+
+export async function fetchPhotographerWallpapers(uid: string): Promise<SeoWallpaper[]> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) return [];
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(`${FIRESTORE_BASE}:runQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'wallpapers' }],
+          where: {
+            compositeFilter: {
+              op: 'AND',
+              filters: [
+                {
+                  fieldFilter: {
+                    field: { fieldPath: 'visibility' },
+                    op: 'EQUAL',
+                    value: { stringValue: 'public' },
+                  },
+                },
+                {
+                  fieldFilter: {
+                    field: { fieldPath: 'uploaderUid' },
+                    op: 'EQUAL',
+                    value: { stringValue: uid },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      }),
+    });
+    if (!response.ok) throw new Error('Could not load photographer collection');
+    const rows = (await response.json()) as { document?: FirestoreDocument }[];
+    return rows
+      .flatMap(({ document }) => {
+        const wallpaper = document ? parseDoc(document) : null;
+        return wallpaper?.uploaderUid === uid ? [wallpaper] : [];
+      })
+      .sort((a, b) => b.createdAtMs - a.createdAtMs || a.id.localeCompare(b.id));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function fetchPublicWallpaperByIdForSeo(id: string): Promise<SeoWallpaper | null> {
