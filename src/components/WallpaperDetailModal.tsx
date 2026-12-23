@@ -8,13 +8,11 @@ import {
 } from 'react';
 import {
   Aperture,
-  ArrowDown,
   Camera,
   ChevronLeft,
   ChevronRight,
   Flag,
   Gauge,
-  Heart,
   ImageOff,
   Loader2,
   Maximize2,
@@ -32,11 +30,20 @@ import { LEGAL_CONTACT_EMAIL } from '../data/legalContent';
 import { useViewerMedia } from '../utils/viewerMedia';
 import { isEditableElement, useAccessibleDialog } from '../utils/modalFocus';
 import { buildRicherExifDetails } from '../utils/exifDetails';
+import {
+  computeLockedCropPlan,
+  exportCroppedWallpaper,
+  type CropPresetId,
+} from '../utils/cropExport';
+import {
+  buildDownloadVariantOptions,
+  type DownloadVariantKey,
+} from '../utils/downloadDetails';
+import { CropExportPanel } from './CropExportPanel';
+import { DownloadVariantPanel } from './DownloadVariantPanel';
 import { PhotographerLink } from './PhotographerLink';
 import { RelatedWallpapersSection } from './RelatedWallpapersSection';
 import {
-  buildDownloadFilename,
-  buildDownloadUrl,
   formatFileSize,
   formatResolution,
   getResolutionTier,
@@ -336,8 +343,15 @@ export function WallpaperDetailModal({
   const { displaySrc } = media;
   const hasFatalImageError = !displaySrc;
   const [downloading, setDownloading] = useState(false);
-  const [jpegDownloading, setJpegDownloading] = useState(false);
   const [jpegConversionAvailable, setJpegConversionAvailable] = useState(false);
+  const [activeVariant, setActiveVariant] = useState<DownloadVariantKey>('original');
+  const [cropPreset, setCropPreset] = useState<CropPresetId | null>(null);
+  const [cropOffset, setCropOffset] = useState({ x: 0.5, y: 0.5 });
+  const [cachedJpegBytes, setCachedJpegBytes] = useState<number | null>(null);
+  const [cachedCropBytes, setCachedCropBytes] = useState<{ key: string; bytes: number } | null>(
+    null,
+  );
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState<ReportIssueReason>(REPORT_ISSUE_REASONS[0]);
@@ -346,6 +360,7 @@ export function WallpaperDetailModal({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
 
+  const inFlightDownloadRef = useRef(false);
   const detailDialogRef = useRef<HTMLDivElement | null>(null);
   const detailCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const zoomTriggerBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -409,9 +424,15 @@ export function WallpaperDetailModal({
     dragRef.current.pointerId = null;
     dragRef.current.moved = false;
     dragRef.current.lastDragAt = 0;
+    inFlightDownloadRef.current = false;
 
     setDownloading(false);
-    setJpegDownloading(false);
+    setActiveVariant('original');
+    setCropPreset(null);
+    setCropOffset({ x: 0.5, y: 0.5 });
+    setCachedJpegBytes(null);
+    setCachedCropBytes(null);
+    setDownloadError(null);
     setConfirmDelete(false);
     setReportOpen(false);
     setReportReason(REPORT_ISSUE_REASONS[0]);
@@ -633,13 +654,38 @@ export function WallpaperDetailModal({
   };
 
   const positionLabel = formatViewerPositionLabel(currentIndex, totalCount);
-  const downloadUrl = buildDownloadUrl(wallpaper);
-  const downloadFilename = buildDownloadFilename(
-    wallpaper.title,
-    wallpaper.deviceModel,
-    wallpaper.imageUrl,
-  );
-  const downloadInfo = getDownloadInfo(wallpaper, jpegConversionAvailable);
+  const cropPlan = cropPreset
+    ? computeLockedCropPlan({
+        sourceWidth: wallpaper.width,
+        sourceHeight: wallpaper.height,
+        orientation: wallpaper.orientation,
+        presetId: cropPreset,
+        offsetX: cropOffset.x,
+        offsetY: cropOffset.y,
+      })
+    : null;
+  const cropCacheKey = cropPlan
+    ? `${cropPlan.preset.id}:${cropPlan.cropRect.sx},${cropPlan.cropRect.sy},${cropPlan.cropRect.sw}x${cropPlan.cropRect.sh}`
+    : null;
+  const activeCachedCropBytes =
+    cropCacheKey && cachedCropBytes?.key === cropCacheKey ? cachedCropBytes.bytes : null;
+  const downloadVariants = buildDownloadVariantOptions({
+    wallpaper,
+    jpegConversionAvailable,
+    cachedJpegBytes,
+    cropPlan: cropPlan
+      ? {
+          presetId: cropPlan.preset.id,
+          presetLabel: cropPlan.preset.label,
+          exportWidth: cropPlan.exportWidth,
+          exportHeight: cropPlan.exportHeight,
+          estimatedBytes: cropPlan.estimatedBytes,
+          isSmallSource: cropPlan.isSmallSource,
+          isDownscaledForMemory: cropPlan.isDownscaledForMemory,
+        }
+      : null,
+    cachedCropBytes: activeCachedCropBytes,
+  });
   const qualityTier = getResolutionTier(wallpaper.width, wallpaper.height);
   const detailStatus = media.fallback ? 'fallback' : media.loading ? 'loading' : 'ready';
   const qualityLabel = media.fallback
@@ -663,22 +709,61 @@ export function WallpaperDetailModal({
     focalLength: wallpaper.focalLength,
   });
 
+  const handleSelectCropPreset = (presetId: CropPresetId | null) => {
+    setDownloadError(null);
+    setCachedCropBytes(null);
+    setCropPreset(presetId);
+    setCropOffset({ x: 0.5, y: 0.5 });
+    setActiveVariant(presetId ? 'crop' : 'original');
+  };
+
+  const handleChangeCropOffset = (nextX: number, nextY: number) => {
+    setDownloadError(null);
+    setCachedCropBytes(null);
+    setCropOffset({ x: nextX, y: nextY });
+  };
+
+  const handleResetCrop = () => {
+    setDownloadError(null);
+    setCachedCropBytes(null);
+    setCropPreset(null);
+    setCropOffset({ x: 0.5, y: 0.5 });
+    setActiveVariant('original');
+  };
+
   const handleDownloadJpegCopy = async () => {
-    if (!downloadInfo.jpegCopyAvailable || jpegDownloading) return;
-    setJpegDownloading(true);
+    if (!downloadVariants.jpeg.available || inFlightDownloadRef.current || downloading) return;
+    inFlightDownloadRef.current = true;
+    setDownloading(true);
+    setDownloadError(null);
     let bitmap: ImageBitmap | null = null;
+    let canvas: HTMLCanvasElement | null = null;
     try {
-      const response = await fetch(wallpaper.imageUrl, { mode: 'cors' });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      bitmap = await createImageBitmap(await response.blob());
-      const canvas = document.createElement('canvas');
+      const decodeBlob = async (url: string): Promise<ImageBitmap> => {
+        const response = await fetch(url, { mode: 'cors' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const blob = await response.blob();
+        return await createImageBitmap(blob, { imageOrientation: 'from-image' });
+      };
+
+      try {
+        bitmap = await decodeBlob(wallpaper.imageUrl);
+      } catch (primaryErr) {
+        const fallbackPreview = wallpaper.previewUrl || displaySrc || wallpaper.thumbnailUrl;
+        if (!fallbackPreview || fallbackPreview === wallpaper.imageUrl) {
+          throw primaryErr;
+        }
+        bitmap = await decodeBlob(fallbackPreview);
+      }
+
+      canvas = document.createElement('canvas');
       canvas.width = bitmap.width;
       canvas.height = bitmap.height;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('JPEG canvas unavailable');
       context.drawImage(bitmap, 0, 0);
       const jpegBlob = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob((blob) => {
+        canvas!.toBlob((blob) => {
           if (blob) resolve(blob);
           else reject(new Error('JPEG conversion failed'));
         }, 'image/jpeg', 0.92);
@@ -686,17 +771,109 @@ export function WallpaperDetailModal({
       const jpegUrl = URL.createObjectURL(jpegBlob);
       const link = document.createElement('a');
       link.href = jpegUrl;
-      link.download = downloadFilename.replace(/\.[^.]+$/, '.jpg');
+      link.download = downloadVariants.jpeg.downloadFilename;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       window.setTimeout(() => URL.revokeObjectURL(jpegUrl), 10_000);
+      setCachedJpegBytes(jpegBlob.size);
       onTrackDownload(wallpaper);
     } catch {
+      const msg = 'Could not create a JPEG copy. Please try again.';
+      setDownloadError(msg);
       onNotify?.('Could not create a JPEG copy');
     } finally {
       bitmap?.close();
-      setJpegDownloading(false);
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      inFlightDownloadRef.current = false;
+      setDownloading(false);
+    }
+  };
+
+  const handleDownloadCrop = async () => {
+    if (!cropPreset || !downloadVariants.crop.available || inFlightDownloadRef.current || downloading) {
+      return;
+    }
+    inFlightDownloadRef.current = true;
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      const result = await exportCroppedWallpaper({
+        imageUrl: wallpaper.imageUrl,
+        previewUrl: wallpaper.previewUrl || displaySrc || wallpaper.thumbnailUrl,
+        title: wallpaper.title,
+        deviceModel: wallpaper.deviceModel,
+        orientation: wallpaper.orientation,
+        presetId: cropPreset,
+        offsetX: cropOffset.x,
+        offsetY: cropOffset.y,
+      });
+      if (!result.ok) {
+        setDownloadError(result.error);
+        onNotify?.(result.error);
+        return;
+      }
+      if (cropCacheKey) {
+        setCachedCropBytes({ key: cropCacheKey, bytes: result.bytes });
+      }
+      onTrackDownload(wallpaper);
+    } finally {
+      inFlightDownloadRef.current = false;
+      setDownloading(false);
+    }
+  };
+
+  const runOriginalTransfer = () => {
+    if (inFlightDownloadRef.current || downloading) return;
+    inFlightDownloadRef.current = true;
+    setDownloading(true);
+    setDownloadError(null);
+    void downloadWallpaperFile(wallpaper)
+      .then(() => {
+        onTrackDownload(wallpaper);
+      })
+      .catch(() => {
+        setDownloadError('Could not download the original file. Please try again.');
+        onNotify?.('Could not download the original file');
+      })
+      .finally(() => {
+        inFlightDownloadRef.current = false;
+        setDownloading(false);
+      });
+  };
+
+  const handleDownloadOriginalClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (inFlightDownloadRef.current || downloading) {
+      e.preventDefault();
+      return;
+    }
+    setDownloadError(null);
+    if (wallpaper.imageUrl.startsWith('/api/uploads/')) {
+      onTrackDownload(wallpaper);
+      return;
+    }
+    e.preventDefault();
+    runOriginalTransfer();
+  };
+
+  const handleDownloadVariant = (variant: DownloadVariantKey) => {
+    if (variant === 'jpeg') {
+      void handleDownloadJpegCopy();
+    } else if (variant === 'crop') {
+      void handleDownloadCrop();
+    }
+  };
+
+  const handleRetryDownload = () => {
+    if (activeVariant === 'jpeg') {
+      void handleDownloadJpegCopy();
+    } else if (activeVariant === 'crop') {
+      void handleDownloadCrop();
+    } else {
+      runOriginalTransfer();
     }
   };
 
@@ -1056,6 +1233,21 @@ export function WallpaperDetailModal({
               </div>
             )}
 
+            <CropExportPanel
+              previewSrc={displaySrc || wallpaper.thumbnailUrl || ''}
+              title={wallpaper.title}
+              sourceWidth={wallpaper.width}
+              sourceHeight={wallpaper.height}
+              orientation={wallpaper.orientation}
+              activePreset={cropPreset}
+              offsetX={cropOffset.x}
+              offsetY={cropOffset.y}
+              exporting={downloading}
+              onSelectPreset={handleSelectCropPreset}
+              onChangeOffset={handleChangeCropOffset}
+              onReset={handleResetCrop}
+            />
+
             {relatedWallpapers && relatedWallpapers.length > 0 && onSelectRelated && (
               <RelatedWallpapersSection
                 items={relatedWallpapers}
@@ -1069,90 +1261,22 @@ export function WallpaperDetailModal({
             data-testid="download-info"
             className="sticky bottom-0 z-10 pt-4 pb-1 border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#111114] space-y-3"
           >
-            <div className="flex items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
-              <span>Original dimensions</span>
-              <span
-                data-testid="download-dimensions"
-                className="font-mono tabular-nums text-zinc-700 dark:text-zinc-300"
-              >
-                {downloadInfo.dimensions}
-              </span>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <a
-                href={downloadUrl}
-                download={downloadFilename}
-                data-testid="download-original"
-                aria-disabled={downloading}
-                onClick={(e) => {
-                  if (downloading) {
-                    e.preventDefault();
-                    return;
-                  }
-                  onTrackDownload(wallpaper);
-                  if (!wallpaper.imageUrl.startsWith('/api/uploads/')) {
-                    e.preventDefault();
-                    setDownloading(true);
-                    void downloadWallpaperFile(wallpaper).finally(() => {
-                      setDownloading(false);
-                    });
-                  }
-                }}
-                className={`flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#111114] ${
-                  downloading ? 'opacity-75 pointer-events-none' : ''
-                }`}
-              >
-                {downloading ? (
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <ArrowDown className="w-4 h-4" aria-hidden="true" />
-                )}
-                <span>
-                  {downloading ? 'Downloading…' : downloadInfo.label}
-                </span>
-              </a>
-
-              <button
-                type="button"
-                onClick={() => onToggleFavorite(wallpaper)}
-                aria-label={
-                  isFavorited
-                    ? `Remove ${wallpaper.title} from favorites`
-                    : `Favorite ${wallpaper.title}`
-                }
-                aria-pressed={isFavorited}
-                className={`inline-flex items-center justify-center gap-1.5 h-11 px-4 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                  isFavorited
-                    ? 'border-rose-500/40 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
-                    : 'border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-                }`}
-              >
-                <Heart
-                  className={`w-4 h-4 ${isFavorited ? 'fill-current' : ''}`}
-                  aria-hidden="true"
-                />
-                <span className="font-mono tabular-nums text-xs">
-                  {wallpaper.favoritesCount}
-                </span>
-              </button>
-            </div>
-
-            {downloadInfo.jpegCopyAvailable && (
-              <button
-                type="button"
-                data-testid="download-jpeg-copy"
-                disabled={jpegDownloading}
-                onClick={() => void handleDownloadJpegCopy()}
-                className="w-full inline-flex items-center justify-center gap-2 h-10 px-4 text-xs font-semibold rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-              >
-                {jpegDownloading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
-                <span>{jpegDownloading ? 'Creating JPEG…' : downloadInfo.jpegCopyLabel}</span>
-              </button>
-            )}
+            <DownloadVariantPanel
+              wallpaper={wallpaper}
+              variants={downloadVariants}
+              activeVariant={activeVariant}
+              onSelectVariant={(variant) => {
+                setDownloadError(null);
+                setActiveVariant(variant);
+              }}
+              downloading={downloading}
+              downloadError={downloadError}
+              onDownloadOriginalClick={handleDownloadOriginalClick}
+              onDownloadVariant={handleDownloadVariant}
+              onRetryDownload={handleRetryDownload}
+              isFavorited={isFavorited}
+              onToggleFavorite={onToggleFavorite}
+            />
 
             <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
               <span className="font-mono tabular-nums">

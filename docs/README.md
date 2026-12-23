@@ -4,20 +4,21 @@ Central index for all architecture guides, audits, engineering rules, handoffs, 
 
 ## Current Baseline & Active Branch
 
-- **Workspace Branch:** `phase-1/audit-fixes` (branched cleanly from `fix/fw03-fw05-audit` @ `659138b`).
+- **Workspace Branch:** `hotfix` (branched cleanly from `main` @ `276d5dc` = `P1_SHA`).
 - **Completed & Pushed Checkpoints:**
-  - `fix/fw01-fw02-recovery` (`49c4a63`, Judge `98/100`) — `FW-01`, `FW-02`.
-  - `fix/fw03-fw05-audit` (integrated `919bab3`, Judge `100/100`; docs updated to `659138b`) — `FW-03`, `FW-04`, `FW-05`.
-- **Untouched Ancestor Baseline:** `main` (`564d8a2`).
+  - `main` (`276d5dc`, Phase 1 complete) — `FW-01`–`FW-19` integrated and fast-forward merged into `main`.
+  - `hotfix` (`823fe5b`, Judge `95/100`) — `R8` eligibility/recovery, `R2` EXIF details, `R1` photographer profiles (`R4` removed).
+  - `hotfix` (`c26565d`, Judge `96/100`) — `R6` palette extraction/URL filters & `R7` related photographs.
+- **Sibling Active Branch:** `feature` (`2ffe94a` in `D:/Study/freewalls/freewalls-feature` — another agent's workspace; keep disjoint).
 - **Active Handoff Guide:** [`docs/handoff.md`](./handoff.md)
 
 ## Phase Plans ([`docs/phases/`](./phases/phase-1-audit-fixes.md))
 
 | Phase | Document | Scope | Execution Status |
 | :--- | :--- | :--- | :--- |
-| **Phase 1** | [`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md) | Fix 19 web/media/accessibility/discovery/SEO audit issues (`FW-01` – `FW-19`) | **19/19 Implemented (`FW-01`–`FW-19` on `phase-1/audit-fixes`; pending final commit / `P1_SHA`)** |
-| **Phase 2** | [`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md) | Implement 7 roadmap features (`R1`–`R3`, `R5`–`R8`: profiles, EXIF, download details, crops, color filters, related photos, publication lifecycle; `R4` removed) | **In Progress on `hotfix` (`5/7` Done: `R1`, `R2`, `R6`, `R7`, `R8`; `2` Queued: `R3`, `R5`)** |
-| **Phase 3** | [`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md) | De-vibe-code UI/UX, copy, leftover starter branding/assets, and oversized monoliths (`VC-01` – `VC-10`) | **Pending (`0/10`; blocked on Phase 2 `P2_SHA`)** |
+| **Phase 1** | [`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md) | Fix 19 web/media/accessibility/discovery/SEO audit issues (`FW-01` – `FW-19`) | **19/19 Implemented & Merged to `main` (`276d5dc` / `P1_SHA`)** |
+| **Phase 2** | [`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md) | Implement 7 roadmap features (`R1`–`R3`, `R5`–`R8`: profiles, EXIF, download details, crops, color filters, related photos, publication lifecycle; `R4` removed) | **7/7 Done on `hotfix` (`R1`, `R2`, `R3`, `R5`, `R6`, `R7`, `R8`; pending final `R3`+`R5` commit / `P2_SHA`)** |
+| **Phase 3** | [`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md) | De-vibe-code UI/UX, copy, leftover starter branding/assets, and oversized monoliths (`VC-01` – `VC-10`) | **Pending (`0/10`; queued after `hotfix` -> `main` merge / `P2_SHA`)** |
 
 ## Architecture, Handoff & Audits
 

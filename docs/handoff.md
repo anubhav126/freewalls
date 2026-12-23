@@ -8,23 +8,23 @@ Use this document when continuing work in a new session or another AI model (Cod
 
 | Item | State |
 | :--- | :--- |
-| **Main Checkout (`d:\Study\freewalls\freewalls`)** | Checked out on **`phase-1/audit-fixes`**, branched cleanly from `fix/fw03-fw05-audit` (`659138b`). |
-| **Completed Branch #1 (GitHub)** | `fix/fw01-fw02-recovery` (`49c4a63`, Judge `98/100`) — delivered `FW-01` & `FW-02`. |
-| **Completed Branch #2 (GitHub)** | `fix/fw03-fw05-audit` (integrated `919bab3`, Judge `100/100`; docs updated to `659138b`) — delivered `FW-03`, `FW-04`, `FW-05` (`52/52` web tests, `15/15` mobile tests reported at integration). |
-| **Untouched `main` Branch** | `564d8a2` (strict ancestor of `659138b` / `phase-1/audit-fixes`). Merge only after explicit Human Review Gate approval. |
-| **Cleaned Up Pre-FW-01 Leftovers** | Reverted redundant `main` prep edits (`package.json`, `src/types/wallpaper.ts`, untracked `api/_lib/libheif-js.d.ts`); `phase-1/audit-fixes` carries the committed `659138b` implementations cleanly. |
-| **Legacy Sibling Folders on Disk** | Previous Codex/Antigravity sibling worktrees (`D:\Study\freewalls\freewalls-fw01-fw02`, `freewalls-fw03-*`, `C:\Users\aadhi\.gemini\antigravity\worktrees\7ef80488-...`, plus `D:\Study\freewalls\fw-audit-tests`) still exist on disk from earlier runs. **Do not edit inside those stale worktrees**; always start from `d:\Study\freewalls\freewalls` on `phase-1/audit-fixes` (unless asked to prune old worktrees). |
+| **Main Checkout (`d:\Study\freewalls\freewalls`)** | Checked out on **`hotfix`**, branched cleanly from `main` (`276d5dc`). |
+| **Completed `main` Baseline (`P1_SHA`)** | `276d5dc` — Phase 1 (`FW-01`–`FW-19`) fast-forward merged to `main`. |
+| **Phase 2 Batch 1 (`hotfix`)** | `823fe5b` (Judge `95/100`, pushed to `origin/hotfix`) — delivered `R8`, `R2`, `R1` (`R4` removed). |
+| **Phase 2 Batch 2 (`hotfix`)** | `c26565d` (Judge `96/100`, pushed to `origin/hotfix`) — delivered `R6`, `R7`. |
+| **Phase 2 Batch 3 (`hotfix`)** | Working tree verified (`159/159` web tests, `15/15` mobile tests, `5/5` rules tests, `4/4` evals) — delivers `R5` (cropped/resized exports) & `R3` (download file details), pending Judge/commit/push & `hotfix` -> `main` merge. |
+| **Sibling Branch (`D:\Study\freewalls\freewalls-feature`)** | `feature` (`2ffe94a`) — active sibling worktree from another agent; do not modify its worktree or overwrite its commits. |
 
 ---
 
 ## 2. Live Progress Summary
 
-- **Phase 1 ([`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md)):** **`19 / 19` Done (`FW-01`–`FW-19`)** — **`0` Queued** (pending final commit / `P1_SHA` review).
-- **Phase 2 ([`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md)):** **`5 / 7` Done (`R1`, `R2`, `R6`, `R7`, `R8` on `hotfix`)**, **`2` Queued (`R3`, `R5`; `R4` removed)**.
-- **Phase 3 ([`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md)):** **`0 / 10` Pending (`VC-01`–`VC-10`)** — blocked until `P2_SHA` passes.
+- **Phase 1 ([`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md)):** **`19 / 19` Done (`FW-01`–`FW-19`)** — merged on `main` @ `276d5dc`.
+- **Phase 2 ([`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md)):** **`7 / 7` Done (`R1`, `R2`, `R3`, `R5`, `R6`, `R7`, `R8` on `hotfix`; `R4` removed)** — **`0` Queued**.
+- **Phase 3 ([`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md)):** **`0 / 10` Pending (`VC-01`–`VC-10`)** — ready once `hotfix` + `feature` are integrated onto `main` (`P2_SHA`).
 
-### Remaining Phase 1 Queue (`0` Remaining — Ready for Phase 2 `R1`–`R8`)
-- All 19 Phase 1 tickets (`FW-01`–`FW-19`) are implemented on `phase-1/audit-fixes`. Next step: commit/merge `P1_SHA` after Human Review Gate, then start Phase 2 ([`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md)).
+### Next Step (`0` Remaining in Phase 2)
+- After explicit Human Review Gate approval of `R5` + `R3` on `hotfix`, push to `origin/hotfix`, coordinate merge with `feature` into `main` (`P2_SHA`), and begin Phase 3 ([`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md)).
 
 ---
 
@@ -36,26 +36,26 @@ Run these commands first from `d:\Study\freewalls\freewalls`:
 git status --short
 git worktree list
 git log --all --oneline --decorate -n 15
-node tools/dev-orchestrator/scripts/memory_store.mjs query --cwd . --q "api media seo thumb exif modal download mobile"
+node tools/dev-orchestrator/scripts/memory_store.mjs query --cwd . --q "api media seo thumb exif modal download crop mobile"
 ```
 
-- Read [`AGENTS.md`](../AGENTS.md), [`docs/README.md`](./README.md), [`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md), and [`.agent-memory/mistakes.md`](../.agent-memory/mistakes.md) (`M-0001`–`M-0011`).
-- Keep `FW-01`–`FW-05` regressions (`mediaRecovery.test.ts`, `modalFocus.test.ts`, `viewerRetryFocus.test.ts`, `fw03*.test.ts`, `fw04*.test.ts`, `fw05DownloadInfo.test.ts`) passing alongside all 6 mandatory repository checks in [`AGENTS.md`](../AGENTS.md).
-- **Before `verify_gate.mjs stamp`**, check off completed tickets in [`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md), update [`docs/README.md`](./README.md) and this [`docs/handoff.md`](./handoff.md), run independent `judge` (`>= 85/100`), and **stop for explicit human approval** before `verify_gate.mjs approve`, `git merge`, or `git push`.
+- Read [`AGENTS.md`](../AGENTS.md), [`docs/README.md`](./README.md), [`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md), and [`.agent-memory/mistakes.md`](../.agent-memory/mistakes.md) (`M-0001`–`M-0011`).
+- Keep `FW-01`–`FW-19` and `R1`–`R3`, `R5`–`R8` regressions passing alongside all 6 mandatory repository checks + `firestore.rules.test.ts` + `eval_runner.mjs` in [`AGENTS.md`](../AGENTS.md).
+- **Before `verify_gate.mjs stamp`**, check off completed tickets in the active `docs/phases/` file, update [`docs/README.md`](./README.md) and this [`docs/handoff.md`](./handoff.md), run independent `judge` (`>= 85/100`), and **stop for explicit human approval** before `verify_gate.mjs approve`, `git merge`, or `git push`.
 
 ---
 
 ## 4. Ready-to-Paste Starter Prompt for the Next AI Model
 
 ```markdown
-You are resuming Free Walls inside `d:\Study\freewalls\freewalls` on branch `phase-1/audit-fixes` (branched from `fix/fw03-fw05-audit` @ `659138b`).
+You are resuming Free Walls inside `d:\Study\freewalls\freewalls`.
 
-First run pre-flight per AGENTS.md (`git status --short`, `git worktree list`, `git log --all --oneline --decorate -n 15`, and `node tools/dev-orchestrator/scripts/memory_store.mjs query --cwd . --q "api media seo thumb exif modal download mobile"`), and read `AGENTS.md`, `docs/handoff.md`, `docs/phases/phase-1-audit-fixes.md`, and `.agent-memory/mistakes.md` (`M-0001`–`M-0011`).
+First run pre-flight per AGENTS.md (`git status --short`, `git worktree list`, `git log --all --oneline --decorate -n 15`, and `node tools/dev-orchestrator/scripts/memory_store.mjs query --cwd . --q "api media seo thumb exif modal download crop mobile"`), and read `AGENTS.md`, `docs/handoff.md`, `docs/phases/phase-2-roadmap.md`, `docs/phases/phase-3-craft-cleanup.md`, and `.agent-memory/mistakes.md` (`M-0001`–`M-0011`).
 
 State:
-- `FW-01` through `FW-05` are ALREADY DONE on this branch (`fix/fw01-fw02-recovery` @ `49c4a63` + `fix/fw03-fw05-audit` @ `659138b`). Do NOT redo them; keep all their regression tests passing.
-- Legacy sibling worktrees (`freewalls-fw01-fw02`, `freewalls-fw03-*`, etc.) may still exist on disk — do not edit inside them; create any new worker worktrees cleanly from current `HEAD`.
+- Phase 1 (`FW-01`–`FW-19`) is DONE and merged into `main` (`276d5dc`).
+- Phase 2 (`R1`–`R3`, `R5`–`R8`; `R4` removed) is DONE on `hotfix`. Another agent is working on `feature` (`D:\Study\freewalls\freewalls-feature`) — do not touch its worktree.
 
 Task:
-Continue Phase 1 from `docs/phases/phase-1-audit-fixes.md` for the remaining 14 queued tickets (`FW-06` through `FW-19`) across disjoint parallel shards, integrating centrally, running all 6 verification commands + edge-case checks, updating the live checklist in `docs/phases/phase-1-audit-fixes.md` and `docs/handoff.md`, running independent `judge` (`>= 85/100`), and stopping with a Review Packet (`verify_gate.mjs stamp`) before any merge or push.
+Continue from the current Phase 2 / Phase 3 boundary (`docs/phases/phase-3-craft-cleanup.md`) across balanced disjoint parallel shards, integrating centrally, running all 6 verification commands + `firestore.rules.test.ts` + `eval_runner.mjs`, updating the live checklists and `docs/handoff.md`, running independent `judge` (`>= 85/100`), and stopping with a Review Packet (`verify_gate.mjs stamp`) before any merge or push.
 ```

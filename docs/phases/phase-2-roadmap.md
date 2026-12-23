@@ -5,15 +5,15 @@ Execute **Phase 2** on top of [Phase 1](./phase-1-audit-fixes.md) (`P1_SHA` = `2
 > [!NOTE]
 > **`R4` Removed:** Per user direction (`2026-12-23`), **R4** (Lock-screen & desktop previews) has been removed from Phase 2 scope, leaving **7 roadmap features** (`R1`, `R2`, `R3`, `R5`, `R6`, `R7`, `R8`).
 
-## Live Phase 2 Ticket Checklist (`5 / 7 Done`)
+## Live Phase 2 Ticket Checklist (`7 / 7 Done`)
 
 - [x] **R1** — Shareable photographer profiles (`/photographer/:uid`) & unified credit link (`PhotographerLink.tsx`, `PhotographerProfileView.tsx`, `photographerProfile.ts`, `r1PhotographerProfile.test.ts`) — `hotfix` (`823fe5b`)
 - [x] **R2** — Richer verified EXIF details (raw focal length, EXIF `0xa405` / verified 35mm equiv only, format, orientation-correct ratio; `exifParser.ts`, `exifDetails.ts`, `r2ExifDetails.test.ts`) — `hotfix` (`823fe5b`)
-- [ ] **R3** — File details at download across Original, JPEG, and `R5` crop
+- [x] **R3** — File details at download across Original, JPEG, and `R5` crop (`downloadDetails.ts`, `DownloadVariantPanel.tsx`, `WallpaperDetailModal.tsx`, `r3DownloadDetails.test.ts`) — `hotfix` (pending commit; `159/159` web tests, `15/15` mobile tests, `5/5` rules tests)
 - [~] **R4** — *Removed from Phase 2 per user request*
-- [ ] **R5** — Opt-in locked-ratio crop & sanitized resize export (`9:19.5`, `16:9`, `16:10`, `21:9`)
-- [x] **R6** — Deterministic palette extraction, accessible color/tone filter swatches & idempotent dry-run backfill (`paletteExtraction.ts`, `ColorToneFilter.tsx`, `wallpaperFilters.ts`, `FilterToolbar.tsx`, `r6PaletteFilter.test.ts`) — `hotfix` (pending commit)
-- [x] **R7** — Bounded deterministic related-photographs selector & viewer panel (`relatedWallpapers.ts`, `RelatedWallpapersSection.tsx`, `WallpaperDetailModal.tsx`, `r7RelatedWallpapers.test.ts`) — `hotfix` (pending commit)
+- [x] **R5** — Opt-in locked-ratio crop & sanitized resize export (`9:19.5`, `16:9`, `16:10`, `21:9`) (`cropExport.ts`, `CropExportPanel.tsx`, `WallpaperDetailModal.tsx`, `r5CropExport.test.ts`) — `hotfix` (pending commit; `159/159` web tests, `15/15` mobile tests, `5/5` rules tests)
+- [x] **R6** — Deterministic palette extraction, accessible color/tone filter swatches & idempotent dry-run backfill (`paletteExtraction.ts`, `ColorToneFilter.tsx`, `wallpaperFilters.ts`, `FilterToolbar.tsx`, `UploadModal.tsx`, `r6PaletteFilter.test.ts`) — `hotfix` (`c26565d`)
+- [x] **R7** — Bounded deterministic related-photographs selector & viewer panel (`relatedWallpapers.ts`, `RelatedWallpapersSection.tsx`, `WallpaperDetailModal.tsx`, `r7RelatedWallpapers.test.ts`) — `hotfix` (`c26565d`)
 - [x] **R8** — Public catalog eligibility, legacy compatibility & owner-checked recovery lifecycle (`wallpaperEligibility.ts`, `api/_lib/publicWallpapers.ts`, `wallpaperFilters.ts`, `r8PublicationLifecycle.test.ts`) — `hotfix` (`823fe5b`)
 
 *(Rule in [`AGENTS.md`](../../AGENTS.md): Update these checkboxes with branch, SHA, and test counts before running `verify_gate.mjs stamp`.)*
