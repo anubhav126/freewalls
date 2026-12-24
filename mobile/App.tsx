@@ -1,5 +1,6 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Animated,
   FlatList,
@@ -50,16 +51,32 @@ import {
   auth,
   deleteWallpaperInFirestore,
   ensureUserProfile,
-  fetchPublicWallpapers,
+  fetchPublicWallpaperPage,
   fetchUserFavoriteIds,
   fetchUserOwnWallpapers,
   getWallpaperPreviewUrl,
   incrementWallpaperDownloadsInFirestore,
+  mergeGuestFavoriteInFirestore,
   replaceWallpaperImageRecord,
   signInWithAppleCredential,
   signOutUser,
   toggleFavoriteInFirestore,
+  type ArchiveCursor,
 } from './src/lib/firebase';
+import {
+  PUBLIC_ARCHIVE_PAGE_SIZE,
+  appendArchivePage,
+  applyInitialArchivePage,
+  dedupeAndSortWallpapers,
+  type ArchivePaginationState,
+} from './src/utils/archivePagination';
+import {
+  executeGuestFavoriteMerge,
+  formatGuestMergeNotice,
+  planGuestFavoriteMerge,
+  sanitizeFavoriteIdList,
+  type GuestFavoritesSyncStatus,
+} from './src/utils/guestFavoritesSync';
 import { signInWithGoogleInExpo } from './src/lib/googleAuth';
 import {
   saveCroppedWallpaperToPhotos,
@@ -69,6 +86,7 @@ import {
   deleteVercelBlobImage,
 } from './src/lib/blobUpload';
 import type { WallpaperDownloadRequest } from './src/utils/downloadDetails';
+import { formatPublishedAlertContent } from './src/utils/batchUpload';
 import { getReplacementCaptureMetadata, parseNativeIosExif } from './src/utils/iosExif';
 import { selectRelatedWallpapers } from './src/utils/relatedWallpapers';
 import { WallpaperCard } from './src/components/WallpaperCard';
@@ -139,10 +157,32 @@ function FreeWallsMobile() {
   const [appleAvailable, setAppleAvailable] = useState(false);
 
   const [wallpapers, setWallpapers] = useState<WallpaperItem[]>([]);
+  const [archivePagination, setArchivePagination] = useState<ArchivePaginationState<ArchiveCursor>>({
+    items: [],
+    loadedIds: new Set<string>(),
+    cursor: null,
+    hasMore: false,
+    pagesLoaded: 0,
+  });
+  const archiveCursorRef = useRef<ArchiveCursor | null>(null);
+  archiveCursorRef.current = archivePagination.cursor;
+  const archiveHasMoreRef = useRef(false);
+  archiveHasMoreRef.current = archivePagination.hasMore;
+  const [loadingMoreArchive, setLoadingMoreArchive] = useState(false);
+  const loadingMoreArchiveRef = useRef(false);
+  const [loadMoreArchiveError, setLoadMoreArchiveError] = useState<'offline' | 'failed' | null>(null);
   const [ownWallpapers, setOwnWallpapers] = useState<WallpaperItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
+  const favoriteIdsRef = useRef<Set<string>>(favoriteIds);
+  favoriteIdsRef.current = favoriteIds;
+  const [pendingGuestFavorites, setPendingGuestFavorites] = useState<string[]>([]);
+  const [favoritesSyncStatus, setFavoritesSyncStatus] = useState<GuestFavoritesSyncStatus>('guest');
+  const [favoritesSyncMessage, setFavoritesSyncMessage] = useState<string | null>(null);
+  const guestMergeInFlightRef = useRef(false);
+  const cloudFavoriteIdsRef = useRef<string[]>([]);
+  const favoriteWrites = useRef(new Map<string, { uid: string; selected: boolean }>());
   const [filters, setFilters] = useState<WallpaperFilterState>(DEFAULT_FILTERS);
   const [sortFilterVisible, setSortFilterVisible] = useState(false);
 
@@ -212,6 +252,14 @@ function FreeWallsMobile() {
   // Subscribe to Firebase Auth
   useEffect(() => {
     return onAuthStateChanged(auth, (nextUser) => {
+      if (userRef.current?.uid !== nextUser?.uid) {
+        setOwnWallpapers([]);
+        cloudFavoriteIdsRef.current = [];
+        favoriteWrites.current.clear();
+        setFavoritesSyncStatus(nextUser ? 'loading' : 'guest');
+        setFavoritesSyncMessage(null);
+      }
+      userRef.current = nextUser;
       setUser(nextUser);
       setAuthReady(true);
     });
@@ -238,19 +286,25 @@ function FreeWallsMobile() {
       } else if (!hasCachedFeedRef.current) {
         setLoading(true);
       }
+      setLoadMoreArchiveError(null);
       try {
         const currentUser = userRef.current;
-        const [items, own] = await Promise.all([
-          fetchPublicWallpapers(),
+        const [page, own] = await Promise.all([
+          fetchPublicWallpaperPage(null, PUBLIC_ARCHIVE_PAGE_SIZE),
           currentUser ? fetchUserOwnWallpapers(currentUser.uid).catch(() => null) : Promise.resolve(null),
         ]);
         hasCachedFeedRef.current = true;
-        setWallpapers(items);
+        const nextArchiveState = applyInitialArchivePage(page);
+        setArchivePagination(nextArchiveState);
+        archiveCursorRef.current = nextArchiveState.cursor;
+        archiveHasMoreRef.current = nextArchiveState.hasMore;
+        setWallpapers(nextArchiveState.items);
         if (own) setOwnWallpapers(own);
-        prefetchTopPreviews(items);
-        void AsyncStorage.setItem(FEED_CACHE_KEY, JSON.stringify(items.slice(0, 30))).catch(
-          () => {},
-        );
+        prefetchTopPreviews(nextArchiveState.items);
+        void AsyncStorage.setItem(
+          FEED_CACHE_KEY,
+          JSON.stringify(nextArchiveState.items.slice(0, 30)),
+        ).catch(() => {});
         if (mode !== 'initial') hapticSuccess();
       } catch {
         if (!hasCachedFeedRef.current) {
@@ -265,6 +319,33 @@ function FreeWallsMobile() {
     [showToast],
   );
 
+  const loadMoreArchivePage = useCallback(async () => {
+    if (loadingMoreArchiveRef.current || !archiveHasMoreRef.current || !archiveCursorRef.current) {
+      return;
+    }
+    loadingMoreArchiveRef.current = true;
+    setLoadingMoreArchive(true);
+    setLoadMoreArchiveError(null);
+    try {
+      const nextPage = await fetchPublicWallpaperPage(
+        archiveCursorRef.current,
+        PUBLIC_ARCHIVE_PAGE_SIZE,
+      );
+      setArchivePagination((prev) => {
+        const updated = appendArchivePage(prev, nextPage);
+        archiveCursorRef.current = updated.cursor;
+        archiveHasMoreRef.current = updated.hasMore;
+        setWallpapers((current) => dedupeAndSortWallpapers([...current, ...updated.items]));
+        return updated;
+      });
+    } catch {
+      setLoadMoreArchiveError('failed');
+    } finally {
+      loadingMoreArchiveRef.current = false;
+      setLoadingMoreArchive(false);
+    }
+  }, []);
+
   // Hydrate cached feed immediately on launch while fetching fresh catalog in parallel
   useEffect(() => {
     let active = true;
@@ -274,9 +355,10 @@ function FreeWallsMobile() {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) {
           hasCachedFeedRef.current = true;
-          setWallpapers(parsed as WallpaperItem[]);
+          const sortedCached = dedupeAndSortWallpapers(parsed as WallpaperItem[]);
+          setWallpapers(sortedCached);
           setLoading(false);
-          prefetchTopPreviews(parsed as WallpaperItem[]);
+          prefetchTopPreviews(sortedCached);
         }
       })
       .catch(() => {});
@@ -287,6 +369,81 @@ function FreeWallsMobile() {
     };
   }, [loadWallpapers]);
 
+  const readStoredGuestFavorites = useCallback(async (): Promise<string[]> => {
+    try {
+      const raw = await AsyncStorage.getItem(GUEST_FAVORITES_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? sanitizeFavoriteIdList(parsed) : [];
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const mergePendingGuestFavorites = useCallback(
+    async (targetUser: User, cloudIds: string[], guestIdsInput?: string[]) => {
+      if (guestMergeInFlightRef.current || userRef.current?.uid !== targetUser.uid) return;
+      const localGuestIds = guestIdsInput ?? (await readStoredGuestFavorites());
+      if (localGuestIds.length === 0) {
+        setPendingGuestFavorites([]);
+        setFavoritesSyncStatus('synced');
+        return;
+      }
+
+      guestMergeInFlightRef.current = true;
+      setFavoritesSyncStatus('syncing');
+      try {
+        const outcome = await executeGuestFavoriteMerge({
+          guestIds: localGuestIds,
+          cloudIds,
+          syncOne: (wallpaperId) => mergeGuestFavoriteInFirestore(targetUser, wallpaperId),
+        });
+        if (userRef.current?.uid !== targetUser.uid) return;
+
+        await AsyncStorage.setItem(
+          GUEST_FAVORITES_KEY,
+          JSON.stringify(outcome.pendingRetryIds),
+        ).catch(() => {});
+        setPendingGuestFavorites(outcome.pendingRetryIds);
+        setFavoritesSyncStatus(outcome.status);
+
+        const nextCloudIds = sanitizeFavoriteIdList([
+          ...cloudIds,
+          ...outcome.syncedNewIds,
+          ...outcome.alreadyInCloudIds,
+        ]);
+        cloudFavoriteIdsRef.current = nextCloudIds;
+
+        const nextIds = new Set(outcome.mergedIds);
+        for (const [id, { uid: writer, selected }] of favoriteWrites.current) {
+          if (writer !== targetUser.uid) continue;
+          if (selected) nextIds.add(id);
+          else nextIds.delete(id);
+        }
+        favoriteIdsRef.current = nextIds;
+        setFavoriteIds(nextIds);
+
+        if (outcome.syncedNewIds.length > 0) {
+          const syncedSet = new Set(outcome.syncedNewIds);
+          setWallpapers((prev) =>
+            prev.map((item) =>
+              syncedSet.has(item.id)
+                ? { ...item, favoritesCount: item.favoritesCount + 1 }
+                : item,
+            ),
+          );
+        }
+
+        const message = formatGuestMergeNotice(outcome);
+        setFavoritesSyncMessage(message);
+        if (message) showToast(message);
+      } finally {
+        guestMergeInFlightRef.current = false;
+      }
+    },
+    [readStoredGuestFavorites, showToast],
+  );
+
   // Sync favorites from Firestore (signed-in) or AsyncStorage (guest)
   useEffect(() => {
     if (!authReady) return;
@@ -294,38 +451,94 @@ function FreeWallsMobile() {
 
     if (!user) {
       setOwnWallpapers([]);
-      AsyncStorage.getItem(GUEST_FAVORITES_KEY)
-        .then((raw) => {
-          if (!active) return;
-          if (!raw) {
-            setFavoriteIds(new Set());
-            return;
-          }
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            setFavoriteIds(new Set(parsed.filter((x): x is string => typeof x === 'string')));
-          }
-        })
-        .catch(() => {});
+      void readStoredGuestFavorites().then((localGuestIds) => {
+        if (!active) return;
+        setPendingGuestFavorites(localGuestIds);
+        const next = new Set(localGuestIds);
+        favoriteIdsRef.current = next;
+        setFavoriteIds(next);
+        setFavoritesSyncStatus('guest');
+        setFavoritesSyncMessage(null);
+      });
       return () => {
         active = false;
       };
     }
 
     void ensureUserProfile(user).catch(() => {});
-    Promise.all([fetchUserFavoriteIds(user.uid), fetchUserOwnWallpapers(user.uid)])
-      .then(([ids, own]) => {
-        if (active) {
-          setFavoriteIds(new Set(ids));
-          setOwnWallpapers(own);
+    void (async () => {
+      const localGuestIds = await readStoredGuestFavorites();
+      if (!active || userRef.current?.uid !== user.uid) return;
+      if (localGuestIds.length > 0) {
+        setPendingGuestFavorites(localGuestIds);
+        const immediate = new Set(localGuestIds);
+        favoriteIdsRef.current = immediate;
+        setFavoriteIds(immediate);
+        setFavoritesSyncStatus('syncing');
+      }
+      try {
+        const [ids, own] = await Promise.all([
+          fetchUserFavoriteIds(user.uid),
+          fetchUserOwnWallpapers(user.uid),
+        ]);
+        if (!active || userRef.current?.uid !== user.uid) return;
+
+        const cleanCloudIds = sanitizeFavoriteIdList(ids);
+        cloudFavoriteIdsRef.current = cleanCloudIds;
+        setOwnWallpapers(own);
+
+        const planned = planGuestFavoriteMerge({
+          guestIds: localGuestIds,
+          cloudIds: cleanCloudIds,
+        });
+        const mergedSet = new Set(planned.mergedIds);
+        for (const [id, { uid: writer, selected }] of favoriteWrites.current) {
+          if (writer !== user.uid) continue;
+          if (selected) mergedSet.add(id);
+          else mergedSet.delete(id);
         }
-      })
-      .catch(() => {});
+        favoriteIdsRef.current = mergedSet;
+        setFavoriteIds(mergedSet);
+
+        if (planned.toSyncIds.length > 0) {
+          void mergePendingGuestFavorites(user, cleanCloudIds, localGuestIds);
+        } else {
+          if (localGuestIds.length > 0) {
+            await AsyncStorage.setItem(GUEST_FAVORITES_KEY, '[]').catch(() => {});
+          }
+          setPendingGuestFavorites([]);
+          setFavoritesSyncStatus('synced');
+        }
+      } catch {
+        if (!active || userRef.current?.uid !== user.uid) return;
+        if (localGuestIds.length > 0) {
+          setFavoritesSyncStatus('partial-error');
+          setFavoritesSyncMessage(
+            'Could not verify cloud favorites yet. Local favorites remain available on this device.',
+          );
+        }
+      }
+    })();
 
     return () => {
       active = false;
     };
-  }, [authReady, user]);
+  }, [authReady, user, readStoredGuestFavorites, mergePendingGuestFavorites]);
+
+  const handleRetryFavoritesSync = useCallback(async () => {
+    const currentUser = userRef.current;
+    if (!currentUser) return;
+    const localGuestIds = await readStoredGuestFavorites();
+    try {
+      const ids = await fetchUserFavoriteIds(currentUser.uid);
+      const cleanCloudIds = sanitizeFavoriteIdList(ids);
+      cloudFavoriteIdsRef.current = cleanCloudIds;
+      await mergePendingGuestFavorites(currentUser, cleanCloudIds, localGuestIds);
+    } catch {
+      setFavoritesSyncStatus('partial-error');
+      showToast('Could not verify cloud favorites yet. Please try again.');
+    }
+  }, [mergePendingGuestFavorites, readStoredGuestFavorites, showToast]);
 
   const favoritedWallpapersCount = useMemo(
     () => wallpapers.filter((w) => favoriteIds.has(w.id)).length,
@@ -334,7 +547,7 @@ function FreeWallsMobile() {
 
   const showFilterControls =
     filters.tab === 'explore' ||
-    (filters.tab === 'favorites' && favoritedWallpapersCount >= 10);
+    (filters.tab === 'favorites' && favoritedWallpapersCount > 0);
 
   const deferredSearchQuery = useDeferredValue(filters.searchQuery);
 
@@ -481,8 +694,13 @@ function FreeWallsMobile() {
   };
 
   const handleClearGuestFavorites = () => {
-    setFavoriteIds(new Set());
     void AsyncStorage.removeItem(GUEST_FAVORITES_KEY);
+    setPendingGuestFavorites([]);
+    if (!userRef.current) {
+      const empty = new Set<string>();
+      favoriteIdsRef.current = empty;
+      setFavoriteIds(empty);
+    }
     hapticSuccess();
     showToast('Cleared local favorites');
   };
@@ -571,12 +789,16 @@ function FreeWallsMobile() {
   };
 
   const handleToggleFavorite = async (wallpaper: WallpaperItem) => {
-    const currentlyFav = favoriteIds.has(wallpaper.id);
+    const currentUser = userRef.current;
+    const currentlyFav = favoriteIdsRef.current.has(wallpaper.id);
     const delta = currentlyFav ? -1 : 1;
 
-    const nextFavs = new Set(favoriteIds);
+    const nextFavs = new Set(favoriteIdsRef.current);
     if (currentlyFav) nextFavs.delete(wallpaper.id);
     else nextFavs.add(wallpaper.id);
+    const pendingWrite = currentUser ? { uid: currentUser.uid, selected: !currentlyFav } : null;
+    if (pendingWrite) favoriteWrites.current.set(wallpaper.id, pendingWrite);
+    favoriteIdsRef.current = nextFavs;
     setFavoriteIds(nextFavs);
 
     setWallpapers((prev) =>
@@ -590,18 +812,36 @@ function FreeWallsMobile() {
       ),
     );
 
-    if (!user) {
-      void AsyncStorage.setItem(GUEST_FAVORITES_KEY, JSON.stringify(Array.from(nextFavs)));
-      showToast(currentlyFav ? 'Removed from favorites' : 'Favorited locally (sign in to sync)');
+    if (!currentUser) {
+      const nextGuestList = Array.from(nextFavs);
+      setPendingGuestFavorites(nextGuestList);
+      void AsyncStorage.setItem(GUEST_FAVORITES_KEY, JSON.stringify(nextGuestList));
+      showToast(
+        currentlyFav ? 'Removed from this device' : 'Saved on this device (sign in to sync)',
+      );
       return;
     }
 
     try {
-      await toggleFavoriteInFirestore(user, wallpaper.id, currentlyFav);
+      await toggleFavoriteInFirestore(currentUser, wallpaper.id, currentlyFav);
+      if (currentlyFav) {
+        const storedGuest = await readStoredGuestFavorites();
+        if (storedGuest.includes(wallpaper.id)) {
+          const remaining = storedGuest.filter((id) => id !== wallpaper.id);
+          await AsyncStorage.setItem(GUEST_FAVORITES_KEY, JSON.stringify(remaining)).catch(() => {});
+          setPendingGuestFavorites(remaining);
+        }
+      }
       showToast(currentlyFav ? 'Removed from favorites' : 'Added to favorites');
     } catch {
       hapticError();
-      setFavoriteIds(favoriteIds);
+      if (favoriteWrites.current.get(wallpaper.id) === pendingWrite) {
+        const reverted = new Set(favoriteIdsRef.current);
+        if (currentlyFav) reverted.add(wallpaper.id);
+        else reverted.delete(wallpaper.id);
+        favoriteIdsRef.current = reverted;
+        setFavoriteIds(reverted);
+      }
       setWallpapers((prev) =>
         prev.map((w) =>
           w.id === wallpaper.id ? { ...w, favoritesCount: Math.max(0, w.favoritesCount - delta) } : w,
@@ -613,6 +853,10 @@ function FreeWallsMobile() {
         ),
       );
       showToast('Could not update favorite right now.');
+    } finally {
+      if (favoriteWrites.current.get(wallpaper.id) === pendingWrite) {
+        favoriteWrites.current.delete(wallpaper.id);
+      }
     }
   };
 
@@ -956,6 +1200,8 @@ function FreeWallsMobile() {
           onChangeThemePreference={handleChangeThemePreference}
           onToggleHaptics={handleToggleHaptics}
           onClearGuestFavorites={handleClearGuestFavorites}
+          pendingGuestFavoritesCount={pendingGuestFavorites.length}
+          onRetryFavoritesSync={() => void handleRetryFavoritesSync()}
           onShowToast={showToast}
           onScroll={handleFeedScroll}
         />
@@ -1029,7 +1275,7 @@ function FreeWallsMobile() {
           windowSize={5}
           removeClippedSubviews={Platform.OS === 'android'}
           ListHeaderComponent={
-            showFilterControls ? (
+            showFilterControls || filters.tab === 'favorites' ? (
               <ExploreListHeader
                 searchQuery={filters.searchQuery}
                 selectedTag={filters.selectedTag}
@@ -1037,6 +1283,13 @@ function FreeWallsMobile() {
                 hasSheetFilters={hasSheetFilters}
                 hasActiveFilters={hasActiveFilters}
                 resultCount={visibleWallpapers.length}
+                hasMoreArchive={archivePagination.hasMore}
+                loadedArchiveCount={wallpapers.length}
+                isFavoritesTab={filters.tab === 'favorites'}
+                isSignedIn={Boolean(user)}
+                favoritesSyncStatus={favoritesSyncStatus}
+                pendingGuestFavoritesCount={pendingGuestFavorites.length}
+                favoritesSyncMessage={favoritesSyncMessage}
                 theme={theme}
                 onChangeSearchQuery={(q) =>
                   setFilters((prev) => ({ ...prev, searchQuery: q }))
@@ -1047,7 +1300,60 @@ function FreeWallsMobile() {
                 onResetFilters={() =>
                   setFilters((prev) => ({ ...DEFAULT_FILTERS, tab: prev.tab }))
                 }
+                onRetryFavoritesSync={() => void handleRetryFavoritesSync()}
+                onSignIn={handleHeaderSignInPress}
+                onClearGuestFavorites={handleClearGuestFavorites}
               />
+            ) : undefined
+          }
+          onEndReached={() => {
+            if (filters.tab === 'explore' && archivePagination.hasMore && !loadingMoreArchive) {
+              void loadMoreArchivePage();
+            }
+          }}
+          onEndReachedThreshold={0.4}
+          ListFooterComponent={
+            filters.tab === 'explore' &&
+            (archivePagination.hasMore || loadingMoreArchive || loadMoreArchiveError) ? (
+              <View style={styles.archiveFooter}>
+                {loadMoreArchiveError ? (
+                  <Pressable
+                    onPress={() => void loadMoreArchivePage()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry loading more wallpapers"
+                    style={[
+                      styles.archiveActionBtn,
+                      { backgroundColor: theme.surface, borderColor: theme.border },
+                    ]}
+                  >
+                    <Ionicons name="refresh-outline" size={14} color={theme.text} />
+                    <Text style={[styles.archiveActionText, { color: theme.text }]}>
+                      Could not load more — Retry page load
+                    </Text>
+                  </Pressable>
+                ) : loadingMoreArchive ? (
+                  <View style={styles.archiveLoadingRow}>
+                    <ActivityIndicator size="small" color={theme.textMuted} />
+                    <Text style={[styles.archiveHintText, { color: theme.textSubtle }]}>
+                      Loading more wallpapers...
+                    </Text>
+                  </View>
+                ) : (
+                  <Pressable
+                    onPress={() => void loadMoreArchivePage()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Load more wallpapers"
+                    style={[
+                      styles.archiveActionBtn,
+                      { backgroundColor: theme.surface, borderColor: theme.border },
+                    ]}
+                  >
+                    <Text style={[styles.archiveActionText, { color: theme.text }]}>
+                      Load more from archive
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
             ) : undefined
           }
           refreshControl={
@@ -1076,33 +1382,52 @@ function FreeWallsMobile() {
                 {wallpapers.length === 0
                   ? 'Pull down or tap Refresh to load the latest wallpapers.'
                   : isFavoritesEmpty
-                    ? 'Tap the heart on any wallpaper in Explore to save it here.'
-                    : 'Try clearing your search or adjusting your filters.'}
+                    ? user
+                      ? 'Tap the heart on any wallpaper in Explore to sync it across devices.'
+                      : 'Tap the heart on any wallpaper to save it on this device, or sign in to sync across devices.'
+                    : archivePagination.hasMore && filters.tab === 'explore'
+                      ? `Loaded ${wallpapers.length} wallpapers so far. Load more from the archive or reset your filters.`
+                      : 'Try clearing your search or adjusting your filters.'}
               </Text>
-              <Pressable
-                onPress={() => {
-                  hapticLight();
-                  if (wallpapers.length === 0) {
-                    void loadWallpapers('pull');
-                  } else if (isFavoritesEmpty) {
-                    handleSelectTab('explore');
-                  } else {
-                    setFilters((prev) => ({
-                      ...DEFAULT_FILTERS,
-                      tab: prev.tab,
-                    }));
-                  }
-                }}
-                style={[styles.emptyAction, { backgroundColor: theme.accentBg }]}
-              >
-                <Text style={[styles.emptyActionText, { color: theme.accentText }]}>
-                  {wallpapers.length === 0
-                    ? 'Refresh'
-                    : isFavoritesEmpty
-                      ? 'Browse wallpapers'
-                      : 'Reset Filters'}
-                </Text>
-              </Pressable>
+              <View style={styles.emptyActionsRow}>
+                {archivePagination.hasMore && filters.tab === 'explore' && hasActiveFilters && (
+                  <Pressable
+                    onPress={() => {
+                      hapticLight();
+                      void loadMoreArchivePage();
+                    }}
+                    style={[styles.emptyAction, { backgroundColor: theme.surfaceElevated }]}
+                  >
+                    <Text style={[styles.emptyActionText, { color: theme.text }]}>
+                      Load more from archive
+                    </Text>
+                  </Pressable>
+                )}
+                <Pressable
+                  onPress={() => {
+                    hapticLight();
+                    if (wallpapers.length === 0) {
+                      void loadWallpapers('pull');
+                    } else if (isFavoritesEmpty) {
+                      handleSelectTab('explore');
+                    } else {
+                      setFilters((prev) => ({
+                        ...DEFAULT_FILTERS,
+                        tab: prev.tab,
+                      }));
+                    }
+                  }}
+                  style={[styles.emptyAction, { backgroundColor: theme.accentBg }]}
+                >
+                  <Text style={[styles.emptyActionText, { color: theme.accentText }]}>
+                    {wallpapers.length === 0
+                      ? 'Refresh'
+                      : isFavoritesEmpty
+                        ? 'Browse wallpapers'
+                        : 'Reset Filters'}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
           }
           renderItem={({ item: block }) => (
@@ -1235,13 +1560,20 @@ function FreeWallsMobile() {
             return next;
           });
           setOwnWallpapers((prev) => [created, ...prev.filter((w) => w.id !== created.id)]);
+        }}
+        onBatchUploadComplete={(publishedItems) => {
           setFilters(DEFAULT_FILTERS);
           setNavHidden(false);
           galleryListRef.current?.scrollToOffset({ offset: 0, animated: false });
-          Alert.alert('Photo published', created.title, [
-            { text: 'Done', style: 'cancel' },
-            { text: 'View photo', onPress: () => setSelectedWallpaperId(created.id) },
-          ]);
+          const summary = formatPublishedAlertContent(publishedItems);
+          if (summary.viewWallpaperId) {
+            Alert.alert(summary.title, summary.message, [
+              { text: 'Done', style: 'cancel' },
+              { text: 'View photo', onPress: () => setSelectedWallpaperId(summary.viewWallpaperId) },
+            ]);
+          } else {
+            Alert.alert(summary.title, summary.message, [{ text: 'Done' }]);
+          }
         }}
         onOwnUploadsChanged={() => {
           void loadOwnWallpapers();
@@ -1369,13 +1701,47 @@ const styles = StyleSheet.create({
   },
   emptyTitle: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
   emptySub: { fontSize: 13, textAlign: 'center', lineHeight: 19 },
-  emptyAction: {
+  emptyActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 10,
     marginTop: 10,
+  },
+  emptyAction: {
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 10,
   },
   emptyActionText: { fontSize: 13, fontWeight: '600' },
+  archiveFooter: {
+    paddingTop: 16,
+    paddingBottom: 8,
+    alignItems: 'center',
+  },
+  archiveLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+  },
+  archiveHintText: {
+    fontSize: 12.5,
+    fontWeight: '500',
+  },
+  archiveActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  archiveActionText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
   toast: {
     position: 'absolute',
     left: 20,

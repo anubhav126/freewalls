@@ -153,7 +153,7 @@ Server endpoints (`/api/blob-upload`, `/api/process-upload`, `/api/blob-delete`)
 
 ## 5. Two-Step Privacy-First Upload & Media Pipeline
 
-Both web ([src/components/UploadModal.tsx](./src/components/UploadModal.tsx)) and mobile ([mobile/src/components/UploadModal.tsx](./mobile/src/components/UploadModal.tsx)) use the same two-step lifecycle so no raw, uncleaned photo can ever appear in the public feed.
+Both web ([src/components/UploadModal.tsx](./src/components/UploadModal.tsx) + [BatchUploadQueue.tsx](./src/components/BatchUploadQueue.tsx)) and mobile ([mobile/src/components/UploadModal.tsx](./mobile/src/components/UploadModal.tsx) + [mobile/src/components/BatchUploadQueue.tsx](./mobile/src/components/BatchUploadQueue.tsx)) support **batch uploads of up to 5 wallpapers per session** (`MAX_BATCH_UPLOADS = 5`, capped at `1` during retry). Each draft tracks isolated EXIF/AI analysis, validation, and stage (`idle` → `uploading` → `processing` → `published` | `failed`), publishing sequentially through the same two-step lifecycle while preserving already-published items for partial-failure retry so no raw, uncleaned photo can ever appear in the public feed.
 
 ```mermaid
 sequenceDiagram

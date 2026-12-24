@@ -30,6 +30,7 @@ Central index for all architecture guides, audits, engineering rules, handoffs, 
 | [`docs/vibe-coded-audit.md`](./vibe-coded-audit.md) | Component-by-component audit marking Red (Heavy), Yellow (Moderate), and Green (Clean) components feeding Phase 3 |
 | [`docs/ui-experience-audit.md`](./ui-experience-audit.md) | Prioritized web and Expo UI improvements, observed route behavior, and acceptance checks |
 | [`docs/ui-agent-tasks.md`](./ui-agent-tasks.md) | Agent-ready UI task briefs with phase dependencies, file ownership, and acceptance checks |
+| [`docs/architecture-interview-guide.md`](./architecture-interview-guide.md) | Newcomer-first architectural map, subsystem deep-dive (incl. 5-photo batch uploads), resume bullets, and system design interview talking points |
 | [`architecture.md`](../architecture.md) | Technical system architecture reference covering schemas, Expo Go OAuth relay, 3-tier media pipeline (`thumbnailUrl` / `previewUrl` / `imageUrl`), SSR, and mobile internals |
 | [`security_spec.md`](../security_spec.md) | Cloud Firestore security invariants and the "Dirty Dozen" disallowed payloads |
 

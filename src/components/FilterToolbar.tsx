@@ -21,6 +21,8 @@ import type {
 } from '../types/wallpaper';
 import { formatFileSize } from '../utils/wallpaperFilters';
 import { isEditableElement, useAccessibleDialog } from '../utils/modalFocus';
+import { formatArchiveResultsCount } from '../utils/archivePagination';
+import type { GuestFavoritesSyncStatus } from '../utils/guestFavoritesSync';
 import { ColorToneFilter } from './ColorToneFilter';
 
 interface FilterToolbarProps {
@@ -28,12 +30,20 @@ interface FilterToolbarProps {
   popularTags: { tag: string; count: number }[];
   resultCount: number;
   favoritesCount: number;
+  hasMoreArchive?: boolean;
+  loadedArchiveCount?: number;
+  favoritesSyncStatus?: GuestFavoritesSyncStatus;
+  pendingGuestFavoritesCount?: number;
+  favoritesSyncMessage?: string | null;
   myUploads?: WallpaperItem[];
   isSignedIn: boolean;
   defaultSheetOpen?: boolean;
   onChangeFilters: (patch: Partial<WallpaperFilterState>) => void;
   onClearFilters: () => void;
   onOpenUpload?: () => void;
+  onSignIn?: () => void;
+  onRetryFavoritesSync?: () => void;
+  onClearGuestFavorites?: () => void;
 }
 
 export interface RadioOption<T extends string> {
@@ -253,12 +263,20 @@ export function FilterToolbar({
   popularTags,
   resultCount,
   favoritesCount,
+  hasMoreArchive = false,
+  loadedArchiveCount,
+  favoritesSyncStatus,
+  pendingGuestFavoritesCount = 0,
+  favoritesSyncMessage = null,
   myUploads = [],
   isSignedIn,
   defaultSheetOpen = false,
   onChangeFilters,
   onClearFilters,
   onOpenUpload,
+  onSignIn,
+  onRetryFavoritesSync,
+  onClearGuestFavorites,
 }: FilterToolbarProps) {
   const [sheetOpen, setSheetOpen] = useState(defaultSheetOpen);
   const groupIdPrefix = useId();
@@ -360,7 +378,7 @@ export function FilterToolbar({
   }, [creatorStats, myUploads.length]);
 
   const showFilterControls =
-    filters.tab !== 'favorites' || favoritesCount >= 10;
+    filters.tab !== 'favorites' || favoritesCount > 0;
 
   useEffect(() => {
     if (!showFilterControls) {
@@ -468,15 +486,84 @@ export function FilterToolbar({
         ))}
       </div>
 
-      {/* Section Title for Favorites / My Uploads */}
+      {/* Section Title & Sync Policy for Favorites */}
       {filters.tab === 'favorites' && (
-        <div className="flex items-baseline justify-between pt-1">
-          <h2 className="font-display text-2xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
-            Favorites
-          </h2>
-          <span className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-            {favoritesCount} {favoritesCount === 1 ? 'wallpaper' : 'wallpapers'}
-          </span>
+        <div className="space-y-2.5 pt-1">
+          <div className="flex items-baseline justify-between">
+            <h2 className="font-display text-2xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
+              Favorites
+            </h2>
+            <span className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+              {favoritesCount} {favoritesCount === 1 ? 'wallpaper' : 'wallpapers'}
+            </span>
+          </div>
+
+          <div
+            data-testid="favorites-sync-banner"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] px-3.5 py-2.5 text-xs"
+          >
+            <div className="space-y-0.5 text-zinc-600 dark:text-zinc-400">
+              {!isSignedIn ? (
+                <>
+                  <p className="font-medium text-zinc-900 dark:text-zinc-100">
+                    Saved on this device
+                  </p>
+                  <p>
+                    Sign in with Google anytime to merge and sync your local favorites across devices.
+                  </p>
+                </>
+              ) : favoritesSyncStatus === 'syncing' || favoritesSyncStatus === 'loading' ? (
+                <p role="status" className="font-medium text-zinc-800 dark:text-zinc-200">
+                  Syncing favorites with your account…
+                </p>
+              ) : (favoritesSyncStatus === 'offline' || favoritesSyncStatus === 'partial-error') &&
+                pendingGuestFavoritesCount > 0 ? (
+                <>
+                  <p role="status" className="font-medium text-amber-700 dark:text-amber-300">
+                    {favoritesSyncMessage ||
+                      `${pendingGuestFavoritesCount} local favorites saved on this device waiting to sync.`}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="font-medium text-zinc-900 dark:text-zinc-100">
+                    Synced to your account
+                  </p>
+                  {favoritesSyncMessage && <p role="status">{favoritesSyncMessage}</p>}
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {!isSignedIn && onSignIn && (
+                <button
+                  type="button"
+                  onClick={onSignIn}
+                  className="min-h-9 px-3 py-1.5 rounded-lg bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 font-medium hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
+                >
+                  Sign in to sync
+                </button>
+              )}
+              {!isSignedIn && favoritesCount > 0 && onClearGuestFavorites && (
+                <button
+                  type="button"
+                  onClick={onClearGuestFavorites}
+                  className="min-h-9 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
+                >
+                  Clear local
+                </button>
+              )}
+              {isSignedIn && pendingGuestFavoritesCount > 0 && onRetryFavoritesSync && (
+                <button
+                  type="button"
+                  onClick={onRetryFavoritesSync}
+                  className="min-h-9 px-3 py-1.5 rounded-lg bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 font-medium hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
+                >
+                  Retry sync
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -725,7 +812,14 @@ export function FilterToolbar({
 
             <div className="flex items-center justify-between sm:justify-end gap-3 text-xs text-zinc-500 dark:text-zinc-400 shrink-0">
               <span className="font-mono tabular-nums" data-testid="results-count">
-                {resultCount} {resultCount === 1 ? 'wallpaper' : 'wallpapers'}
+                {filters.tab === 'explore' && hasMoreArchive
+                  ? formatArchiveResultsCount({
+                      resultCount,
+                      loadedArchiveCount: loadedArchiveCount ?? resultCount,
+                      hasMoreArchive,
+                      isFiltered: hasActiveFilters,
+                    })
+                  : `${resultCount} ${resultCount === 1 ? 'wallpaper' : 'wallpapers'}`}
               </span>
               {showSummaryResetAll && (
                 <button

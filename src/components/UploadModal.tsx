@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
+  Check,
   Loader2,
   LogIn,
   Plus,
@@ -16,7 +17,18 @@ import type {
   WallpaperItem,
 } from '../types/wallpaper';
 import { SUGGESTED_TAGS } from '../data/suggestions';
+import { BatchUploadQueue } from './BatchUploadQueue';
 import { CameraDetailsFields } from './CameraDetailsFields';
+import {
+  MAX_BATCH_UPLOADS,
+  computeBatchSummary,
+  formatDiscardPrompt,
+  nextActiveIndexAfterRemove,
+  planBatchAddition,
+  shouldAutoCloseAfterBatch,
+  validateBatchFile,
+  type UploadItemStage,
+} from '../utils/batchUpload';
 import {
   buildCaptureSettingsSummary,
   parseExifFromFile,
@@ -57,17 +69,97 @@ import {
 import { useAccessibleDialog } from '../utils/modalFocus';
 import { prepareUploadPreview } from '../utils/uploadPreview';
 
-type UploadStage = 'idle' | 'uploading' | 'processing' | 'failed';
+interface UploadDraftItem {
+  id: string;
+  file: File;
+  previewUrl: string | null;
+  dimensions: { width: number; height: number };
+  title: string;
+  deviceType: DeviceType;
+  deviceModel: string;
+  shutterSpeed: string;
+  iso: string;
+  aperture: string;
+  focalLength: string;
+  tags: string[];
+  tagDraft: string;
+  analyzingImage: boolean;
+  analysisReady: boolean;
+  analysisSource: WebImageAnalysisSource | null;
+  titleEditedManually: boolean;
+  errors: UploadValidationErrors;
+  submitError: string | null;
+  stage: UploadItemStage;
+  progress: number;
+  publishedWallpaper: WallpaperItem | null;
+}
+
+interface ItemMetaRefs {
+  titleEdited: boolean;
+  tagsEdited: boolean;
+  jobId: number;
+  abort: AbortController | null;
+  analysisPromise: Promise<WebImageAnalysisResult> | null;
+  publication: { id: string; uid: string; firstAttempt: string; created: boolean } | null;
+  processedMedia: Awaited<ReturnType<typeof uploadWallpaperImage>> | null;
+  parsedExif: ParsedExifMetadata | null;
+  visualStats: CanvasVisualStats | null;
+  lastAnalyzedUid: string | null;
+  analysisSource: WebImageAnalysisSource | null;
+  objectUrl: string | null;
+}
+
+function createEmptyExif(): ParsedExifMetadata {
+  return {
+    make: null,
+    model: null,
+    deviceModel: null,
+    deviceType: null,
+    shutterSpeed: null,
+    iso: null,
+    aperture: null,
+    focalLength: null,
+    lensModel: null,
+    foundAny: false,
+  };
+}
+
+function createDraftId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `draft-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function createItemMeta(): ItemMetaRefs {
+  return {
+    titleEdited: false,
+    tagsEdited: false,
+    jobId: 0,
+    abort: null,
+    analysisPromise: null,
+    publication: null,
+    processedMedia: null,
+    parsedExif: null,
+    visualStats: null,
+    lastAnalyzedUid: null,
+    analysisSource: null,
+    objectUrl: null,
+  };
+}
 
 interface UploadModalProps {
   open: boolean;
   restoreFocusRef?: React.RefObject<HTMLElement | null>;
   user: User | null;
   authLoading: boolean;
+  authError?: string | null;
+  authOfferNewTab?: boolean;
   onClose: () => void;
   onSignIn: () => Promise<void>;
   retryWallpaper?: WallpaperItem | null;
   onUploadSuccess: (wallpaper: WallpaperItem) => void;
+  onBatchUploadComplete?: (wallpapers: WallpaperItem[]) => void;
   onOwnUploadsChanged?: () => void;
 }
 
@@ -76,109 +168,107 @@ export function UploadModal({
   restoreFocusRef,
   user,
   authLoading,
+  authError = null,
+  authOfferNewTab = false,
   onClose,
   onSignIn,
   retryWallpaper,
   onUploadSuccess,
+  onBatchUploadComplete,
   onOwnUploadsChanged,
 }: UploadModalProps) {
+  const maxUploads = retryWallpaper ? 1 : MAX_BATCH_UPLOADS;
+
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const keepEditingBtnRef = useRef<HTMLButtonElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const addFileInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [dimensions, setDimensions] = useState<{ width: number; height: number }>({
-    width: 0,
-    height: 0,
-  });
-
-  const [title, setTitle] = useState('');
-  const [deviceType, setDeviceType] = useState<DeviceType>('camera');
-  const [deviceModel, setDeviceModel] = useState('');
-  const [shutterSpeed, setShutterSpeed] = useState('');
-  const [iso, setIso] = useState('');
-  const [aperture, setAperture] = useState('');
-  const [focalLength, setFocalLength] = useState('');
-  const [tags, setTags] = useState<string[]>([]);
-  const [tagDraft, setTagDraft] = useState('');
+  const [items, setItems] = useState<UploadDraftItem[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [batchNotice, setBatchNotice] = useState<string | null>(null);
+  const [batchSubmitError, setBatchSubmitError] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
 
   const [cameraExpanded, setCameraExpanded] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
-  const [analyzingImage, setAnalyzingImage] = useState(false);
-  const [analysisReady, setAnalysisReady] = useState(false);
-  const [analysisSource, setAnalysisSource] = useState<WebImageAnalysisSource | null>(null);
-  const [titleEditedManually, setTitleEditedManually] = useState(false);
 
-  const [errors, setErrors] = useState<UploadValidationErrors>({});
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [uploadStage, setUploadStage] = useState<UploadStage>('idle');
-  const [uploadProgress, setUploadProgress] = useState<number>(0);
-
-  const titleEditedRef = useRef(false);
-  const tagsEditedRef = useRef(false);
-  const analysisJobRef = useRef(0);
-  const analysisAbortRef = useRef<AbortController | null>(null);
-  const analysisPromiseRef = useRef<Promise<WebImageAnalysisResult> | null>(null);
+  const itemsRef = useRef<UploadDraftItem[]>([]);
+  itemsRef.current = items;
+  const metaMapRef = useRef<Map<string, ItemMetaRefs>>(new Map());
   const submittingRef = useRef(false);
-  const publicationRef = useRef<{ id: string; uid: string; firstAttempt: string; created: boolean } | null>(null);
-  const processedMediaRef = useRef<Awaited<ReturnType<typeof uploadWallpaperImage>> | null>(null);
-  const parsedExifRef = useRef<ParsedExifMetadata | null>(null);
-  const visualStatsRef = useRef<CanvasVisualStats | null>(null);
-  const lastAnalyzedUidRef = useRef<string | null>(null);
-  const analysisSourceRef = useRef<WebImageAnalysisSource | null>(null);
   const userRef = useRef<User | null>(user);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
     userRef.current = user;
   }, [user]);
 
-  const isBusy = uploadStage === 'uploading' || uploadStage === 'processing';
+  useEffect(() => {
+    mountedRef.current = true;
+    const metaMap = metaMapRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const meta of metaMap.values()) {
+        meta.abort?.abort();
+        meta.jobId += 1;
+        if (meta.objectUrl) {
+          URL.revokeObjectURL(meta.objectUrl);
+          meta.objectUrl = null;
+        }
+      }
+      metaMap.clear();
+    };
+  }, []);
 
-  const resetForm = () => {
-    analysisAbortRef.current?.abort();
-    analysisAbortRef.current = null;
-    analysisJobRef.current += 1;
-    analysisPromiseRef.current = null;
-    titleEditedRef.current = false;
-    tagsEditedRef.current = false;
+  const activeItem = useMemo(
+    () => items.find((item) => item.id === activeId) ?? items[0] ?? null,
+    [items, activeId],
+  );
+
+  const batchSummary = useMemo(() => computeBatchSummary(items), [items]);
+  const isBusy = batchSummary.isBusy;
+
+  const updateItem = useCallback(
+    (id: string, updater: (prev: UploadDraftItem) => UploadDraftItem) => {
+      setItems((prev) => prev.map((item) => (item.id === id ? updater(item) : item)));
+    },
+    [],
+  );
+
+  const disposeItemMeta = useCallback((id: string) => {
+    const meta = metaMapRef.current.get(id);
+    if (!meta) return;
+    meta.abort?.abort();
+    meta.jobId += 1;
+    if (meta.objectUrl) {
+      URL.revokeObjectURL(meta.objectUrl);
+      meta.objectUrl = null;
+    }
+    metaMapRef.current.delete(id);
+  }, []);
+
+  const resetForm = useCallback(() => {
+    for (const id of [...metaMapRef.current.keys()]) {
+      disposeItemMeta(id);
+    }
     submittingRef.current = false;
-    publicationRef.current = null;
-    processedMediaRef.current = null;
-    parsedExifRef.current = null;
-    visualStatsRef.current = null;
-    lastAnalyzedUidRef.current = null;
-    analysisSourceRef.current = null;
-    setSelectedFile(null);
-    setPreviewUrl(null);
-    setDimensions({ width: 0, height: 0 });
-    setTitle('');
-    setDeviceType('camera');
-    setDeviceModel('');
-    setShutterSpeed('');
-    setIso('');
-    setAperture('');
-    setFocalLength('');
-    setTags([]);
-    setTagDraft('');
+    setItems([]);
+    setActiveId(null);
+    setBatchNotice(null);
+    setBatchSubmitError(null);
     setCameraExpanded(false);
     setDiscardConfirmOpen(false);
-    setAnalyzingImage(false);
-    setAnalysisReady(false);
-    setAnalysisSource(null);
-    setTitleEditedManually(false);
-    setErrors({});
-    setSubmitError(null);
-    setUploadStage('idle');
-    setUploadProgress(0);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-  };
+    setIsDragOver(false);
+    if (addFileInputRef.current) addFileInputRef.current.value = '';
+    if (replaceFileInputRef.current) replaceFileInputRef.current.value = '';
+  }, [disposeItemMeta]);
 
   const handleAttemptClose = () => {
     if (isBusy || submittingRef.current) return;
-    if (!selectedFile) {
+    if (items.length === 0 || batchSummary.allPublished) {
       resetForm();
       onClose();
       return;
@@ -195,494 +285,654 @@ export function UploadModal({
   });
 
   useLayoutEffect(() => {
-    if (!open || !selectedFile) return;
+    if (!open || items.length === 0) return;
     if (discardConfirmOpen) {
       keepEditingBtnRef.current?.focus({ preventScroll: true });
     } else if (!dialogRef.current?.contains(document.activeElement)) {
-      // Choosing a photo removes the original button. Do not steal focus during re-selection.
       titleInputRef.current?.focus();
     }
-  }, [open, discardConfirmOpen, selectedFile]);
+  }, [open, discardConfirmOpen, items.length]);
 
-  useEffect(() => {
-    return () => {
-      analysisAbortRef.current?.abort();
-      analysisJobRef.current += 1;
-    };
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-    };
-  }, [previewUrl]);
-
-  const startImageAnalysis = useCallback(({
-    file,
-    objectUrl,
-    width,
-    height,
-    parsedExif,
-    currentUser,
-    forceOverwrite,
-  }: {
-    file: File;
-    objectUrl: string;
-    width: number;
-    height: number;
-    parsedExif: ParsedExifMetadata;
-    currentUser: User | null;
-    forceOverwrite: boolean;
-  }) => {
-    analysisAbortRef.current?.abort();
-    const controller = new AbortController();
-    analysisAbortRef.current = controller;
-
-    analysisJobRef.current += 1;
-    const jobId = analysisJobRef.current;
-    lastAnalyzedUidRef.current = currentUser?.uid ?? null;
-
-    if (forceOverwrite) {
-      titleEditedRef.current = false;
-      tagsEditedRef.current = false;
-      setTitleEditedManually(false);
-    }
-
-    setAnalyzingImage(true);
-    const task = analyzeWebWallpaperImage({
+  const startItemAnalysis = useCallback(
+    ({
+      id,
       file,
-      previewUrl: objectUrl,
-      width: width || 1920,
-      height: height || 1080,
+      objectUrl,
+      width,
+      height,
       parsedExif,
-      user: currentUser,
-      signal: controller.signal,
-    });
-    analysisPromiseRef.current = task;
+      currentUser,
+      forceOverwrite,
+    }: {
+      id: string;
+      file: File;
+      objectUrl: string;
+      width: number;
+      height: number;
+      parsedExif: ParsedExifMetadata;
+      currentUser: User | null;
+      forceOverwrite: boolean;
+    }) => {
+      const meta = metaMapRef.current.get(id);
+      if (!meta) return;
 
-    task
-      .then((analysis) => {
-        if (analysisJobRef.current !== jobId || controller.signal.aborted) return;
-        visualStatsRef.current = analysis.visualStats ?? visualStatsRef.current;
-        analysisSourceRef.current = analysis.source;
-        setAnalysisSource(analysis.source);
-        if (forceOverwrite || !titleEditedRef.current) {
-          setTitle(analysis.title);
-          setErrors((prev) => ({ ...prev, title: undefined }));
-        }
-        if (forceOverwrite || !tagsEditedRef.current) {
-          setTags(analysis.tags);
-          setErrors((prev) => ({ ...prev, tags: undefined }));
-        }
-      })
-      .catch(() => {
-        // analyzeWebWallpaperImage falls back internally; ignore aborted runs.
-      })
-      .finally(() => {
-        if (analysisJobRef.current === jobId) {
-          setAnalyzingImage(false);
-          analysisPromiseRef.current = null;
-        }
+      meta.abort?.abort();
+      const controller = new AbortController();
+      meta.abort = controller;
+      meta.jobId += 1;
+      const jobId = meta.jobId;
+      meta.lastAnalyzedUid = currentUser?.uid ?? null;
+
+      if (forceOverwrite) {
+        meta.titleEdited = false;
+        meta.tagsEdited = false;
+      }
+
+      updateItem(id, (prev) => ({
+        ...prev,
+        analyzingImage: true,
+        ...(forceOverwrite ? { titleEditedManually: false } : {}),
+      }));
+
+      const task = analyzeWebWallpaperImage({
+        file,
+        previewUrl: objectUrl,
+        width: width || 1920,
+        height: height || 1080,
+        parsedExif,
+        user: currentUser,
+        signal: controller.signal,
       });
-  }, []);
+      meta.analysisPromise = task;
 
+      task
+        .then((analysis) => {
+          const currentMeta = metaMapRef.current.get(id);
+          if (!mountedRef.current || !currentMeta || currentMeta.jobId !== jobId || controller.signal.aborted) {
+            return;
+          }
+          currentMeta.visualStats = analysis.visualStats ?? currentMeta.visualStats;
+          currentMeta.analysisSource = analysis.source;
+          updateItem(id, (prev) => ({
+            ...prev,
+            analysisSource: analysis.source,
+            ...((forceOverwrite || !currentMeta.titleEdited)
+              ? { title: analysis.title, errors: { ...prev.errors, title: undefined } }
+              : {}),
+            ...((forceOverwrite || !currentMeta.tagsEdited)
+              ? { tags: analysis.tags, errors: { ...prev.errors, tags: undefined } }
+              : {}),
+          }));
+        })
+        .catch(() => {
+          // analyzeWebWallpaperImage falls back internally; ignore aborted runs.
+        })
+        .finally(() => {
+          const currentMeta = metaMapRef.current.get(id);
+          if (mountedRef.current && currentMeta && currentMeta.jobId === jobId) {
+            currentMeta.analysisPromise = null;
+            updateItem(id, (prev) => ({ ...prev, analyzingImage: false }));
+          }
+        });
+    },
+    [updateItem],
+  );
+
+  // When a user signs in after selecting photos, re-run analysis for photos not yet analyzed under that account.
   useEffect(() => {
-    if (!open || !user) {
-      if (!user) {
-        lastAnalyzedUidRef.current = null;
+    if (!open || isBusy) return;
+    if (!user) {
+      for (const meta of metaMapRef.current.values()) {
+        meta.lastAnalyzedUid = null;
       }
       return;
     }
-    if (!selectedFile || !previewUrl || !analysisReady || isBusy) {
-      return;
-    }
-    if (
-      lastAnalyzedUidRef.current === user.uid ||
-      analysisSourceRef.current === 'ai-vision'
-    ) {
-      return;
-    }
 
-    const exifForAnalysis: ParsedExifMetadata = parsedExifRef.current ?? {
-      make: null,
-      model: null,
-      deviceModel: null,
-      deviceType: null,
-      shutterSpeed: null,
-      iso: null,
-      aperture: null,
-      focalLength: null,
-      lensModel: null,
-      foundAny: false,
-    };
+    for (const item of items) {
+      if (!item.previewUrl || !item.analysisReady || item.stage === 'published') continue;
+      const meta = metaMapRef.current.get(item.id);
+      if (!meta || meta.lastAnalyzedUid === user.uid || meta.analysisSource === 'ai-vision') continue;
+      startItemAnalysis({
+        id: item.id,
+        file: item.file,
+        objectUrl: item.previewUrl,
+        width: item.dimensions.width,
+        height: item.dimensions.height,
+        parsedExif: meta.parsedExif ?? createEmptyExif(),
+        currentUser: user,
+        forceOverwrite: false,
+      });
+    }
+  }, [open, user, items, isBusy, startItemAnalysis]);
 
-    startImageAnalysis({
-      file: selectedFile,
-      objectUrl: previewUrl,
-      width: dimensions.width,
-      height: dimensions.height,
-      parsedExif: exifForAnalysis,
-      currentUser: user,
-      forceOverwrite: false,
-    });
-  }, [
-    open,
-    user,
-    selectedFile,
-    previewUrl,
-    analysisReady,
-    isBusy,
-    dimensions.width,
-    dimensions.height,
-    startImageAnalysis,
-  ]);
+  const hydrateItemFile = useCallback(
+    async (id: string, file: File, keepRetryMetadata: boolean) => {
+      const meta = metaMapRef.current.get(id);
+      if (!meta) return;
+
+      meta.abort?.abort();
+      meta.abort = null;
+      meta.jobId += 1;
+      const jobId = meta.jobId;
+      meta.analysisPromise = null;
+      meta.titleEdited = keepRetryMetadata;
+      meta.tagsEdited = keepRetryMetadata;
+      meta.publication = null;
+      meta.processedMedia = null;
+      meta.parsedExif = null;
+      meta.visualStats = null;
+      meta.lastAnalyzedUid = null;
+      meta.analysisSource = null;
+
+      if (meta.objectUrl) {
+        URL.revokeObjectURL(meta.objectUrl);
+        meta.objectUrl = null;
+      }
+
+      const fileError = validateBatchFile(file);
+      if (fileError) {
+        updateItem(id, (prev) => ({
+          ...prev,
+          file,
+          previewUrl: null,
+          dimensions: { width: 0, height: 0 },
+          analyzingImage: false,
+          analysisReady: false,
+          analysisSource: null,
+          errors: { ...prev.errors, file: fileError },
+          stage: 'idle',
+          progress: 0,
+          submitError: null,
+        }));
+        return;
+      }
+
+      let dims: Awaited<ReturnType<typeof prepareUploadPreview>>;
+      try {
+        dims = await prepareUploadPreview(file);
+      } catch {
+        const currentMeta = metaMapRef.current.get(id);
+        if (!mountedRef.current || !currentMeta || currentMeta.jobId !== jobId) return;
+        updateItem(id, (prev) => ({
+          ...prev,
+          analyzingImage: false,
+          analysisReady: false,
+          errors: {
+            ...prev.errors,
+            file:
+              !file.size || file.size > WALLPAPER_CONSTRAINTS.maxFileSizeBytes
+                ? 'Choose a non-empty photo up to 25 MB.'
+                : 'Could not preview this photo. Try again or choose a valid JPEG, HEIC, PNG, or WebP photo.',
+          },
+        }));
+        return;
+      }
+
+      const currentMeta = metaMapRef.current.get(id);
+      if (!mountedRef.current || !currentMeta || currentMeta.jobId !== jobId) {
+        URL.revokeObjectURL(dims.url);
+        return;
+      }
+      currentMeta.objectUrl = dims.url;
+      updateItem(id, (prev) => ({
+        ...prev,
+        previewUrl: dims.url,
+        dimensions: { width: dims.width, height: dims.height },
+      }));
+
+      let parsedExif = createEmptyExif();
+      try {
+        parsedExif = await parseExifFromFile(file);
+      } catch {
+        // Proceed with empty EXIF metadata if file has unreadable EXIF headers.
+      }
+      const afterExifMeta = metaMapRef.current.get(id);
+      if (!mountedRef.current || !afterExifMeta || afterExifMeta.jobId !== jobId) return;
+      afterExifMeta.parsedExif = parsedExif;
+
+      updateItem(id, (prev) => ({
+        ...prev,
+        analysisReady: true,
+        ...(parsedExif.foundAny
+          ? {
+              deviceType: parsedExif.deviceType ?? prev.deviceType,
+              deviceModel: parsedExif.deviceModel ?? prev.deviceModel,
+              shutterSpeed: parsedExif.shutterSpeed ?? prev.shutterSpeed,
+              iso: parsedExif.iso ?? prev.iso,
+              aperture: parsedExif.aperture ?? prev.aperture,
+              focalLength: parsedExif.focalLength ?? prev.focalLength,
+            }
+          : {}),
+      }));
+
+      startItemAnalysis({
+        id,
+        file,
+        objectUrl: dims.url,
+        width: dims.width,
+        height: dims.height,
+        parsedExif,
+        currentUser: userRef.current,
+        forceOverwrite: false,
+      });
+    },
+    [startItemAnalysis, updateItem],
+  );
+
+  const handleAddFiles = useCallback(
+    (incomingList: FileList | File[] | null) => {
+      if (!incomingList || isBusy) return;
+      const incoming = Array.from(incomingList);
+      if (incoming.length === 0) return;
+
+      const currentItems = itemsRef.current;
+      const plan = planBatchAddition({
+        currentCount: currentItems.length,
+        incomingCount: incoming.length,
+        max: maxUploads,
+      });
+      setBatchNotice(plan.notice);
+      setBatchSubmitError(null);
+      setDiscardConfirmOpen(false);
+
+      if (plan.acceptedCount === 0) return;
+
+      const toAdd = incoming.slice(0, plan.acceptedCount);
+      const newDrafts: UploadDraftItem[] = toAdd.map((file) => {
+        const id = createDraftId();
+        metaMapRef.current.set(id, createItemMeta());
+        return {
+          id,
+          file,
+          previewUrl: null,
+          dimensions: { width: 0, height: 0 },
+          title: retryWallpaper?.title ?? '',
+          deviceType: 'camera',
+          deviceModel: '',
+          shutterSpeed: '',
+          iso: '',
+          aperture: '',
+          focalLength: '',
+          tags: retryWallpaper?.tags ?? [],
+          tagDraft: '',
+          analyzingImage: false,
+          analysisReady: false,
+          analysisSource: null,
+          titleEditedManually: false,
+          errors: {},
+          submitError: null,
+          stage: 'idle',
+          progress: 0,
+          publishedWallpaper: null,
+        };
+      });
+
+      setItems((prev) => [...prev, ...newDrafts]);
+      if (currentItems.length === 0 && newDrafts.length > 0) {
+        setActiveId(newDrafts[0].id);
+      } else if (newDrafts.length > 0) {
+        setActiveId(newDrafts[newDrafts.length - 1].id);
+      }
+
+      for (const draft of newDrafts) {
+        void hydrateItemFile(draft.id, draft.file, Boolean(retryWallpaper));
+      }
+    },
+    [hydrateItemFile, isBusy, maxUploads, retryWallpaper],
+  );
+
+  const handleReplaceActiveFile = useCallback(
+    (file: File | null) => {
+      if (!file || !activeItem || isBusy || activeItem.stage === 'published') return;
+      const id = activeItem.id;
+      setBatchSubmitError(null);
+      updateItem(id, (prev) => ({
+        ...prev,
+        file,
+        previewUrl: null,
+        dimensions: { width: 0, height: 0 },
+        title: retryWallpaper?.title ?? '',
+        tags: retryWallpaper?.tags ?? [],
+        tagDraft: '',
+        deviceType: 'camera',
+        deviceModel: '',
+        shutterSpeed: '',
+        iso: '',
+        aperture: '',
+        focalLength: '',
+        analyzingImage: false,
+        analysisReady: false,
+        analysisSource: null,
+        titleEditedManually: false,
+        errors: {},
+        submitError: null,
+        stage: 'idle',
+        progress: 0,
+      }));
+      void hydrateItemFile(id, file, Boolean(retryWallpaper));
+    },
+    [activeItem, hydrateItemFile, isBusy, retryWallpaper, updateItem],
+  );
+
+  const handleRemoveItem = useCallback(
+    (id: string) => {
+      if (isBusy) return;
+      const current = itemsRef.current;
+      const removedIndex = current.findIndex((item) => item.id === id);
+      if (removedIndex < 0 || current[removedIndex].stage === 'published') return;
+
+      const currentIndex = Math.max(
+        0,
+        current.findIndex((item) => item.id === activeId),
+      );
+      const nextIndex = nextActiveIndexAfterRemove(currentIndex, removedIndex, current.length);
+      const nextItems = current.filter((item) => item.id !== id);
+
+      disposeItemMeta(id);
+      setItems(nextItems);
+      setActiveId(nextIndex >= 0 && nextItems[nextIndex] ? nextItems[nextIndex].id : null);
+      setBatchNotice(null);
+      setBatchSubmitError(null);
+      if (nextItems.length === 0) {
+        setDiscardConfirmOpen(false);
+      }
+    },
+    [activeId, disposeItemMeta, isBusy],
+  );
 
   const dimensionWarnings = useMemo(() => {
-    if (!selectedFile || dimensions.width <= 0 || dimensions.height <= 0) return [];
+    if (!activeItem || activeItem.dimensions.width <= 0 || activeItem.dimensions.height <= 0) {
+      return [];
+    }
     const warnings: string[] = [];
-    if (dimensions.width > dimensions.height) {
+    if (activeItem.dimensions.width > activeItem.dimensions.height) {
       warnings.push('Landscape photo — suited for Desktop screens rather than portrait phones.');
     }
     if (
-      Math.min(dimensions.width, dimensions.height) < 1080 ||
-      Math.max(dimensions.width, dimensions.height) < 1440
+      Math.min(activeItem.dimensions.width, activeItem.dimensions.height) < 1080 ||
+      Math.max(activeItem.dimensions.width, activeItem.dimensions.height) < 1440
     ) {
       warnings.push(
-        `Low resolution (${dimensions.width} × ${dimensions.height}) — may look soft on high-DPI displays.`,
+        `Low resolution (${activeItem.dimensions.width} × ${activeItem.dimensions.height}) — may look soft on high-DPI displays.`,
       );
     }
     return warnings;
-  }, [selectedFile, dimensions]);
+  }, [activeItem]);
 
   if (!open) return null;
 
-  const handleFileSelected = async (file: File | null) => {
-    if (!file || isBusy) return;
-
-    analysisAbortRef.current?.abort();
-    analysisAbortRef.current = null;
-    analysisJobRef.current += 1;
-    const jobId = analysisJobRef.current;
-    analysisPromiseRef.current = null;
-    setAnalyzingImage(false);
-    titleEditedRef.current = Boolean(retryWallpaper);
-    tagsEditedRef.current = Boolean(retryWallpaper);
-    publicationRef.current = null;
-    processedMediaRef.current = null;
-    visualStatsRef.current = null;
-    lastAnalyzedUidRef.current = null;
-    analysisSourceRef.current = null;
-
-    setSelectedFile(file);
-    setPreviewUrl(null);
-    setDimensions({ width: 0, height: 0 });
-    parsedExifRef.current = null;
-    setTitle(retryWallpaper?.title ?? '');
-    setTags(retryWallpaper?.tags ?? []);
-    setDeviceType('camera');
-    setDeviceModel('');
-    setShutterSpeed('');
-    setIso('');
-    setAperture('');
-    setFocalLength('');
-    setCameraExpanded(false);
-    setDiscardConfirmOpen(false);
-    setAnalysisReady(false);
-    setAnalysisSource(null);
-    setTitleEditedManually(false);
-    setUploadStage('idle');
-    setUploadProgress(0);
-    setErrors((prev) => ({ ...prev, file: undefined }));
-    setSubmitError(null);
-
-    let dims: Awaited<ReturnType<typeof prepareUploadPreview>>;
-    try {
-      dims = await prepareUploadPreview(file);
-    } catch {
-      if (analysisJobRef.current !== jobId) return;
-      setErrors((prev) => ({
-        ...prev,
-        file: !file.size || file.size > WALLPAPER_CONSTRAINTS.maxFileSizeBytes
-          ? 'Choose a non-empty photo up to 25 MB.'
-          : 'Could not preview this photo. Try again or choose a valid JPEG, HEIC, PNG, or WebP photo.',
-      }));
-      return;
-    }
-    const objectUrl = dims.url;
-    if (analysisJobRef.current !== jobId) {
-      URL.revokeObjectURL(objectUrl);
-      return;
-    }
-    setPreviewUrl(objectUrl);
-    setDimensions({ width: dims.width, height: dims.height });
-
-    let parsedExif: ParsedExifMetadata = {
-      make: null,
-      model: null,
-      deviceModel: null,
-      deviceType: null,
-      shutterSpeed: null,
-      iso: null,
-      aperture: null,
-      focalLength: null,
-      lensModel: null,
-      foundAny: false,
-    };
-    try {
-      parsedExif = await parseExifFromFile(file);
-      if (analysisJobRef.current !== jobId) return;
-      parsedExifRef.current = parsedExif;
-      if (parsedExif.foundAny) {
-        if (parsedExif.deviceType) setDeviceType(parsedExif.deviceType);
-        if (parsedExif.deviceModel) setDeviceModel(parsedExif.deviceModel);
-        if (parsedExif.shutterSpeed) setShutterSpeed(parsedExif.shutterSpeed);
-        if (parsedExif.iso) setIso(parsedExif.iso);
-        if (parsedExif.aperture) setAperture(parsedExif.aperture);
-        if (parsedExif.focalLength) setFocalLength(parsedExif.focalLength);
-      }
-    } catch {
-      if (analysisJobRef.current !== jobId) return;
-      parsedExifRef.current = parsedExif;
-    }
-
-    setAnalysisReady(true);
-    startImageAnalysis({
-      file,
-      objectUrl,
-      width: dims.width,
-      height: dims.height,
-      parsedExif,
-      currentUser: userRef.current,
-      forceOverwrite: false,
-    });
-  };
-
   const handleRedetect = () => {
-    if (!selectedFile || !previewUrl || isBusy || analyzingImage) return;
+    if (!activeItem || !activeItem.previewUrl || isBusy || activeItem.analyzingImage || activeItem.stage === 'published') {
+      return;
+    }
+    const meta = metaMapRef.current.get(activeItem.id);
     const mergedExif: ParsedExifMetadata = {
-      make: parsedExifRef.current?.make ?? null,
-      model: parsedExifRef.current?.model ?? null,
-      deviceModel: deviceModel.trim() || parsedExifRef.current?.deviceModel || null,
-      deviceType,
-      shutterSpeed: shutterSpeed.trim() || parsedExifRef.current?.shutterSpeed || null,
-      iso: iso.trim() || parsedExifRef.current?.iso || null,
-      aperture: aperture.trim() || parsedExifRef.current?.aperture || null,
-      focalLength: focalLength.trim() || parsedExifRef.current?.focalLength || null,
-      lensModel: parsedExifRef.current?.lensModel ?? null,
+      make: meta?.parsedExif?.make ?? null,
+      model: meta?.parsedExif?.model ?? null,
+      deviceModel: activeItem.deviceModel.trim() || meta?.parsedExif?.deviceModel || null,
+      deviceType: activeItem.deviceType,
+      shutterSpeed: activeItem.shutterSpeed.trim() || meta?.parsedExif?.shutterSpeed || null,
+      iso: activeItem.iso.trim() || meta?.parsedExif?.iso || null,
+      aperture: activeItem.aperture.trim() || meta?.parsedExif?.aperture || null,
+      focalLength: activeItem.focalLength.trim() || meta?.parsedExif?.focalLength || null,
+      lensModel: meta?.parsedExif?.lensModel ?? null,
       foundAny: Boolean(
-        parsedExifRef.current?.foundAny ||
-          deviceModel.trim() ||
-          shutterSpeed.trim() ||
-          iso.trim() ||
-          aperture.trim() ||
-          focalLength.trim(),
+        meta?.parsedExif?.foundAny ||
+          activeItem.deviceModel.trim() ||
+          activeItem.shutterSpeed.trim() ||
+          activeItem.iso.trim() ||
+          activeItem.aperture.trim() ||
+          activeItem.focalLength.trim(),
       ),
     };
-    startImageAnalysis({
-      file: selectedFile,
-      objectUrl: previewUrl,
-      width: dimensions.width,
-      height: dimensions.height,
+    startItemAnalysis({
+      id: activeItem.id,
+      file: activeItem.file,
+      objectUrl: activeItem.previewUrl,
+      width: activeItem.dimensions.width,
+      height: activeItem.dimensions.height,
       parsedExif: mergedExif,
       currentUser: userRef.current,
       forceOverwrite: true,
     });
   };
 
-  const commitTagDraft = () => {
-    if (!tagDraft.trim()) return;
-    tagsEditedRef.current = true;
-    const merged = parseTagInput(tagDraft, tags, WALLPAPER_CONSTRAINTS.tagsMax);
-    setTags(merged);
-    setTagDraft('');
-    if (merged.length > 0) {
-      setErrors((prev) => ({ ...prev, tags: undefined }));
-    }
+  const commitTagDraft = (item: UploadDraftItem) => {
+    if (!item.tagDraft.trim()) return;
+    const meta = metaMapRef.current.get(item.id);
+    if (meta) meta.tagsEdited = true;
+    const merged = parseTagInput(item.tagDraft, item.tags, WALLPAPER_CONSTRAINTS.tagsMax);
+    updateItem(item.id, (prev) => ({
+      ...prev,
+      tags: merged,
+      tagDraft: '',
+      errors: merged.length > 0 ? { ...prev.errors, tags: undefined } : prev.errors,
+    }));
   };
 
-  const handleToggleSuggestedTag = (tag: string) => {
-    tagsEditedRef.current = true;
+  const handleToggleSuggestedTag = (item: UploadDraftItem, tag: string) => {
+    const meta = metaMapRef.current.get(item.id);
+    if (meta) meta.tagsEdited = true;
     const clean = normalizeTag(tag);
-    if (tags.includes(clean)) {
-      setTags(tags.filter((t) => t !== clean));
-    } else if (tags.length < WALLPAPER_CONSTRAINTS.tagsMax) {
-      setTags([...tags, clean]);
-      setErrors((prev) => ({ ...prev, tags: undefined }));
-    }
+    updateItem(item.id, (prev) => {
+      if (prev.tags.includes(clean)) {
+        return { ...prev, tags: prev.tags.filter((t) => t !== clean) };
+      }
+      if (prev.tags.length < WALLPAPER_CONSTRAINTS.tagsMax) {
+        return {
+          ...prev,
+          tags: [...prev.tags, clean],
+          errors: { ...prev.errors, tags: undefined },
+        };
+      }
+      return prev;
+    });
   };
 
-  const runPublish = async () => {
-    if (submittingRef.current || isBusy) return;
-    setSubmitError(null);
+  const publishSingleItem = async (
+    item: UploadDraftItem,
+    currentUser: User,
+  ): Promise<{ ok: boolean; wallpaper?: WallpaperItem; error?: string }> => {
+    const meta = metaMapRef.current.get(item.id);
+    if (!meta) return { ok: false, error: 'Selected photo is no longer available.' };
 
-    if (!user) {
-      await onSignIn();
-      return;
+    if (!item.previewUrl || !item.analysisReady) {
+      const msg = item.errors.file || 'Photo is still loading or unreadable. Replace or remove it.';
+      updateItem(item.id, (prev) => ({ ...prev, stage: 'failed', submitError: msg }));
+      return { ok: false, error: msg };
     }
 
-    if (!selectedFile || !previewUrl || !analysisReady) return;
+    updateItem(item.id, (prev) => ({
+      ...prev,
+      stage: 'uploading',
+      progress: 5,
+      submitError: null,
+    }));
 
-    submittingRef.current = true;
-    setUploadStage('uploading');
-    setUploadProgress(5);
     let activeAttempt = '';
 
     try {
-      let resolvedTitle = title.trim();
-      let finalTags = tagDraft.trim()
-        ? parseTagInput(tagDraft, tags, WALLPAPER_CONSTRAINTS.tagsMax)
-        : tags;
-      if (tagDraft.trim()) {
-        setTags(finalTags);
-        setTagDraft('');
+      let resolvedTitle = item.title.trim();
+      let finalTags = item.tagDraft.trim()
+        ? parseTagInput(item.tagDraft, item.tags, WALLPAPER_CONSTRAINTS.tagsMax)
+        : item.tags;
+      if (item.tagDraft.trim()) {
+        updateItem(item.id, (prev) => ({ ...prev, tags: finalTags, tagDraft: '' }));
       }
 
       if (
-        analysisPromiseRef.current &&
+        meta.analysisPromise &&
         (resolvedTitle.length < WALLPAPER_CONSTRAINTS.titleMin || finalTags.length < 1)
       ) {
-        const analyzed = await analysisPromiseRef.current.catch(() => null);
+        const analyzed = await meta.analysisPromise.catch(() => null);
         if (analyzed) {
           if (resolvedTitle.length < WALLPAPER_CONSTRAINTS.titleMin) {
             resolvedTitle = analyzed.title;
-            setTitle(analyzed.title);
           }
           if (finalTags.length < 1) {
             finalTags = analyzed.tags;
-            setTags(analyzed.tags);
           }
+          updateItem(item.id, (prev) => ({
+            ...prev,
+            title: resolvedTitle,
+            tags: finalTags,
+          }));
         }
       }
 
       if (resolvedTitle.length < WALLPAPER_CONSTRAINTS.titleMin || finalTags.length < 1) {
         const fallback = buildSmartWebFallback({
-          fileName: selectedFile.name,
-          width: dimensions.width || 1920,
-          height: dimensions.height || 1080,
-          parsedExif: parsedExifRef.current ?? {
+          fileName: item.file.name,
+          width: item.dimensions.width || 1920,
+          height: item.dimensions.height || 1080,
+          parsedExif: meta.parsedExif ?? {
             make: null,
             model: null,
-            deviceModel: deviceModel || null,
-            deviceType,
-            shutterSpeed: shutterSpeed || null,
-            iso: iso || null,
-            aperture: aperture || null,
-            focalLength: focalLength || null,
+            deviceModel: item.deviceModel || null,
+            deviceType: item.deviceType,
+            shutterSpeed: item.shutterSpeed || null,
+            iso: item.iso || null,
+            aperture: item.aperture || null,
+            focalLength: item.focalLength || null,
             lensModel: null,
             foundAny: false,
           },
-          visualStats: visualStatsRef.current,
+          visualStats: meta.visualStats,
         });
         if (resolvedTitle.length < WALLPAPER_CONSTRAINTS.titleMin) {
           resolvedTitle = fallback.title;
-          setTitle(fallback.title);
         }
         if (finalTags.length < 1) {
           finalTags = fallback.tags;
-          setTags(fallback.tags);
         }
+        updateItem(item.id, (prev) => ({
+          ...prev,
+          title: resolvedTitle,
+          tags: finalTags,
+        }));
       }
 
       const resolvedDeviceModel =
-        deviceModel.trim().length >= WALLPAPER_CONSTRAINTS.deviceModelMin
-          ? deviceModel.trim()
-          : deviceType === 'phone'
+        item.deviceModel.trim().length >= WALLPAPER_CONSTRAINTS.deviceModelMin
+          ? item.deviceModel.trim()
+          : item.deviceType === 'phone'
             ? 'Phone Camera'
             : 'Digital Camera';
 
       const captureSettings = buildCaptureSettingsSummary({
-        focalLength,
-        aperture,
-        shutterSpeed,
-        iso,
+        focalLength: item.focalLength,
+        aperture: item.aperture,
+        shutterSpeed: item.shutterSpeed,
+        iso: item.iso,
       });
 
       const validation = validateUploadForm({
         title: resolvedTitle,
         description: '',
-        deviceType,
+        deviceType: item.deviceType,
         deviceModel: resolvedDeviceModel,
-        shutterSpeed,
-        iso,
-        aperture,
-        focalLength,
+        shutterSpeed: item.shutterSpeed,
+        iso: item.iso,
+        aperture: item.aperture,
+        focalLength: item.focalLength,
         captureSettings,
         tags: finalTags,
-        hasFile: Boolean(selectedFile),
-        fileSizeBytes: selectedFile.size,
-        width: dimensions.width,
-        height: dimensions.height,
+        hasFile: Boolean(item.file),
+        fileSizeBytes: item.file.size,
+        width: item.dimensions.width,
+        height: item.dimensions.height,
       });
 
-      setErrors(validation);
       if (hasValidationErrors(validation)) {
-        setUploadStage('idle');
-        return;
+        const firstError =
+          validation.file ||
+          validation.title ||
+          validation.tags ||
+          validation.deviceModel ||
+          'Review highlighted fields before publishing.';
+        updateItem(item.id, (prev) => ({
+          ...prev,
+          errors: validation,
+          stage: 'failed',
+          progress: 0,
+          submitError: firstError,
+        }));
+        return { ok: false, error: firstError };
       }
 
-      const orientation = deriveOrientation(dimensions.width, dimensions.height);
+      const orientation = deriveOrientation(item.dimensions.width, item.dimensions.height);
       const basePayload = {
         title: resolvedTitle,
         description: '',
-        deviceType,
+        deviceType: item.deviceType,
         deviceModel: resolvedDeviceModel,
-        shutterSpeed,
-        iso,
-        aperture,
-        focalLength,
+        shutterSpeed: item.shutterSpeed,
+        iso: item.iso,
+        aperture: item.aperture,
+        focalLength: item.focalLength,
         focalLength35mm:
-          focalLength.trim() === (parsedExifRef.current?.focalLength ?? '')
-            ? (parseFocalLength35mmInt(parsedExifRef.current?.focalLength35mm) ?? undefined)
+          item.focalLength.trim() === (meta.parsedExif?.focalLength ?? '')
+            ? (parseFocalLength35mmInt(meta.parsedExif?.focalLength35mm) ?? undefined)
             : undefined,
         captureSettings,
         tags: finalTags,
-        width: dimensions.width || 1920,
-        height: dimensions.height || 1080,
-        fileSizeBytes: selectedFile.size,
+        width: item.dimensions.width || 1920,
+        height: item.dimensions.height || 1080,
+        fileSizeBytes: item.file.size,
         orientation,
       };
 
-      const draft = publicationRef.current ?? {
+      const draft = meta.publication ?? {
         id: retryWallpaper?.id ?? newWallpaperPublicationId(),
-        uid: user.uid,
+        uid: currentUser.uid,
         firstAttempt: newWallpaperPublicationId(),
         created: Boolean(retryWallpaper),
       };
-      if (draft.uid !== user.uid || (retryWallpaper && retryWallpaper.uploaderUid !== user.uid)) {
+      if (draft.uid !== currentUser.uid || (retryWallpaper && retryWallpaper.uploaderUid !== currentUser.uid)) {
         throw new Error('Sign back in to the account that started this upload.');
       }
-      publicationRef.current = draft;
+      meta.publication = draft;
       activeAttempt = draft.created ? newWallpaperPublicationId() : draft.firstAttempt;
+
       if (draft.created) {
-        const published = await markWallpaperProcessingRecord(draft.id, user, activeAttempt);
+        const published = await markWallpaperProcessingRecord(draft.id, currentUser, activeAttempt);
         if (published) {
+          updateItem(item.id, (prev) => ({
+            ...prev,
+            stage: 'published',
+            progress: 100,
+            submitError: null,
+            publishedWallpaper: published,
+          }));
           onUploadSuccess(published);
           onOwnUploadsChanged?.();
-          resetForm();
-          onClose();
-          return;
+          return { ok: true, wallpaper: published };
         }
       } else {
-        await createProcessingWallpaperRecord(user, basePayload, draft.id, activeAttempt);
+        await createProcessingWallpaperRecord(currentUser, basePayload, draft.id, activeAttempt);
         draft.created = true;
       }
+
       const processingId = draft.id;
       onOwnUploadsChanged?.();
 
-      const uploaded = processedMediaRef.current ?? (await uploadWallpaperImage(
-        user,
-        selectedFile,
-        (percent) => {
-          setUploadProgress(percent);
-          if (percent >= 85) {
-            setUploadStage('processing');
-          }
-        },
-        { wallpaperId: processingId },
-      ));
+      const uploaded =
+        meta.processedMedia ??
+        (await uploadWallpaperImage(
+          currentUser,
+          item.file,
+          (percent) => {
+            updateItem(item.id, (prev) => ({
+              ...prev,
+              progress: percent,
+              stage: percent >= 85 ? 'processing' : 'uploading',
+            }));
+          },
+          { wallpaperId: processingId },
+        ));
 
-      if (hasPublicationMedia(uploaded)) processedMediaRef.current = uploaded;
-      setUploadStage('processing');
+      if (hasPublicationMedia(uploaded)) meta.processedMedia = uploaded;
+      updateItem(item.id, (prev) => ({ ...prev, stage: 'processing', progress: Math.max(prev.progress, 85) }));
 
       let paletteFields: Partial<ExtractedPalette> = {};
       try {
@@ -704,7 +954,7 @@ export function UploadModal({
 
       const created = await finalizePublishedWallpaperRecord(
         processingId,
-        user,
+        currentUser,
         {
           ...basePayload,
           ...paletteFields,
@@ -716,18 +966,96 @@ export function UploadModal({
         activeAttempt,
       );
 
+      updateItem(item.id, (prev) => ({
+        ...prev,
+        stage: 'published',
+        progress: 100,
+        submitError: null,
+        publishedWallpaper: created,
+      }));
       onUploadSuccess(created);
       onOwnUploadsChanged?.();
-      resetForm();
-      onClose();
+      return { ok: true, wallpaper: created };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Upload failed. Please try again.';
-      if (publicationRef.current && activeAttempt) {
-        await markWallpaperFailedRecord(publicationRef.current.id, user, activeAttempt, msg);
+      if (meta.publication && activeAttempt) {
+        await markWallpaperFailedRecord(meta.publication.id, currentUser, activeAttempt, msg);
         onOwnUploadsChanged?.();
       }
-      setSubmitError(msg);
-      setUploadStage('failed');
+      updateItem(item.id, (prev) => ({
+        ...prev,
+        stage: 'failed',
+        progress: 0,
+        submitError: msg,
+      }));
+      return { ok: false, error: msg };
+    }
+  };
+
+  const runPublish = async () => {
+    if (submittingRef.current || isBusy) return;
+    setBatchSubmitError(null);
+
+    if (!user) {
+      await onSignIn();
+      return;
+    }
+
+    const snapshot = itemsRef.current;
+    const pendingItems = snapshot.filter((item) => item.stage !== 'published');
+    if (pendingItems.length === 0) {
+      resetForm();
+      onClose();
+      return;
+    }
+
+    submittingRef.current = true;
+    const publishedInRun: WallpaperItem[] = [];
+    const failedIds: string[] = [];
+
+    try {
+      for (const candidate of pendingItems) {
+        // Re-read the latest item snapshot in case an analysis result resolved during earlier uploads.
+        const latest = itemsRef.current.find((i) => i.id === candidate.id) ?? candidate;
+        setActiveId(latest.id);
+        const result = await publishSingleItem(latest, user);
+        if (result.ok && result.wallpaper) {
+          publishedInRun.push(result.wallpaper);
+        } else {
+          failedIds.push(latest.id);
+        }
+      }
+
+      if (failedIds.length === 0) {
+        const allPublished = snapshot
+          .map((item) => item.publishedWallpaper)
+          .filter((w): w is WallpaperItem => Boolean(w));
+        const combined = [...allPublished, ...publishedInRun];
+        const uniqueById = Array.from(new Map(combined.map((w) => [w.id, w])).values());
+        if (uniqueById.length > 0) {
+          onBatchUploadComplete?.(uniqueById);
+        }
+        resetForm();
+        onClose();
+        return;
+      }
+
+      const finalSnapshot = itemsRef.current;
+      if (shouldAutoCloseAfterBatch(finalSnapshot)) {
+        resetForm();
+        onClose();
+        return;
+      }
+
+      setActiveId(failedIds[0]);
+      if (snapshot.length > 1) {
+        const publishedTotal = finalSnapshot.filter((i) => i.stage === 'published').length;
+        setBatchSubmitError(
+          publishedTotal > 0
+            ? `${publishedTotal} of ${snapshot.length} published. Review the highlighted photo${failedIds.length === 1 ? '' : 's'} and retry.`
+            : `${failedIds.length} photo${failedIds.length === 1 ? '' : 's'} could not be published. Review and retry.`,
+        );
+      }
     } finally {
       submittingRef.current = false;
     }
@@ -739,19 +1067,30 @@ export function UploadModal({
   };
 
   const creditedName = user?.displayName?.trim() || 'Photographer';
-  const titleNeedsReview = title.trim().length > 0 && isOpaqueHashOrTitle(title);
+  const activeTitleNeedsReview =
+    Boolean(activeItem && activeItem.title.trim().length > 0 && isOpaqueHashOrTitle(activeItem.title));
 
-  const analysisStatusText = analyzingImage
-    ? 'Analyzing photo...'
-    : titleNeedsReview
-      ? 'Filename-like title · Review or replace'
-      : titleEditedManually
-        ? 'Custom title · Click Re-detect to regenerate'
-        : analysisSource === 'ai-vision'
-          ? 'Suggested from photo'
-          : analysisSource
-            ? 'Suggested from camera info'
-            : null;
+  const analysisStatusText = !activeItem
+    ? null
+    : activeItem.analyzingImage
+      ? 'Analyzing photo...'
+      : activeTitleNeedsReview
+        ? 'Filename-like title · Review or replace'
+        : activeItem.titleEditedManually
+          ? 'Custom title · Click Re-detect to regenerate'
+          : activeItem.analysisSource === 'ai-vision'
+            ? 'Suggested from photo'
+            : activeItem.analysisSource
+              ? 'Suggested from camera info'
+              : null;
+
+  const isActivePublished = activeItem?.stage === 'published';
+  const isActiveDisabled = isBusy || Boolean(isActivePublished);
+  const canAddMore = items.length < maxUploads && !isBusy;
+  const anyStillReading = items.some(
+    (item) => item.stage !== 'published' && !item.analysisReady && !item.errors.file,
+  );
+  const activeError = activeItem?.submitError ?? null;
 
   return (
     <div
@@ -786,15 +1125,30 @@ export function UploadModal({
           </button>
         </div>
 
+        {/* Hidden input for adding one or multiple photos (capped at 5) */}
         <input
-          ref={fileInputRef}
+          ref={addFileInputRef}
           id="wallpaper-file-input"
+          type="file"
+          multiple={!retryWallpaper}
+          accept="image/jpeg,image/heic,image/heif,image/png,image/webp,.heic,.heif"
+          onChange={(e) => {
+            const files = e.target.files;
+            handleAddFiles(files);
+            e.target.value = ''; // Allow re-selecting the same file after removing or failing.
+          }}
+          hidden
+        />
+
+        {/* Hidden input for replacing only the currently active photo */}
+        <input
+          ref={replaceFileInputRef}
           type="file"
           accept="image/jpeg,image/heic,image/heif,image/png,image/webp,.heic,.heif"
           onChange={(e) => {
             const file = e.target.files?.[0] ?? null;
-            e.target.value = ''; // Allow retrying the same file after a failed read.
-            void handleFileSelected(file);
+            e.target.value = '';
+            handleReplaceActiveFile(file);
           }}
           hidden
         />
@@ -806,7 +1160,7 @@ export function UploadModal({
             className="px-6 py-3.5 bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3 shrink-0"
           >
             <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
-              Discard your selected photo and edits?
+              {formatDiscardPrompt(items.filter((i) => i.stage !== 'published').length)}
             </p>
             <div className="flex items-center gap-2">
               <button
@@ -834,66 +1188,155 @@ export function UploadModal({
           </div>
         )}
 
-        {!selectedFile ? (
-          /* Step 1: Choose photo */
-          <div className="p-6 sm:p-10 flex-1 flex items-center justify-center">
+        {items.length === 0 || !activeItem ? (
+          /* Step 1: Choose photo(s) */
+          <div className="p-6 sm:p-10 flex-1 flex flex-col items-center justify-center gap-3">
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              onDragOver={(e) => e.preventDefault()}
+              onClick={() => addFileInputRef.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragOver(true);
+              }}
+              onDragLeave={() => setIsDragOver(false)}
               onDrop={(e) => {
                 e.preventDefault();
-                const dropped = e.dataTransfer.files?.[0] ?? null;
-                void handleFileSelected(dropped);
+                setIsDragOver(false);
+                handleAddFiles(e.dataTransfer.files);
               }}
-              className="w-full py-14 px-6 rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-900/40 hover:bg-zinc-100/80 dark:hover:bg-zinc-900 transition-colors flex flex-col items-center justify-center gap-3 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
+              className={`w-full py-14 px-6 rounded-2xl border border-dashed transition-colors flex flex-col items-center justify-center gap-3 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 ${
+                isDragOver
+                  ? 'border-blue-600 bg-blue-50/70 dark:border-blue-400 dark:bg-blue-950/30'
+                  : 'border-zinc-300 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-900/40 hover:bg-zinc-100/80 dark:hover:bg-zinc-900'
+              }`}
             >
               <span className="w-14 h-14 rounded-2xl bg-zinc-200/70 dark:bg-zinc-800 flex items-center justify-center text-zinc-800 dark:text-zinc-100">
                 <Upload className="w-6 h-6" aria-hidden="true" />
               </span>
               <span className="text-base font-semibold text-zinc-950 dark:text-zinc-50">
-                {retryWallpaper ? 'Choose the photo again' : 'Choose photo'}
+                {retryWallpaper ? 'Choose the photo again' : 'Choose photos'}
               </span>
               <span className="text-sm text-zinc-500 dark:text-zinc-400 max-w-xs">
-                Pick a photo you took. We'll fill in the details.
+                {retryWallpaper
+                  ? 'Pick the photo you took. We will fill in the details.'
+                  : `Select or drop up to ${MAX_BATCH_UPLOADS} wallpapers at once. We'll fill in the details.`}
               </span>
             </button>
           </div>
         ) : (
-          /* Step 2: Review and publish */
+          /* Step 2: Review queue and publish */
           <form onSubmit={handleSubmit} noValidate className="flex-1 flex flex-col overflow-hidden">
-            <div className="flex-1 overflow-y-auto p-6 space-y-4">
-              {/* 1. Large photo preview + Change photo */}
+            <div
+              className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4"
+              onDragOver={(e) => {
+                if (canAddMore) {
+                  e.preventDefault();
+                  setIsDragOver(true);
+                }
+              }}
+              onDragLeave={() => setIsDragOver(false)}
+              onDrop={(e) => {
+                if (!canAddMore) return;
+                e.preventDefault();
+                setIsDragOver(false);
+                handleAddFiles(e.dataTransfer.files);
+              }}
+            >
+              {batchNotice && (
+                <div
+                  role="status"
+                  data-testid="upload-limit-notice"
+                  className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 text-xs text-amber-900 dark:text-amber-200"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <p className="flex-1">{batchNotice}</p>
+                  <button
+                    type="button"
+                    onClick={() => setBatchNotice(null)}
+                    aria-label="Dismiss upload limit notice"
+                    className="p-0.5 rounded hover:bg-amber-200/50 dark:hover:bg-amber-900/50"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
+              {maxUploads > 1 && items.length > 1 && (
+                <BatchUploadQueue
+                  items={items.map((item) => ({
+                    id: item.id,
+                    previewUrl: item.previewUrl,
+                    label: item.title.trim() || item.file.name,
+                    stage: item.stage,
+                    hasError: Boolean(item.errors.file || item.submitError),
+                  }))}
+                  activeId={activeItem.id}
+                  maxItems={maxUploads}
+                  disabled={isBusy}
+                  publishedCount={batchSummary.publishedCount}
+                  onSelect={(id) => {
+                    setActiveId(id);
+                    setBatchSubmitError(null);
+                  }}
+                  onRemove={handleRemoveItem}
+                  onAddMore={() => addFileInputRef.current?.click()}
+                />
+              )}
+
+              {/* 1. Large photo preview + Change / Add more */}
               <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-zinc-50 dark:bg-zinc-950">
-                {previewUrl && (
-                  <div className="bg-[#0B0B0D] flex items-center justify-center max-h-64 p-3">
+                {activeItem.previewUrl && (
+                  <div className="relative bg-[#0B0B0D] flex items-center justify-center max-h-64 p-3">
                     <img
-                      src={previewUrl}
-                      alt="Selected wallpaper preview"
+                      src={activeItem.previewUrl}
+                      alt={`Preview of ${activeItem.title.trim() || activeItem.file.name}`}
                       className="max-h-56 w-auto object-contain rounded"
                     />
+                    {isActivePublished && (
+                      <span className="absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-semibold">
+                        <Check className="w-3 h-3" aria-hidden="true" />
+                        Published
+                      </span>
+                    )}
                   </div>
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-zinc-600 dark:text-zinc-400 border-t border-zinc-200 dark:border-zinc-800">
-                  <span className="font-mono tabular-nums truncate">
-                    {dimensions.width > 0 ? `${dimensions.width} × ${dimensions.height}` : errors.file ? 'Unavailable' : 'Reading...'} ·{' '}
-                    {formatFileSize(selectedFile.size)}
+                  <span className="font-mono tabular-nums truncate min-w-0">
+                    {activeItem.dimensions.width > 0
+                      ? `${activeItem.dimensions.width} × ${activeItem.dimensions.height}`
+                      : activeItem.errors.file
+                        ? 'Unavailable'
+                        : 'Reading...'}{' '}
+                    · {formatFileSize(activeItem.file.size)}
                   </span>
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-200/70 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium hover:bg-zinc-300/70 dark:hover:bg-zinc-700 disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Change photo</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {maxUploads > 1 && items.length === 1 && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => addFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
+                      >
+                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Add more ({items.length}/{maxUploads})</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isActiveDisabled}
+                      onClick={() => replaceFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-200/70 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium hover:bg-zinc-300/70 dark:hover:bg-zinc-700 disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Change photo</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              {errors.file && (
+              {activeItem.errors.file && (
                 <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-                  {errors.file}
+                  {activeItem.errors.file}
                 </p>
               )}
 
@@ -909,7 +1352,7 @@ export function UploadModal({
                 </div>
               )}
 
-              {/* 2. Title (prefilled and editable, with Re-detect + honest source status) */}
+              {/* 2. Title */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label
@@ -920,35 +1363,40 @@ export function UploadModal({
                   </label>
                   <button
                     type="button"
-                    disabled={isBusy || analyzingImage || !analysisReady}
+                    disabled={isActiveDisabled || activeItem.analyzingImage || !activeItem.analysisReady}
                     onClick={handleRedetect}
                     title="Re-detect title and tags from image"
                     className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 hover:text-zinc-950 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                   >
-                    {analyzingImage ? (
+                    {activeItem.analyzingImage ? (
                       <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
                     ) : (
                       <RefreshCw className="w-3 h-3" aria-hidden="true" />
                     )}
-                    <span>{analyzingImage ? 'Detecting...' : 'Re-detect'}</span>
+                    <span>{activeItem.analyzingImage ? 'Detecting...' : 'Re-detect'}</span>
                   </button>
                 </div>
                 <input
                   ref={titleInputRef}
                   id="upload-title"
                   type="text"
-                  disabled={isBusy}
-                  value={title}
+                  disabled={isActiveDisabled}
+                  value={activeItem.title}
                   onChange={(e) => {
-                    const hasValue = e.target.value.trim().length > 0;
-                    titleEditedRef.current = hasValue;
-                    setTitleEditedManually(hasValue);
-                    setTitle(e.target.value);
-                    if (errors.title) setErrors((prev) => ({ ...prev, title: undefined }));
+                    const value = e.target.value;
+                    const hasValue = value.trim().length > 0;
+                    const meta = metaMapRef.current.get(activeItem.id);
+                    if (meta) meta.titleEdited = hasValue;
+                    updateItem(activeItem.id, (prev) => ({
+                      ...prev,
+                      title: value,
+                      titleEditedManually: hasValue,
+                      errors: prev.errors.title ? { ...prev.errors, title: undefined } : prev.errors,
+                    }));
                   }}
                   maxLength={WALLPAPER_CONSTRAINTS.titleMax}
-                  placeholder={analyzingImage ? 'Analyzing photo...' : 'Enter a title'}
-                  className="w-full h-10 px-3.5 text-sm rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#09090B] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
+                  placeholder={activeItem.analyzingImage ? 'Analyzing photo...' : 'Enter a title'}
+                  className="w-full h-10 px-3.5 text-sm rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#09090B] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 disabled:opacity-60"
                 />
                 {analysisStatusText && (
                   <p
@@ -958,35 +1406,39 @@ export function UploadModal({
                     {analysisStatusText}
                   </p>
                 )}
-                {errors.title && (
+                {activeItem.errors.title && (
                   <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-                    {errors.title}
+                    {activeItem.errors.title}
                   </p>
                 )}
               </div>
 
-              {/* 3. Tags as editable chips */}
+              {/* 3. Tags */}
               <div className="space-y-2">
                 <label
                   htmlFor="upload-tags-input"
                   className="block text-xs font-semibold text-zinc-800 dark:text-zinc-200"
                 >
-                  Tags ({tags.length}/{WALLPAPER_CONSTRAINTS.tagsMax})
+                  Tags ({activeItem.tags.length}/{WALLPAPER_CONSTRAINTS.tagsMax})
                 </label>
 
-                {tags.length > 0 && (
+                {activeItem.tags.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {tags.map((tag) => (
+                    {activeItem.tags.map((tag) => (
                       <button
                         key={tag}
                         type="button"
-                        disabled={isBusy}
+                        disabled={isActiveDisabled}
                         onClick={() => {
-                          tagsEditedRef.current = true;
-                          setTags(tags.filter((t) => t !== tag));
+                          const meta = metaMapRef.current.get(activeItem.id);
+                          if (meta) meta.tagsEdited = true;
+                          updateItem(activeItem.id, (prev) => ({
+                            ...prev,
+                            tags: prev.tags.filter((t) => t !== tag),
+                          }));
                         }}
                         aria-label={`Remove tag ${tag}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                       >
                         <span>{tag}</span>
                         <X className="w-3 h-3" aria-hidden="true" />
@@ -999,23 +1451,26 @@ export function UploadModal({
                   <input
                     id="upload-tags-input"
                     type="text"
-                    disabled={isBusy}
-                    value={tagDraft}
-                    onChange={(e) => setTagDraft(e.target.value)}
+                    disabled={isActiveDisabled}
+                    value={activeItem.tagDraft}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      updateItem(activeItem.id, (prev) => ({ ...prev, tagDraft: val }));
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ',') {
                         e.preventDefault();
-                        commitTagDraft();
+                        commitTagDraft(activeItem);
                       }
                     }}
                     placeholder="Add tag (e.g. minimal, night)"
-                    className="flex-1 h-10 px-3.5 text-sm rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#09090B] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
+                    className="flex-1 h-10 px-3.5 text-sm rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#09090B] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 disabled:opacity-60"
                   />
                   <button
                     type="button"
-                    disabled={isBusy}
-                    onClick={commitTagDraft}
-                    className="inline-flex items-center gap-1 h-10 px-3.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
+                    disabled={isActiveDisabled}
+                    onClick={() => commitTagDraft(activeItem)}
+                    className="inline-flex items-center gap-1 h-10 px-3.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                   >
                     <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Add</span>
@@ -1023,24 +1478,24 @@ export function UploadModal({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {SUGGESTED_TAGS.filter((t) => !tags.includes(t))
+                  {SUGGESTED_TAGS.filter((t) => !activeItem.tags.includes(t))
                     .slice(0, 6)
                     .map((tag) => (
                       <button
                         key={tag}
                         type="button"
-                        disabled={isBusy}
-                        onClick={() => handleToggleSuggestedTag(tag)}
-                        className="px-2.5 py-1 text-xs rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
+                        disabled={isActiveDisabled}
+                        onClick={() => handleToggleSuggestedTag(activeItem, tag)}
+                        className="px-2.5 py-1 text-xs rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
                       >
                         + {tag}
                       </button>
                     ))}
                 </div>
 
-                {errors.tags && (
+                {activeItem.errors.tags && (
                   <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-                    {errors.tags}
+                    {activeItem.errors.tags}
                   </p>
                 )}
               </div>
@@ -1049,19 +1504,31 @@ export function UploadModal({
               <CameraDetailsFields
                 expanded={cameraExpanded}
                 onToggleExpanded={() => setCameraExpanded((prev) => !prev)}
-                disabled={isBusy}
-                deviceType={deviceType}
-                onChangeDeviceType={setDeviceType}
-                deviceModel={deviceModel}
-                onChangeDeviceModel={setDeviceModel}
-                shutterSpeed={shutterSpeed}
-                onChangeShutterSpeed={setShutterSpeed}
-                iso={iso}
-                onChangeIso={setIso}
-                aperture={aperture}
-                onChangeAperture={setAperture}
-                focalLength={focalLength}
-                onChangeFocalLength={setFocalLength}
+                disabled={isActiveDisabled}
+                deviceType={activeItem.deviceType}
+                onChangeDeviceType={(deviceType) =>
+                  updateItem(activeItem.id, (prev) => ({ ...prev, deviceType }))
+                }
+                deviceModel={activeItem.deviceModel}
+                onChangeDeviceModel={(deviceModel) =>
+                  updateItem(activeItem.id, (prev) => ({ ...prev, deviceModel }))
+                }
+                shutterSpeed={activeItem.shutterSpeed}
+                onChangeShutterSpeed={(shutterSpeed) =>
+                  updateItem(activeItem.id, (prev) => ({ ...prev, shutterSpeed }))
+                }
+                iso={activeItem.iso}
+                onChangeIso={(iso) =>
+                  updateItem(activeItem.id, (prev) => ({ ...prev, iso }))
+                }
+                aperture={activeItem.aperture}
+                onChangeAperture={(aperture) =>
+                  updateItem(activeItem.id, (prev) => ({ ...prev, aperture }))
+                }
+                focalLength={activeItem.focalLength}
+                onChangeFocalLength={(focalLength) =>
+                  updateItem(activeItem.id, (prev) => ({ ...prev, focalLength }))
+                }
               />
 
               {/* 5. Attribution & rights confirmation */}
@@ -1075,58 +1542,88 @@ export function UploadModal({
                   </p>
                 )}
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  By publishing, you confirm you took this photo and that anyone can download it for free.
+                  {items.length > 1
+                    ? 'By publishing, you confirm you took these photos and that anyone can download them for free.'
+                    : 'By publishing, you confirm you took this photo and that anyone can download it for free.'}
                 </p>
               </div>
 
               {/* Progress / processing indicator */}
               {isBusy && (
                 <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-2">
-                  <div className="flex items-center gap-2.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                    <span>
-                      {uploadStage === 'processing'
-                        ? 'Processing your wallpaper'
-                        : `Uploading photo... ${uploadProgress}%`}
+                  <div className="flex items-center justify-between gap-2.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    <span className="inline-flex items-center gap-2.5">
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      <span>{batchSummary.publishButtonLabel}</span>
+                    </span>
+                    <span className="font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                      {batchSummary.overallProgress}%
                     </span>
                   </div>
-                  {uploadStage === 'uploading' && (
-                    <div className="h-1.5 w-full rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
-                      <div
-                        className="h-full bg-zinc-950 dark:bg-zinc-100 transition-all duration-150"
-                        style={{ width: `${Math.max(5, uploadProgress)}%` }}
-                      />
-                    </div>
-                  )}
+                  <div className="h-1.5 w-full rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+                    <div
+                      className="h-full bg-zinc-950 dark:bg-zinc-100 transition-all duration-150"
+                      style={{ width: `${Math.max(5, batchSummary.overallProgress)}%` }}
+                    />
+                  </div>
                 </div>
               )}
 
-              {submitError && (
+              {(batchSubmitError || activeError) && (
                 <div
                   role="alert"
                   className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 space-y-2.5"
                 >
-                  <p className="text-xs text-red-600 dark:text-red-400">{submitError}</p>
-                  {uploadStage === 'failed' && (
+                  <p className="text-xs text-red-600 dark:text-red-400">
+                    {batchSubmitError || activeError}
+                  </p>
+                  {activeError && batchSubmitError && (
+                    <p className="text-[11px] text-red-600/90 dark:text-red-300/90">
+                      {activeItem.title.trim() || activeItem.file.name}: {activeError}
+                    </p>
+                  )}
+                  {batchSummary.failedCount > 0 && !isBusy && (
                     <button
                       type="button"
                       onClick={() => void runPublish()}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600 text-white hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-red-500"
                     >
                       <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Retry</span>
+                      <span>
+                        {batchSummary.publishButtonLabel.startsWith('Retry')
+                          ? batchSummary.publishButtonLabel
+                          : 'Retry'}
+                      </span>
                     </button>
                   )}
                 </div>
               )}
             </div>
 
-            {/* 7. Publish or Sign in to publish */}
-            <div className="px-6 py-4 bg-zinc-50 dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 shrink-0">
+            {/* Footer action */}
+            <div className="px-6 py-4 bg-zinc-50 dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 shrink-0 space-y-2.5">
+              {!user && authError && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-xs text-red-600 dark:text-red-400 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>{authError}</span>
+                  {authOfferNewTab && typeof window !== 'undefined' && (
+                    <a
+                      href={window.location.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold underline whitespace-nowrap hover:text-red-700 dark:hover:text-red-300"
+                    >
+                      Open in new tab
+                    </a>
+                  )}
+                </div>
+              )}
               {user ? (
                 <button
                   type="submit"
-                  disabled={isBusy || !analysisReady}
+                  disabled={isBusy || (anyStillReading && items.every((i) => i.stage !== 'published'))}
                   className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 disabled:opacity-60 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-zinc-950"
                 >
                   {isBusy ? (
@@ -1134,15 +1631,7 @@ export function UploadModal({
                   ) : (
                     <Upload className="w-4 h-4" aria-hidden="true" />
                   )}
-                  <span>
-                    {uploadStage === 'processing'
-                      ? 'Processing your wallpaper...'
-                      : uploadStage === 'uploading'
-                        ? `Uploading... ${uploadProgress}%`
-                        : uploadStage === 'failed'
-                          ? 'Retry'
-                          : 'Publish'}
-                  </span>
+                  <span>{batchSummary.publishButtonLabel}</span>
                 </button>
               ) : (
                 <button
@@ -1156,7 +1645,13 @@ export function UploadModal({
                   ) : (
                     <LogIn className="w-4 h-4" aria-hidden="true" />
                   )}
-                  <span>{authLoading ? 'Signing in...' : 'Sign in to publish'}</span>
+                  <span>
+                    {authLoading
+                      ? 'Signing in...'
+                      : items.length > 1
+                        ? `Sign in to publish ${items.length} wallpapers`
+                        : 'Sign in to publish'}
+                  </span>
                 </button>
               )}
             </div>

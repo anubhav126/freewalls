@@ -242,38 +242,73 @@ export async function fetchPublicWallpapersForSeo(): Promise<SeoWallpaper[]> {
   inflightFeed = (async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      const res = await fetch(`${FIRESTORE_BASE}:runQuery`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'wallpapers' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'visibility' },
-                op: 'EQUAL',
-                value: { stringValue: 'public' },
-              },
-            },
-            limit: 120,
-          },
-        }),
-      });
-      if (!res.ok) return cachedFeed?.items ?? [];
+    const pageSize = 120;
+    const maxPages = 8;
+    const byId = new Map<string, SeoWallpaper>();
+    let lastDocName: string | null = null;
 
-      const rows = (await res.json()) as { document?: FirestoreDocument }[];
-      const items: SeoWallpaper[] = [];
-      for (const row of rows) {
-        if (!row.document) continue;
-        const parsed = parseDoc(row.document);
-        if (parsed) items.push(parsed);
+    try {
+      for (let page = 0; page < maxPages; page += 1) {
+        const structuredQuery: Record<string, unknown> = {
+          from: [{ collectionId: 'wallpapers' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'visibility' },
+              op: 'EQUAL',
+              value: { stringValue: 'public' },
+            },
+          },
+          orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
+          limit: pageSize,
+        };
+        if (lastDocName) {
+          structuredQuery.startAt = {
+            values: [{ referenceValue: lastDocName }],
+            before: false,
+          };
+        }
+
+        const res = await fetch(`${FIRESTORE_BASE}:runQuery`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({ structuredQuery }),
+        });
+        if (!res.ok) {
+          if (page === 0) return cachedFeed?.items ?? [];
+          break;
+        }
+
+        const rows = (await res.json()) as { document?: FirestoreDocument }[];
+        let rawCount = 0;
+        let nextCursor: string | null = null;
+        for (const row of rows) {
+          if (!row.document) continue;
+          rawCount += 1;
+          if (row.document.name) nextCursor = row.document.name;
+          const parsed = parseDoc(row.document);
+          if (parsed) byId.set(parsed.id, parsed);
+        }
+
+        if (rawCount < pageSize || !nextCursor || nextCursor === lastDocName) {
+          break;
+        }
+        lastDocName = nextCursor;
       }
-      items.sort((a, b) => b.createdAtMs - a.createdAtMs);
+
+      const items = Array.from(byId.values()).sort(
+        (a, b) => b.createdAtMs - a.createdAtMs || a.id.localeCompare(b.id),
+      );
       cachedFeed = { items, fetchedAt: Date.now() };
       return items;
     } catch {
+      if (byId.size > 0) {
+        const partial = Array.from(byId.values()).sort(
+          (a, b) => b.createdAtMs - a.createdAtMs || a.id.localeCompare(b.id),
+        );
+        cachedFeed = { items: partial, fetchedAt: Date.now() };
+        return partial;
+      }
       return cachedFeed?.items ?? [];
     } finally {
       clearTimeout(timer);

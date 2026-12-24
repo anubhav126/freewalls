@@ -5,6 +5,7 @@ export interface HeroMastheadProps {
   user?: User | null;
   authLoading?: boolean;
   authError?: string | null;
+  authOfferNewTab?: boolean;
   isDark?: boolean;
   totalCount?: number;
   orientation?: 'all' | 'landscape' | 'portrait';
@@ -16,6 +17,7 @@ export interface HeroMastheadProps {
 
 export function HeroMasthead({
   authError = null,
+  authOfferNewTab = false,
   orientation = 'all',
   selectedTag = null,
 }: HeroMastheadProps) {
@@ -35,6 +37,7 @@ export function HeroMasthead({
     ? 'Download original photos without watermarks.'
     : seoCopy.subheading;
   const trimmedAuthError = typeof authError === 'string' ? authError.trim() : '';
+  const newTabHref = typeof window !== 'undefined' ? window.location.href : '/';
 
   return (
     <section className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-3 pb-3 sm:pt-5 sm:pb-4">
@@ -50,12 +53,19 @@ export function HeroMasthead({
       </div>
 
       {trimmedAuthError && (
-        <p
-          role="alert"
-          className="mt-2.5 text-xs text-red-600 dark:text-red-400"
-        >
-          {trimmedAuthError}
-        </p>
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-red-600 dark:text-red-400">
+          <p role="alert">{trimmedAuthError}</p>
+          {authOfferNewTab && (
+            <a
+              href={newTabHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold underline hover:text-red-700 dark:hover:text-red-300"
+            >
+              Open in new tab
+            </a>
+          )}
+        </div>
       )}
     </section>
   );

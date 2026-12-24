@@ -50,6 +50,8 @@ interface ProfileViewProps {
   onChangeThemePreference: (pref: ThemePreference) => void;
   onToggleHaptics: (enabled: boolean) => void;
   onClearGuestFavorites: () => void;
+  pendingGuestFavoritesCount?: number;
+  onRetryFavoritesSync?: () => void;
   onShowToast: (message: string) => void;
   onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
 }
@@ -86,6 +88,8 @@ export function ProfileView({
   onChangeThemePreference,
   onToggleHaptics,
   onClearGuestFavorites,
+  pendingGuestFavoritesCount = 0,
+  onRetryFavoritesSync,
   onShowToast,
   onScroll,
 }: ProfileViewProps) {
@@ -429,7 +433,10 @@ export function ProfileView({
               styles.prefRow,
               {
                 borderBottomColor: theme.border,
-                borderBottomWidth: !user && favoriteIds.size > 0 ? StyleSheet.hairlineWidth : 0,
+                borderBottomWidth:
+                  (!user && favoriteIds.size > 0) || (user && pendingGuestFavoritesCount > 0)
+                    ? StyleSheet.hairlineWidth
+                    : 0,
               },
             ]}
           >
@@ -450,6 +457,31 @@ export function ProfileView({
               thumbColor={theme.isDark && hapticsEnabled ? '#09090B' : '#FFFFFF'}
             />
           </View>
+
+          {user && pendingGuestFavoritesCount > 0 && onRetryFavoritesSync && (
+            <Pressable
+              onPress={() => {
+                hapticLight();
+                onRetryFavoritesSync();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Retry favorite sync"
+              style={styles.actionRow}
+            >
+              <View style={styles.prefLabelWrap}>
+                <Ionicons name="cloud-upload-outline" size={18} color={theme.textMuted} />
+                <View>
+                  <Text style={[styles.rowLabel, { color: theme.text }]}>
+                    Retry Favorite Sync
+                  </Text>
+                  <Text style={[styles.rowSub, { color: theme.textSubtle }]}>
+                    {pendingGuestFavoritesCount} saved locally awaiting account sync
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="refresh-outline" size={16} color={theme.textSubtle} />
+            </Pressable>
+          )}
 
           {!user && favoriteIds.size > 0 && (
             <Pressable

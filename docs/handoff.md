@@ -20,12 +20,11 @@ Use this document when continuing work in a new session or another AI model (Cod
 - **Phase 1 ([`docs/phases/phase-1-audit-fixes.md`](./phases/phase-1-audit-fixes.md)):** **`19 / 19` Done (`FW-01`–`FW-19`)** — merged on `main` @ `276d5dc`.
 - **Phase 2 ([`docs/phases/phase-2-roadmap.md`](./phases/phase-2-roadmap.md)):** **`7 / 7` Done (`R1`, `R2`, `R3`, `R5`, `R6`, `R7`, `R8`; `R4` removed)** — web merged on `main` @ `91d6564`; mobile parity & `M-0011`/`M-0013`/rules fixes merged @ `fce74f4`.
 - **Phase 3 ([`docs/phases/phase-3-craft-cleanup.md`](./phases/phase-3-craft-cleanup.md)):** **`10 / 10` Done (`VC-01`–`VC-10` merged on `main` @ `fce74f4`)**.
-- **Audit Follow-ups ([`docs/ui-agent-tasks.md`](./ui-agent-tasks.md)):** **Task 9 Done** (`fce74f4`); **Task 10 Implemented & Verified** (`199/199` web tests, pending review/commit); **Tasks `11`–`12`** awaiting explicit product confirmation (Explore pagination > 80; merge vs separate guest Favorites).
+- **Audit Follow-ups ([`docs/ui-agent-tasks.md`](./ui-agent-tasks.md)):** **Task 9 Done** (`fce74f4`); **Task 10 Implemented & Verified**; **Tasks `11`–`12` Implemented** (cursor pagination beyond 80 records across Web/Mobile/SSR + automatic guest-to-account Favorites merge policy with offline/retry recovery).
 
 ### Next Step
-- Complete Human Review Gate & commit/merge Task 10 on `miscellaneous`/`main`.
-- External user setup needed: publish `firestore.rules` in Firebase Console (or run `npx firebase login`) and enable `chrome://inspect/#remote-debugging` for live Chrome DevTools viewport verification (`VC-10`).
-- Confirm Task 11 (Explore pagination > 80) and Task 12 (guest Favorites merge policy) product decisions before starting Tasks 11–12 in [`docs/ui-agent-tasks.md`](./ui-agent-tasks.md).
+- Complete Human Review Gate & commit/merge Tasks 10–12 on `miscellaneous`/`main`.
+- External user setup needed: publish `firestore.rules` in Firebase Console (or run `npx firebase login`) and check iOS/Android Expo native build when testing native simulators (`mobile/`).
 
 ---
 

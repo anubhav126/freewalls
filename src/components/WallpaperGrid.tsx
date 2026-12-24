@@ -190,6 +190,11 @@ interface WallpaperGridProps {
   loading: boolean;
   loadStatus?: GalleryLoadStatus;
   onRetryLoad?: () => void;
+  hasMoreArchive?: boolean;
+  loadingMoreArchive?: boolean;
+  loadMoreArchiveError?: 'offline' | 'failed' | null;
+  onLoadMoreArchive?: () => void;
+  onRetryLoadMoreArchive?: () => void;
   hasSavedFavorites?: boolean;
   activeTab: GalleryTab;
   filterKey?: string;
@@ -215,6 +220,11 @@ export function WallpaperGrid({
   loading,
   loadStatus = loading ? 'loading' : 'ready',
   onRetryLoad,
+  hasMoreArchive = false,
+  loadingMoreArchive = false,
+  loadMoreArchiveError = null,
+  onLoadMoreArchive,
+  onRetryLoadMoreArchive,
   hasSavedFavorites = false,
   activeTab,
   filterKey,
@@ -304,7 +314,11 @@ export function WallpaperGrid({
     };
   }, []);
 
-  const hasMore = visibleCount < wallpapers.length;
+  const hasLocalRemaining = visibleCount < wallpapers.length;
+  const canLoadArchiveMore = Boolean(
+    activeTab === 'explore' && hasMoreArchive && onLoadMoreArchive,
+  );
+  const hasMore = hasLocalRemaining || canLoadArchiveMore;
   const remainingCount = Math.max(0, wallpapers.length - visibleCount);
 
   useEffect(() => {
@@ -313,27 +327,44 @@ export function WallpaperGrid({
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
-        const raf = triggerLoadMoreBatch({
-          currentVisibleCount: visibleCountRef.current,
-          wallpapers,
-          triggerSource: 'observer',
-          loadMoreButton: loadMoreButtonRef.current,
-          gridContainer: gridRef.current,
-          applyVisibleCount: (nextCount) => {
-            visibleCountRef.current = nextCount;
-            setVisibleCount(nextCount);
-          },
-        });
-        if (raf !== null) {
-          cancelScheduledAnimationFrame(loadMoreRafRef.current);
-          loadMoreRafRef.current = raf;
+        if (visibleCountRef.current < wallpapers.length) {
+          const raf = triggerLoadMoreBatch({
+            currentVisibleCount: visibleCountRef.current,
+            wallpapers,
+            triggerSource: 'observer',
+            loadMoreButton: loadMoreButtonRef.current,
+            gridContainer: gridRef.current,
+            applyVisibleCount: (nextCount) => {
+              visibleCountRef.current = nextCount;
+              setVisibleCount(nextCount);
+            },
+          });
+          if (raf !== null) {
+            cancelScheduledAnimationFrame(loadMoreRafRef.current);
+            loadMoreRafRef.current = raf;
+          }
+        }
+        if (
+          canLoadArchiveMore &&
+          !loadingMoreArchive &&
+          !loadMoreArchiveError &&
+          wallpapers.length - visibleCountRef.current <= LOAD_MORE_STEP
+        ) {
+          onLoadMoreArchive?.();
         }
       },
       { rootMargin: '600px 0px' },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMore, wallpapers]);
+  }, [
+    hasMore,
+    wallpapers,
+    canLoadArchiveMore,
+    loadingMoreArchive,
+    loadMoreArchiveError,
+    onLoadMoreArchive,
+  ]);
 
   const renderedWallpapers = useMemo(
     () => wallpapers.slice(0, visibleCount),
@@ -341,20 +372,34 @@ export function WallpaperGrid({
   );
 
   const handleLoadMore = () => {
-    const raf = triggerLoadMoreBatch({
-      currentVisibleCount: visibleCountRef.current,
-      wallpapers,
-      triggerSource: 'button',
-      loadMoreButton: loadMoreButtonRef.current,
-      gridContainer: gridRef.current,
-      applyVisibleCount: (nextCount) => {
-        visibleCountRef.current = nextCount;
-        setVisibleCount(nextCount);
-      },
-    });
-    if (raf !== null) {
-      cancelScheduledAnimationFrame(loadMoreRafRef.current);
-      loadMoreRafRef.current = raf;
+    if (visibleCountRef.current < wallpapers.length) {
+      const raf = triggerLoadMoreBatch({
+        currentVisibleCount: visibleCountRef.current,
+        wallpapers,
+        triggerSource: 'button',
+        loadMoreButton: loadMoreButtonRef.current,
+        gridContainer: gridRef.current,
+        applyVisibleCount: (nextCount) => {
+          visibleCountRef.current = nextCount;
+          setVisibleCount(nextCount);
+        },
+      });
+      if (raf !== null) {
+        cancelScheduledAnimationFrame(loadMoreRafRef.current);
+        loadMoreRafRef.current = raf;
+      }
+      if (
+        canLoadArchiveMore &&
+        !loadingMoreArchive &&
+        wallpapers.length - visibleCountRef.current <= LOAD_MORE_STEP
+      ) {
+        onLoadMoreArchive?.();
+      }
+      return;
+    }
+
+    if (canLoadArchiveMore && !loadingMoreArchive) {
+      onLoadMoreArchive?.();
     }
   };
 
@@ -512,15 +557,29 @@ export function WallpaperGrid({
                 No wallpapers match your filters
               </h2>
               <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                Try a different search keyword, device filter, orientation, or tag.
+                {canLoadArchiveMore
+                  ? 'No matches in the wallpapers loaded so far. Load more from the archive or reset your filters.'
+                  : 'Try a different search keyword, device filter, orientation, or tag.'}
               </p>
-              <button
-                type="button"
-                onClick={onClearFilters}
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 focus-visible:ring-offset-2"
-              >
-                Reset all filters
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                {canLoadArchiveMore && (
+                  <button
+                    type="button"
+                    disabled={loadingMoreArchive}
+                    onClick={() => onLoadMoreArchive?.()}
+                    className="px-4 py-2 text-sm font-medium rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 focus-visible:ring-offset-2"
+                  >
+                    {loadingMoreArchive ? 'Loading archive…' : 'Load more from archive'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onClearFilters}
+                  className="px-4 py-2 text-sm font-medium rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 focus-visible:ring-offset-2"
+                >
+                  Reset all filters
+                </button>
+              </div>
             </>
           )}
         </div>
@@ -528,12 +587,18 @@ export function WallpaperGrid({
     );
   }
 
+  const loadMoreLabel = loadingMoreArchive
+    ? 'Loading more from archive…'
+    : remainingCount > 0
+      ? `Load more (${remainingCount}${canLoadArchiveMore ? '+' : ''} remaining)`
+      : 'Load more from archive';
+
   return (
     <section
       id={resultsId}
       tabIndex={-1}
       aria-label="Wallpaper gallery"
-      aria-busy={loadStatus === 'loading' || undefined}
+      aria-busy={loadStatus === 'loading' || loadingMoreArchive || undefined}
       className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pb-16 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 rounded-2xl"
     >
       {recovery}
@@ -563,18 +628,45 @@ export function WallpaperGrid({
         ))}
       </div>
       {hasMore && (
-        <div className="mt-8 flex flex-col items-center">
-          <button
-            ref={loadMoreButtonRef}
-            type="button"
-            data-testid="gallery-load-more"
-            onClick={handleLoadMore}
-            className="min-h-11 px-5 py-2.5 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm font-medium text-zinc-900 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-950"
-          >
-            Load more ({remainingCount} remaining)
-          </button>
-          <div ref={loadMoreRef} aria-hidden="true" className="h-6 w-full" />
-        </div>
+        <>
+          {loadMoreArchiveError && (
+            <div className="mt-8 flex justify-center">
+              <div
+                role="status"
+                data-testid="archive-load-error"
+                className="flex flex-wrap items-center justify-center gap-3 rounded-xl border border-zinc-200 dark:border-zinc-800 px-4 py-2.5 text-xs text-zinc-700 dark:text-zinc-300"
+              >
+                <span>
+                  {loadMoreArchiveError === 'offline'
+                    ? 'You appear to be offline. Reconnect to load more wallpapers.'
+                    : 'Could not load the next page from the archive.'}
+                </span>
+                {onRetryLoadMoreArchive && (
+                  <button
+                    type="button"
+                    onClick={onRetryLoadMoreArchive}
+                    className="font-semibold underline text-zinc-950 dark:text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+                  >
+                    Retry page load
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          <div className="mt-8 flex flex-col items-center">
+            <button
+              ref={loadMoreButtonRef}
+              type="button"
+              data-testid="gallery-load-more"
+              disabled={loadingMoreArchive}
+              onClick={handleLoadMore}
+              className="min-h-11 px-5 py-2.5 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm font-medium text-zinc-900 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-950"
+            >
+              {loadMoreLabel}
+            </button>
+            <div ref={loadMoreRef} aria-hidden="true" className="h-6 w-full" />
+          </div>
+        </>
       )}
     </section>
   );

@@ -16,8 +16,10 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   deleteField,
+  orderBy,
   runTransaction,
   getDocs,
   getFirestore,
@@ -26,11 +28,13 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
   writeBatch,
   type DocumentData,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import type { DeviceType, Orientation, WallpaperItem } from '../types/wallpaper';
 import { WALLPAPER_CONSTRAINTS } from '../types/wallpaper';
@@ -39,6 +43,13 @@ import { normalizeTag } from '../utils/wallpaperFilters';
 import { deleteVercelBlobImage } from './blobUpload';
 import { hasPublicationMedia, isPublicWallpaper, ownsPublicationAttempt } from '../utils/publication';
 import { normalizeFocalLength35mm } from '../utils/photoDetails';
+import {
+  PUBLIC_ARCHIVE_PAGE_SIZE,
+  dedupeAndSortWallpapers,
+  hasMoreArchiveFromRawCount,
+  type ArchivePageResult,
+} from '../utils/archivePagination';
+import type { SingleFavoriteSyncItemOutcome } from '../utils/guestFavoritesSync';
 
 // Shares the exact same Firebase project and Firestore database as the Free Walls web app
 export const FIREBASE_CONFIG = {
@@ -305,8 +316,10 @@ export function publicDocToWallpaper(id: string, record: DocumentData): Wallpape
   }) ? docToWallpaper(id, record) : null;
 }
 
+export type ArchiveCursor = QueryDocumentSnapshot<DocumentData>;
+
 export async function fetchUserOwnWallpapers(uid: string): Promise<WallpaperItem[]> {
-  const q = query(collection(db, 'wallpapers'), where('uploaderUid', '==', uid), limit(60));
+  const q = query(collection(db, 'wallpapers'), where('uploaderUid', '==', uid), limit(120));
   const snapshot = await getDocs(q);
   const items: WallpaperItem[] = [];
   snapshot.forEach((docSnap) => {
@@ -315,12 +328,21 @@ export async function fetchUserOwnWallpapers(uid: string): Promise<WallpaperItem
       items.push(parsed);
     }
   });
-  items.sort((a, b) => b.createdAtMs - a.createdAtMs);
-  return items;
+  return dedupeAndSortWallpapers(items);
 }
 
-export async function fetchPublicWallpapers(): Promise<WallpaperItem[]> {
-  const q = query(collection(db, 'wallpapers'), where('visibility', '==', 'public'), limit(80));
+export async function fetchPublicWallpaperPage(
+  cursor: ArchiveCursor | null = null,
+  pageSize = PUBLIC_ARCHIVE_PAGE_SIZE,
+): Promise<ArchivePageResult<ArchiveCursor>> {
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(pageSize)));
+  const q = query(
+    collection(db, 'wallpapers'),
+    where('visibility', '==', 'public'),
+    orderBy(documentId()),
+    ...(cursor ? [startAfter(cursor)] : []),
+    limit(safeLimit),
+  );
   const snapshot = await getDocs(q);
   const items: WallpaperItem[] = [];
   snapshot.forEach((docSnap) => {
@@ -329,18 +351,43 @@ export async function fetchPublicWallpapers(): Promise<WallpaperItem[]> {
       items.push(parsed);
     }
   });
-  items.sort((a, b) => b.createdAtMs - a.createdAtMs);
-  return items;
+  const hasMore = hasMoreArchiveFromRawCount(snapshot.docs.length, safeLimit);
+  return {
+    items: dedupeAndSortWallpapers(items),
+    rawCount: snapshot.docs.length,
+    cursor: hasMore && snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null,
+    hasMore,
+  };
+}
+
+export async function fetchPublicWallpapers(): Promise<WallpaperItem[]> {
+  const page = await fetchPublicWallpaperPage(null, PUBLIC_ARCHIVE_PAGE_SIZE);
+  return page.items;
 }
 
 export async function fetchUserFavoriteIds(uid: string): Promise<string[]> {
-  const q = query(
-    collection(db, 'users', uid, 'favorites'),
-    where('userId', '==', uid),
-    limit(200),
-  );
-  const snapshot = await getDocs(q);
-  return snapshot.docs.map((d) => d.id);
+  const allIds: string[] = [];
+  let cursor: ArchiveCursor | null = null;
+  const pageSize = 200;
+
+  for (let page = 0; page < 10; page += 1) {
+    const q = query(
+      collection(db, 'users', uid, 'favorites'),
+      where('userId', '==', uid),
+      orderBy(documentId()),
+      ...(cursor ? [startAfter(cursor)] : []),
+      limit(pageSize),
+    );
+    const snapshot = await getDocs(q);
+    for (const d of snapshot.docs) {
+      allIds.push(d.id);
+    }
+    if (snapshot.docs.length < pageSize) {
+      break;
+    }
+    cursor = snapshot.docs[snapshot.docs.length - 1];
+  }
+  return Array.from(new Set(allIds));
 }
 
 export interface CreateWallpaperPayload {
@@ -623,6 +670,56 @@ export async function createWallpaperRecord(
   const attempt = newWallpaperPublicationId();
   await createProcessingWallpaperRecord(user, payload, wallpaperId, attempt);
   return finalizePublishedWallpaperRecord(wallpaperId, user, payload, attempt);
+}
+
+export async function mergeGuestFavoriteInFirestore(
+  user: User,
+  wallpaperId: string,
+): Promise<SingleFavoriteSyncItemOutcome> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(wallpaperId)) {
+    return 'unavailable';
+  }
+
+  const favRef = doc(db, 'users', user.uid, 'favorites', wallpaperId);
+  const wallRef = doc(db, 'wallpapers', wallpaperId);
+
+  try {
+    await ensureUserProfile(user);
+    const [favSnap, wallSnap] = await Promise.all([getDoc(favRef), getDoc(wallRef)]);
+    if (favSnap.exists()) {
+      return 'already-synced';
+    }
+    if (!wallSnap.exists() || !publicDocToWallpaper(wallSnap.id, wallSnap.data())) {
+      return 'unavailable';
+    }
+
+    const batch = writeBatch(db);
+    batch.set(favRef, {
+      userId: user.uid,
+      wallpaperId,
+      createdAt: serverTimestamp(),
+    });
+    batch.update(wallRef, {
+      favoritesCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return 'synced';
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code ?? '')
+        : '';
+    if (code === 'unavailable' || code === 'firestore/unavailable' || code === 'deadline-exceeded') {
+      return 'offline';
+    }
+    if (code === 'permission-denied' || code === 'not-found' || code === 'already-exists') {
+      const existing = await getDoc(favRef).catch(() => null);
+      if (existing?.exists()) return 'already-synced';
+      return 'unavailable';
+    }
+    return 'failed';
+  }
 }
 
 export async function toggleFavoriteInFirestore(
